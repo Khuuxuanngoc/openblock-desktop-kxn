@@ -1,6 +1,7 @@
 const path = require('path');
 
 const CopyWebpackPlugin = require('copy-webpack-plugin');
+const webpack = require('webpack');
 
 const makeConfig = require('./webpack.makeConfig.js');
 
@@ -46,7 +47,26 @@ module.exports = defaultConfig =>
                     from: path.join(getModulePath('openblock-gui'), 'src', 'lib', 'libraries', '*.json'),
                     to: 'static/libraries',
                     flatten: true
-                }])
+                }]),
+                new webpack.NormalModuleReplacementPlugin(
+                    /device-library\.jsx$/,
+                    resource => {
+                        const isOpenblockGuiContainers = resource.context &&
+                            /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(resource.context);
+                        const isExplicitRequest = resource.request &&
+                            resource.request.indexOf('openblock-gui') !== -1;
+                        if (isOpenblockGuiContainers || isExplicitRequest) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-device-library',
+                                'CustomDeviceLibrary.jsx'
+                            );
+                        }
+                    }
+                )
             ]
         }
     );

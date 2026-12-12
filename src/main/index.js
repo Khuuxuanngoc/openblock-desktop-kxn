@@ -11,6 +11,14 @@ import telemetry from './OpenblockDesktopTelemetry';
 import Updater from './OpenblockDesktopUpdater';
 import DesktopLink from './OpenblockDesktopLink.js';
 import MacOSMenu from './MacOSMenu';
+import {
+    deleteCustomBoard,
+    getCustomBoardsDir,
+    imageFileToDataUri,
+    importCustomBoardFromFile,
+    listCustomBoards,
+    saveCustomBoard
+} from './customBoardsStore';
 import log from '../common/log.js';
 import {productName, version} from '../../package.json';
 
@@ -626,3 +634,95 @@ const initialProjectDataPromise = (async () => {
 })(); // IIFE
 
 ipcMain.handle('get-initial-project-data', () => initialProjectDataPromise);
+
+ipcMain.handle('custom-boards:list', () => listCustomBoards());
+
+ipcMain.handle('custom-boards:save', (event, rawConfig) => {
+    try {
+        return saveCustomBoard(rawConfig);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-boards:delete', (event, deviceId) => {
+    try {
+        return deleteCustomBoard(deviceId);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-boards:import-file', async () => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Import Custom Board Config',
+            filters: [
+                {name: 'JSON Config', extensions: ['json']},
+                {name: 'All Files', extensions: ['*']}
+            ],
+            properties: ['openFile', 'multiSelections']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const imported = [];
+        let latestResult = null;
+        result.filePaths.forEach(filePath => {
+            latestResult = importCustomBoardFromFile(filePath);
+            imported.push(...latestResult.imported);
+        });
+        return {
+            ok: true,
+            canceled: false,
+            imported: imported,
+            boards: latestResult ? latestResult.boards : listCustomBoards().boards,
+            configDir: latestResult ? latestResult.configDir : getCustomBoardsDir()
+        };
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-boards:export-file', async (event, rawConfig) => {
+    try {
+        const defaultName = `${(rawConfig && rawConfig.id) || 'custom-board'}.json`;
+        const result = await dialog.showSaveDialog(_windows.main, {
+            title: 'Export Custom Board Config',
+            defaultPath: path.join(getCustomBoardsDir(), defaultName),
+            filters: [{name: 'JSON Config', extensions: ['json']}]
+        });
+        if (result.canceled || !result.filePath) {
+            return {canceled: true};
+        }
+        fs.writeJsonSync(result.filePath, rawConfig, {spaces: 2});
+        return {ok: true, canceled: false, filePath: result.filePath};
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-boards:pick-icon', async () => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Select Board Icon',
+            filters: [
+                {name: 'Images', extensions: ['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp']}
+            ],
+            properties: ['openFile']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const dataUri = imageFileToDataUri(result.filePaths[0]);
+        return {ok: true, canceled: false, dataUri};
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-boards:open-folder', async () => {
+    const dir = getCustomBoardsDir();
+    const errMsg = await shell.openPath(dir);
+    return {ok: !errMsg, configDir: dir, error: errMsg || null};
+});

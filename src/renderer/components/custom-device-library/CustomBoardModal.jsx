@@ -1,0 +1,861 @@
+import {ipcRenderer} from 'electron';
+import bindAll from 'lodash.bindall';
+import PropTypes from 'prop-types';
+import React from 'react';
+import {FormattedMessage} from 'react-intl';
+
+import Modal from 'openblock-gui/src/containers/modal.jsx';
+
+import {
+    BASE_BOARDS,
+    ESP32_S3_CDC_ON_BOOT,
+    ESP32_S3_FLASH_SIZES,
+    ESP32_S3_PARTITION_SCHEMES,
+    ESP32_S3_PSRAM_MODES,
+    ESP32_S3_USB_MODES,
+    buildEsp32S3Fqbn,
+    sanitizeBoardPrefix,
+    toSerializableBoardConfig
+} from '../../../common/customBoards';
+import {
+    BUILTIN_CUSTOM_BOARDS,
+    getCachedUserCustomBoardsInfo
+} from '../../customBoardsRuntime';
+
+import styles from './CustomBoardModal.css';
+
+const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
+    const template = BASE_BOARDS[baseBoard] || BASE_BOARDS.arduinoUno;
+    const esp32S3Opts = template.esp32S3Options || BASE_BOARDS.arduinoEsp32S3.esp32S3Options;
+    return {
+        baseBoard: baseBoard,
+        name: '',
+        id: '',
+        idManuallyEdited: false,
+        manufactor: 'Custom',
+        description: '',
+        defaultBaudRate: template.defaultBaudRate,
+        supportUpload: true,
+        supportRealtime: template.programMode.includes('realtime'),
+        pnpidText: template.pnpidList.join('\n'),
+        fqbnOverride: '',
+        firmware: template.firmware || '',
+        iconDataUri: '',
+        flashSize: esp32S3Opts.flashSize,
+        psram: esp32S3Opts.psram,
+        partitionScheme: esp32S3Opts.partitionScheme,
+        usbMode: esp32S3Opts.usbMode,
+        cdcOnBoot: esp32S3Opts.cdcOnBoot,
+        uploadSpeed: (esp32S3Opts.uploadSpeed && esp32S3Opts.uploadSpeed.win32) || '921600'
+    };
+};
+
+class CustomBoardModal extends React.Component {
+    constructor (props) {
+        super(props);
+        bindAll(this, [
+            'handleBaseBoardChange',
+            'handleNameChange',
+            'handleIdChange',
+            'handleFieldChange',
+            'handleCheckboxChange',
+            'handlePickIcon',
+            'handleClearIcon',
+            'handleImportJson',
+            'handleExportJson',
+            'handleOpenFolder',
+            'handleResetForm',
+            'handleSave',
+            'handleEditSavedBoard',
+            'handleExportSavedBoard',
+            'handleDeleteSavedBoard'
+        ]);
+        const cached = getCachedUserCustomBoardsInfo();
+        this.state = {
+            form: createInitialFormState('arduinoEsp32S3'),
+            userBoards: cached.boards,
+            configDir: cached.configDir,
+            errorMessage: null,
+            successMessage: null,
+            isSaving: false
+        };
+    }
+
+    componentDidMount () {
+        this.loadUserBoards();
+    }
+
+    async loadUserBoards () {
+        const result = await ipcRenderer.invoke('custom-boards:list');
+        this.setState({
+            userBoards: (result && result.boards) || [],
+            configDir: (result && result.configDir) || ''
+        });
+    }
+
+    buildRawConfigFromForm (form) {
+        const prefix = sanitizeBoardPrefix(form.id, form.name || 'customBoard');
+        const programMode = [];
+        if (form.supportUpload) {
+            programMode.push('upload');
+        }
+        if (form.baseBoard === 'arduinoUno' && form.supportRealtime) {
+            programMode.push('realtime');
+        }
+        if (programMode.length === 0) {
+            programMode.push('upload');
+        }
+
+        const pnpidList = form.pnpidText
+            .split(/[\r\n,]+/)
+            .map(item => item.trim())
+            .filter(Boolean);
+
+        const rawConfig = {
+            id: prefix,
+            name: form.name.trim(),
+            baseBoard: form.baseBoard,
+            manufactor: form.manufactor.trim() || 'Custom',
+            description: form.description.trim(),
+            defaultBaudRate: form.defaultBaudRate.trim() || BASE_BOARDS[form.baseBoard].defaultBaudRate,
+            programMode: programMode,
+            pnpidList: pnpidList
+        };
+
+        if (form.baseBoard === 'arduinoEsp32S3') {
+            rawConfig.esp32S3Options = {
+                flashSize: form.flashSize,
+                psram: form.psram,
+                partitionScheme: form.partitionScheme,
+                flashMode: 'qio',
+                usbMode: form.usbMode,
+                cdcOnBoot: form.cdcOnBoot,
+                cpuFreq: '240',
+                uploadSpeed: {
+                    win32: form.uploadSpeed,
+                    darwin: form.uploadSpeed === '921600' ? '460800' : form.uploadSpeed,
+                    linux: form.uploadSpeed === '921600' ? '460800' : form.uploadSpeed
+                }
+            };
+        } else if (form.firmware.trim()) {
+            rawConfig.firmware = form.firmware.trim();
+        }
+
+        if (form.fqbnOverride.trim()) {
+            rawConfig.fqbn = form.fqbnOverride.trim();
+        }
+
+        if (form.iconDataUri) {
+            rawConfig.icon = form.iconDataUri;
+        }
+
+        return rawConfig;
+    }
+
+    getComputedFqbnPreview () {
+        const {form} = this.state;
+        if (form.fqbnOverride.trim()) {
+            return form.fqbnOverride.trim();
+        }
+        if (form.baseBoard === 'arduinoEsp32S3') {
+            return buildEsp32S3Fqbn({
+                flashSize: form.flashSize,
+                psram: form.psram,
+                partitionScheme: form.partitionScheme,
+                usbMode: form.usbMode,
+                cdcOnBoot: form.cdcOnBoot,
+                uploadSpeed: form.uploadSpeed
+            }).win32;
+        }
+        return BASE_BOARDS.arduinoUno.fqbn;
+    }
+
+    handleBaseBoardChange (e) {
+        const nextBase = e.target.value;
+        const nextTemplate = BASE_BOARDS[nextBase] || BASE_BOARDS.arduinoUno;
+        this.setState(prevState => ({
+            errorMessage: null,
+            form: Object.assign({}, prevState.form, {
+                baseBoard: nextBase,
+                defaultBaudRate: nextTemplate.defaultBaudRate,
+                supportRealtime: nextTemplate.programMode.includes('realtime'),
+                supportUpload: true,
+                pnpidText: nextTemplate.pnpidList.join('\n'),
+                firmware: nextTemplate.firmware || '',
+                fqbnOverride: ''
+            })
+        }));
+    }
+
+    handleNameChange (e) {
+        const nextName = e.target.value;
+        this.setState(prevState => {
+            const nextForm = Object.assign({}, prevState.form, {name: nextName});
+            if (!prevState.form.idManuallyEdited) {
+                nextForm.id = nextName ? sanitizeBoardPrefix(nextName, '') : '';
+            }
+            return {form: nextForm, errorMessage: null};
+        });
+    }
+
+    handleIdChange (e) {
+        const nextId = e.target.value.replace(/[^a-zA-Z0-9-]/g, '');
+        this.setState(prevState => ({
+            errorMessage: null,
+            form: Object.assign({}, prevState.form, {
+                id: nextId,
+                idManuallyEdited: nextId.length > 0
+            })
+        }));
+    }
+
+    handleFieldChange (e) {
+        const {name, value} = e.target;
+        this.setState(prevState => ({
+            errorMessage: null,
+            form: Object.assign({}, prevState.form, {[name]: value})
+        }));
+    }
+
+    handleCheckboxChange (e) {
+        const {name, checked} = e.target;
+        this.setState(prevState => ({
+            errorMessage: null,
+            form: Object.assign({}, prevState.form, {[name]: checked})
+        }));
+    }
+
+    async handlePickIcon () {
+        const result = await ipcRenderer.invoke('custom-boards:pick-icon');
+        if (result && result.ok && result.dataUri) {
+            this.setState(prevState => ({
+                errorMessage: null,
+                form: Object.assign({}, prevState.form, {iconDataUri: result.dataUri})
+            }));
+        } else if (result && result.error) {
+            this.setState({errorMessage: result.error});
+        }
+    }
+
+    handleClearIcon () {
+        this.setState(prevState => ({
+            form: Object.assign({}, prevState.form, {iconDataUri: ''})
+        }));
+    }
+
+    async handleImportJson () {
+        this.setState({errorMessage: null, successMessage: null});
+        const result = await ipcRenderer.invoke('custom-boards:import-file');
+        if (!result || result.canceled) {
+            return;
+        }
+        if (!result.ok) {
+            this.setState({errorMessage: result.error || 'Failed to import board config.'});
+            return;
+        }
+        const count = (result.imported && result.imported.length) || 0;
+        this.setState({
+            userBoards: result.boards || [],
+            configDir: result.configDir || this.state.configDir,
+            successMessage: `Imported ${count} board config(s) successfully.`
+        });
+        if (this.props.onBoardsChanged) {
+            await this.props.onBoardsChanged();
+        }
+    }
+
+    async handleExportJson () {
+        const {form} = this.state;
+        if (!form.name.trim()) {
+            this.setState({errorMessage: 'Please enter a Board Name before exporting config.'});
+            return;
+        }
+        try {
+            const rawConfig = this.buildRawConfigFromForm(form);
+            const serializable = toSerializableBoardConfig(rawConfig);
+            const result = await ipcRenderer.invoke('custom-boards:export-file', serializable);
+            if (result && result.ok) {
+                this.setState({
+                    errorMessage: null,
+                    successMessage: `Exported config to ${result.filePath}`
+                });
+            } else if (result && result.error) {
+                this.setState({errorMessage: result.error});
+            }
+        } catch (err) {
+            this.setState({errorMessage: err.message});
+        }
+    }
+
+    async handleOpenFolder () {
+        const result = await ipcRenderer.invoke('custom-boards:open-folder');
+        if (result && result.configDir) {
+            this.setState({configDir: result.configDir});
+        }
+    }
+
+    handleResetForm () {
+        this.setState({
+            form: createInitialFormState(this.state.form.baseBoard),
+            errorMessage: null,
+            successMessage: null
+        });
+    }
+
+    async handleSave (e) {
+        e.preventDefault();
+        const {form} = this.state;
+        if (!form.name.trim()) {
+            this.setState({errorMessage: 'Board Name is required.'});
+            return;
+        }
+        this.setState({isSaving: true, errorMessage: null, successMessage: null});
+        try {
+            const rawConfig = this.buildRawConfigFromForm(form);
+            const result = await ipcRenderer.invoke('custom-boards:save', rawConfig);
+            if (!result || !result.ok) {
+                this.setState({
+                    isSaving: false,
+                    errorMessage: (result && result.error) || 'Failed to save custom board.'
+                });
+                return;
+            }
+            this.setState({
+                isSaving: false,
+                userBoards: result.boards || [],
+                configDir: result.configDir || this.state.configDir,
+                successMessage: `Saved "${result.board.name}" (${result.board.deviceId}).`,
+                form: createInitialFormState(form.baseBoard)
+            });
+            if (this.props.onBoardsChanged) {
+                await this.props.onBoardsChanged();
+            }
+        } catch (err) {
+            this.setState({isSaving: false, errorMessage: err.message});
+        }
+    }
+
+    populateFormFromBoard (board) {
+        const baseBoard = board.baseBoard || 'arduinoUno';
+        const template = BASE_BOARDS[baseBoard] || BASE_BOARDS.arduinoUno;
+        const espOpts = Object.assign(
+            {},
+            BASE_BOARDS.arduinoEsp32S3.esp32S3Options,
+            board.esp32S3Options || {}
+        );
+        const rawFqbn = typeof board.fqbn === 'string' ? board.fqbn : '';
+        this.setState({
+            errorMessage: null,
+            successMessage: null,
+            form: {
+                baseBoard: baseBoard,
+                name: board.name || '',
+                id: board.id || '',
+                idManuallyEdited: true,
+                manufactor: board.manufactor || 'Custom',
+                description: board.description || '',
+                defaultBaudRate: board.defaultBaudRate || template.defaultBaudRate,
+                supportUpload: !Array.isArray(board.programMode) || board.programMode.includes('upload'),
+                supportRealtime: Array.isArray(board.programMode) && board.programMode.includes('realtime'),
+                pnpidText: Array.isArray(board.pnpidList) ? board.pnpidList.join('\n') : '',
+                fqbnOverride: rawFqbn,
+                firmware: board.firmware || template.firmware || '',
+                iconDataUri: board.iconURL && board.iconURL.startsWith('data:') ? board.iconURL : '',
+                flashSize: espOpts.flashSize,
+                psram: espOpts.psram,
+                partitionScheme: espOpts.partitionScheme,
+                usbMode: espOpts.usbMode,
+                cdcOnBoot: espOpts.cdcOnBoot,
+                uploadSpeed: (espOpts.uploadSpeed && espOpts.uploadSpeed.win32) ||
+                    (typeof espOpts.uploadSpeed === 'string' ? espOpts.uploadSpeed : '921600')
+            }
+        });
+    }
+
+    handleEditSavedBoard (e) {
+        const deviceId = e.currentTarget.getAttribute('data-device-id');
+        const target = this.state.userBoards.find(item => item.deviceId === deviceId);
+        if (target) {
+            this.populateFormFromBoard(target);
+        }
+    }
+
+    async handleExportSavedBoard (e) {
+        const deviceId = e.currentTarget.getAttribute('data-device-id');
+        const allSaved = BUILTIN_CUSTOM_BOARDS.concat(this.state.userBoards);
+        const target = allSaved.find(item => item.deviceId === deviceId);
+        if (!target) {
+            return;
+        }
+        const serializable = toSerializableBoardConfig(target);
+        const result = await ipcRenderer.invoke('custom-boards:export-file', serializable);
+        if (result && result.ok) {
+            this.setState({
+                errorMessage: null,
+                successMessage: `Exported "${target.name}" config to ${result.filePath}`
+            });
+        }
+    }
+
+    async handleDeleteSavedBoard (e) {
+        const deviceId = e.currentTarget.getAttribute('data-device-id');
+        const result = await ipcRenderer.invoke('custom-boards:delete', deviceId);
+        if (result && result.ok) {
+            this.setState({
+                userBoards: result.boards || [],
+                successMessage: `Removed custom board "${deviceId}".`
+            });
+            if (this.props.onBoardsChanged) {
+                await this.props.onBoardsChanged();
+            }
+        } else if (result && result.error) {
+            this.setState({errorMessage: result.error});
+        }
+    }
+
+    render () {
+        const {form, userBoards, configDir, errorMessage, successMessage, isSaving} = this.state;
+        const previewPrefix = sanitizeBoardPrefix(form.id, form.name || 'customBoard');
+        const previewDeviceId = `${previewPrefix}_${form.baseBoard}`;
+        const computedFqbn = this.getComputedFqbnPreview();
+
+        return (
+            <Modal
+                className={styles.modalContent}
+                contentLabel={
+                    <FormattedMessage
+                        defaultMessage="Add Custom Board"
+                        description="Title for add custom board modal"
+                        id="gui.customBoardModal.title"
+                    />
+                }
+                id="customBoardModal"
+                onRequestClose={this.props.onRequestClose}
+            >
+                <div className={styles.body}>
+                    <div className={styles.toolbar}>
+                        <button
+                            className={styles.button}
+                            type="button"
+                            onClick={this.handleImportJson}
+                        >
+                            Import Config (.json)
+                        </button>
+                        <button
+                            className={styles.button}
+                            type="button"
+                            onClick={this.handleExportJson}
+                        >
+                            Export Config (.json)
+                        </button>
+                        <button
+                            className={styles.button}
+                            type="button"
+                            onClick={this.handleOpenFolder}
+                        >
+                            Open Config Folder
+                        </button>
+                        <div className={styles.toolbarSpacer} />
+                        <button
+                            className={styles.button}
+                            type="button"
+                            onClick={this.handleResetForm}
+                        >
+                            Reset Form
+                        </button>
+                    </div>
+
+                    {configDir ? (
+                        <div
+                            className={styles.hint}
+                            style={{marginBottom: '0.75rem'}}
+                        >
+                            Config folder: <code>{configDir}</code>
+                        </div>
+                    ) : null}
+
+                    {errorMessage ? (
+                        <div className={styles.noticeError}>{errorMessage}</div>
+                    ) : null}
+
+                    {successMessage ? (
+                        <div className={styles.noticeSuccess}>{successMessage}</div>
+                    ) : null}
+
+                    <form onSubmit={this.handleSave}>
+                        <div className={styles.formGrid}>
+                            <div className={styles.field}>
+                                <label className={styles.label}>Base Board</label>
+                                <select
+                                    className={styles.select}
+                                    name="baseBoard"
+                                    value={form.baseBoard}
+                                    onChange={this.handleBaseBoardChange}
+                                >
+                                    <option value="arduinoUno">Arduino Uno (ATmega328P)</option>
+                                    <option value="arduinoEsp32S3">ESP32-S3 (N16R8 / DevKit)</option>
+                                </select>
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Board Name *</label>
+                                <input
+                                    className={styles.input}
+                                    name="name"
+                                    placeholder="e.g. MakerEdu Uno V2"
+                                    type="text"
+                                    value={form.name}
+                                    onChange={this.handleNameChange}
+                                />
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Board ID</label>
+                                <input
+                                    className={styles.input}
+                                    name="id"
+                                    placeholder="e.g. makerEduUnoV2"
+                                    type="text"
+                                    value={form.id}
+                                    onChange={this.handleIdChange}
+                                />
+                                <span className={styles.hint}>
+                                    Device ID: <code>{previewDeviceId}</code>
+                                </span>
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Manufacturer</label>
+                                <input
+                                    className={styles.input}
+                                    name="manufactor"
+                                    placeholder="e.g. MakerEdu"
+                                    type="text"
+                                    value={form.manufactor}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={`${styles.field} ${styles.fieldFull}`}>
+                                <label className={styles.label}>Description</label>
+                                <input
+                                    className={styles.input}
+                                    name="description"
+                                    placeholder="Short description shown in the device library"
+                                    type="text"
+                                    value={form.description}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Default Baud Rate</label>
+                                <input
+                                    className={styles.input}
+                                    name="defaultBaudRate"
+                                    type="text"
+                                    value={form.defaultBaudRate}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Program Mode</label>
+                                <div className={styles.checkboxRow}>
+                                    <label className={styles.checkboxLabel}>
+                                        <input
+                                            checked={form.supportUpload}
+                                            name="supportUpload"
+                                            type="checkbox"
+                                            onChange={this.handleCheckboxChange}
+                                        />
+                                        Upload
+                                    </label>
+                                    {form.baseBoard === 'arduinoUno' ? (
+                                        <label className={styles.checkboxLabel}>
+                                            <input
+                                                checked={form.supportRealtime}
+                                                name="supportRealtime"
+                                                type="checkbox"
+                                                onChange={this.handleCheckboxChange}
+                                            />
+                                            Realtime (Firmata)
+                                        </label>
+                                    ) : null}
+                                </div>
+                            </div>
+
+                            <div className={`${styles.field} ${styles.fieldFull}`}>
+                                <label className={styles.label}>Board Icon (Optional)</label>
+                                <div className={styles.iconPickerRow}>
+                                    {form.iconDataUri ? (
+                                        <img
+                                            alt="Board preview"
+                                            className={styles.iconPreview}
+                                            src={form.iconDataUri}
+                                        />
+                                    ) : (
+                                        <div className={styles.iconPlaceholder}>Base Icon</div>
+                                    )}
+                                    <button
+                                        className={styles.button}
+                                        type="button"
+                                        onClick={this.handlePickIcon}
+                                    >
+                                        Choose Image (SVG / PNG)
+                                    </button>
+                                    {form.iconDataUri ? (
+                                        <button
+                                            className={styles.button}
+                                            type="button"
+                                            onClick={this.handleClearIcon}
+                                        >
+                                            Use Base Icon
+                                        </button>
+                                    ) : null}
+                                </div>
+                            </div>
+
+                            {form.baseBoard === 'arduinoEsp32S3' ? (
+                                <div className={styles.sectionBox}>
+                                    <h4 className={styles.sectionTitle}>
+                                        ESP32-S3 Hardware Config (N16R8 Defaults)
+                                    </h4>
+                                    <div className={styles.formGrid}>
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>Flash Size</label>
+                                            <select
+                                                className={styles.select}
+                                                name="flashSize"
+                                                value={form.flashSize}
+                                                onChange={this.handleFieldChange}
+                                            >
+                                                {ESP32_S3_FLASH_SIZES.map(opt => (
+                                                    <option
+                                                        key={opt.value}
+                                                        value={opt.value}
+                                                    >
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>PSRAM</label>
+                                            <select
+                                                className={styles.select}
+                                                name="psram"
+                                                value={form.psram}
+                                                onChange={this.handleFieldChange}
+                                            >
+                                                {ESP32_S3_PSRAM_MODES.map(opt => (
+                                                    <option
+                                                        key={opt.value}
+                                                        value={opt.value}
+                                                    >
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>Partition Scheme</label>
+                                            <select
+                                                className={styles.select}
+                                                name="partitionScheme"
+                                                value={form.partitionScheme}
+                                                onChange={this.handleFieldChange}
+                                            >
+                                                {ESP32_S3_PARTITION_SCHEMES.map(opt => (
+                                                    <option
+                                                        key={opt.value}
+                                                        value={opt.value}
+                                                    >
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>Upload Speed</label>
+                                            <select
+                                                className={styles.select}
+                                                name="uploadSpeed"
+                                                value={form.uploadSpeed}
+                                                onChange={this.handleFieldChange}
+                                            >
+                                                <option value="921600">921600</option>
+                                                <option value="460800">460800</option>
+                                                <option value="115200">115200</option>
+                                            </select>
+                                        </div>
+
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>USB Mode</label>
+                                            <select
+                                                className={styles.select}
+                                                name="usbMode"
+                                                value={form.usbMode}
+                                                onChange={this.handleFieldChange}
+                                            >
+                                                {ESP32_S3_USB_MODES.map(opt => (
+                                                    <option
+                                                        key={opt.value}
+                                                        value={opt.value}
+                                                    >
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>USB CDC On Boot</label>
+                                            <select
+                                                className={styles.select}
+                                                name="cdcOnBoot"
+                                                value={form.cdcOnBoot}
+                                                onChange={this.handleFieldChange}
+                                            >
+                                                {ESP32_S3_CDC_ON_BOOT.map(opt => (
+                                                    <option
+                                                        key={opt.value}
+                                                        value={opt.value}
+                                                    >
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : null}
+
+                            <div className={`${styles.field} ${styles.fieldFull}`}>
+                                <label className={styles.label}>USB PNP IDs (VID/PID, one per line)</label>
+                                <textarea
+                                    className={styles.textarea}
+                                    name="pnpidText"
+                                    value={form.pnpidText}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={`${styles.field} ${styles.fieldFull}`}>
+                                <label className={styles.label}>Custom FQBN Override (Optional)</label>
+                                <input
+                                    className={styles.input}
+                                    name="fqbnOverride"
+                                    placeholder={computedFqbn}
+                                    type="text"
+                                    value={form.fqbnOverride}
+                                    onChange={this.handleFieldChange}
+                                />
+                                <span className={styles.hint}>
+                                    Active FQBN: <code>{computedFqbn}</code>
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className={styles.footer}>
+                            <button
+                                className={styles.button}
+                                type="button"
+                                onClick={this.props.onRequestClose}
+                            >
+                                Close
+                            </button>
+                            <button
+                                className={`${styles.button} ${styles.buttonPrimary}`}
+                                disabled={isSaving}
+                                type="submit"
+                            >
+                                {isSaving ? 'Saving...' : 'Save Custom Board'}
+                            </button>
+                        </div>
+                    </form>
+
+                    <div className={styles.savedListSection}>
+                        <h4 className={styles.savedListTitle}>Configured Custom Boards</h4>
+                        <div className={styles.savedList}>
+                            {BUILTIN_CUSTOM_BOARDS.map(board => (
+                                <div
+                                    className={styles.savedItem}
+                                    key={board.deviceId}
+                                >
+                                    <div className={styles.savedItemInfo}>
+                                        <span className={styles.savedItemName}>
+                                            {board.name} (Built-in)
+                                        </span>
+                                        <span className={styles.savedItemMeta}>
+                                            {board.deviceId} • Base: {board.baseBoard}
+                                        </span>
+                                    </div>
+                                    <div className={styles.savedItemActions}>
+                                        <button
+                                            className={`${styles.button} ${styles.buttonSmall}`}
+                                            data-device-id={board.deviceId}
+                                            type="button"
+                                            onClick={this.handleExportSavedBoard}
+                                        >
+                                            Export JSON
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                            {userBoards.map(board => (
+                                <div
+                                    className={styles.savedItem}
+                                    key={board.deviceId}
+                                >
+                                    <div className={styles.savedItemInfo}>
+                                        <span className={styles.savedItemName}>{board.name}</span>
+                                        <span className={styles.savedItemMeta}>
+                                            {board.deviceId} • Base: {board.baseBoard}
+                                        </span>
+                                    </div>
+                                    <div className={styles.savedItemActions}>
+                                        <button
+                                            className={`${styles.button} ${styles.buttonSmall}`}
+                                            data-device-id={board.deviceId}
+                                            type="button"
+                                            onClick={this.handleEditSavedBoard}
+                                        >
+                                            Edit
+                                        </button>
+                                        <button
+                                            className={`${styles.button} ${styles.buttonSmall}`}
+                                            data-device-id={board.deviceId}
+                                            type="button"
+                                            onClick={this.handleExportSavedBoard}
+                                        >
+                                            Export JSON
+                                        </button>
+                                        <button
+                                            className={`${styles.button} ${styles.buttonDanger} ${styles.buttonSmall}`}
+                                            data-device-id={board.deviceId}
+                                            type="button"
+                                            onClick={this.handleDeleteSavedBoard}
+                                        >
+                                            Delete
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            </Modal>
+        );
+    }
+}
+
+CustomBoardModal.propTypes = {
+    onBoardsChanged: PropTypes.func,
+    onRequestClose: PropTypes.func.isRequired
+};
+
+export default CustomBoardModal;

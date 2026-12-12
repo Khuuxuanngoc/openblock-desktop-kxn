@@ -1,0 +1,26 @@
+{
+  "id": "makerEduUnoPlus",
+  "name": "MakerEdu Uno Plus",
+  "baseBoard": "arduinoUno",
+  "manufactor": "MakerEdu",
+  "description": "MakerEdu Uno Plus board based on Arduino Uno (ATmega328P).",
+  "learnMore": "https://docs.arduino.cc/hardware/uno-rev3",
+  "helpLink": "https://wiki.openblock.cc/general-hardware-guidelines/boards/arduino-uno",
+  "defaultBaudRate": "9600",
+  "programMode": [
+    "realtime",
+    "upload"
+  ],
+  "fqbn": "arduino:avr:uno",
+  "firmware": "arduinoUno.hex",
+  "pnpidList": [
+    "USB\\VID_2341&PID_0043",
+    "USB\\VID_2341&PID_0001",
+    "USB\\VID_2A03&PID_0043",
+    "USB\\VID_2341&PID_0243",
+    "USB\\VID_1A86&PID_7523",
+    "USB\\VID_1A86&PID_55D3",
+    "USB\\VID_10C4&PID_EA60",
+    "USB\\VID_0403&PID_6001"
+  ]
+}

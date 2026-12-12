@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200" width="300" height="200">
+  <defs>
+    <linearGradient id="s3Pcb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="s3Shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+  </defs>
+  <rect width="300" height="200" rx="14" fill="#f1f5f9"/>
+  <!-- PCB -->
+  <rect x="34" y="34" width="232" height="132" rx="10" fill="url(#s3Pcb)" stroke="#020617" stroke-width="2"/>
+  <!-- Mounting holes -->
+  <circle cx="46" cy="46" r="4" fill="#f1f5f9" stroke="#f59e0b" stroke-width="2"/>
+  <circle cx="46" cy="154" r="4" fill="#f1f5f9" stroke="#f59e0b" stroke-width="2"/>
+  <circle cx="254" cy="46" r="4" fill="#f1f5f9" stroke="#f59e0b" stroke-width="2"/>
+  <circle cx="254" cy="154" r="4" fill="#f1f5f9" stroke="#f59e0b" stroke-width="2"/>
+  <!-- Top Pin Header -->
+  <g fill="#facc15">
+    <rect x="64" y="39" width="5" height="7" rx="1"/><rect x="74" y="39" width="5" height="7" rx="1"/>
+    <rect x="84" y="39" width="5" height="7" rx="1"/><rect x="94" y="39" width="5" height="7" rx="1"/>
+    <rect x="104" y="39" width="5" height="7" rx="1"/><rect x="114" y="39" width="5" height="7" rx="1"/>
+    <rect x="124" y="39" width="5" height="7" rx="1"/><rect x="134" y="39" width="5" height="7" rx="1"/>
+    <rect x="144" y="39" width="5" height="7" rx="1"/><rect x="154" y="39" width="5" height="7" rx="1"/>
+    <rect x="164" y="39" width="5" height="7" rx="1"/><rect x="174" y="39" width="5" height="7" rx="1"/>
+    <rect x="184" y="39" width="5" height="7" rx="1"/><rect x="194" y="39" width="5" height="7" rx="1"/>
+    <rect x="204" y="39" width="5" height="7" rx="1"/><rect x="214" y="39" width="5" height="7" rx="1"/>
+  </g>
+  <!-- Bottom Pin Header -->
+  <g fill="#facc15">
+    <rect x="64" y="154" width="5" height="7" rx="1"/><rect x="74" y="154" width="5" height="7" rx="1"/>
+    <rect x="84" y="154" width="5" height="7" rx="1"/><rect x="94" y="154" width="5" height="7" rx="1"/>
+    <rect x="104" y="154" width="5" height="7" rx="1"/><rect x="114" y="154" width="5" height="7" rx="1"/>
+    <rect x="124" y="154" width="5" height="7" rx="1"/><rect x="134" y="154" width="5" height="7" rx="1"/>
+    <rect x="144" y="154" width="5" height="7" rx="1"/><rect x="154" y="154" width="5" height="7" rx="1"/>
+    <rect x="164" y="154" width="5" height="7" rx="1"/><rect x="174" y="154" width="5" height="7" rx="1"/>
+    <rect x="184" y="154" width="5" height="7" rx="1"/><rect x="194" y="154" width="5" height="7" rx="1"/>
+    <rect x="204" y="154" width="5" height="7" rx="1"/><rect x="214" y="154" width="5" height="7" rx="1"/>
+  </g>
+  <!-- Dual USB-C Ports -->
+  <rect x="25" y="62" width="22" height="22" rx="4" fill="#cbd5e1" stroke="#475569" stroke-width="1.5"/>
+  <rect x="25" y="114" width="22" height="22" rx="4" fill="#cbd5e1" stroke="#475569" stroke-width="1.5"/>
+  <text x="53" y="76" font-family="Arial, sans-serif" font-size="7" fill="#94a3b8">UART</text>
+  <text x="53" y="128" font-family="Arial, sans-serif" font-size="7" fill="#94a3b8">USB</text>
+  <!-- ESP32-S3-WROOM Module + Antenna -->
+  <rect x="166" y="64" width="96" height="72" rx="4" fill="#111827" stroke="#334155"/>
+  <!-- PCB Antenna traces -->
+  <path d="M236 74 H254 V82 H240 V90 H254 V98 H240 V106 H254 V114 H240 V122 H254" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- RF Shield -->
+  <rect x="172" y="69" width="58" height="62" rx="3" fill="url(#s3Shield)" stroke="#64748b"/>
+  <text x="201" y="96" text-anchor="middle" font-family="Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#1e293b">ESP32-S3</text>
+  <text x="201" y="108" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="bold" fill="#0f766e">N16R8</text>
+  <!-- Buttons & RGB LED -->
+  <rect x="78" y="60" width="14" height="12" rx="2" fill="#e2e8f0"/>
+  <text x="85" y="81" text-anchor="middle" font-family="Arial, sans-serif" font-size="6.5" fill="#94a3b8">BOOT</text>
+  <rect x="78" y="124" width="14" height="12" rx="2" fill="#e2e8f0"/>
+  <text x="85" y="145" text-anchor="middle" font-family="Arial, sans-serif" font-size="6.5" fill="#94a3b8">RST</text>
+  <rect x="104" y="60" width="10" height="10" rx="2" fill="#38bdf8"/>
+  <!-- Branding -->
+  <text x="120" y="98" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#ffffff">MakerEdu</text>
+  <text x="120" y="112" text-anchor="middle" font-family="Arial, sans-serif" font-size="9" font-weight="bold" fill="#38bdf8">ESP32-S3 Plus</text>
+</svg>

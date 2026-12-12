@@ -13,6 +13,7 @@ import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
 import CustomExtensionModal from './CustomExtensionModal.jsx';
+import OnlineExtensionManagerModal from './OnlineExtensionManagerModal.jsx';
 import styles from './CustomExtensionLibrary.css';
 
 const messages = defineMessages({
@@ -82,6 +83,8 @@ class ExtensionLibrary extends React.PureComponent {
             'handleImportExtension',
             'handleOpenCreateModal',
             'handleCloseCreateModal',
+            'handleOpenOnlineModal',
+            'handleCloseOnlineModal',
             'handleBeforeDeleteExtension',
             'handleDismissNotice'
         ]);
@@ -89,6 +92,7 @@ class ExtensionLibrary extends React.PureComponent {
             scratchExtensions: [],
             deviceExtensions: [],
             createModalOpen: false,
+            onlineModalOpen: false,
             statusNotice: null
         };
     }
@@ -234,6 +238,14 @@ class ExtensionLibrary extends React.PureComponent {
         this.setState({createModalOpen: false});
     }
 
+    handleOpenOnlineModal () {
+        this.setState({onlineModalOpen: true, statusNotice: null});
+    }
+
+    handleCloseOnlineModal () {
+        this.setState({onlineModalOpen: false});
+    }
+
     handleBeforeDeleteExtension (extensionId) {
         if (this.props.vm.extensionManager.isDeviceExtensionLoaded(extensionId)) {
             this.props.vm.extensionManager.unloadDeviceExtension(extensionId);
@@ -289,6 +301,18 @@ class ExtensionLibrary extends React.PureComponent {
                 <div className={styles.headerActions}>
                     <button
                         className={styles.actionButton}
+                        title="Browse GitHub Extension Registry or Install from URL"
+                        type="button"
+                        onClick={this.handleOpenOnlineModal}
+                    >
+                        <FormattedMessage
+                            defaultMessage="Online Manager"
+                            description="Button to open the online extension manager modal"
+                            id="gui.extensionLibrary.onlineExtensionManager"
+                        />
+                    </button>
+                    <button
+                        className={styles.actionButton}
                         title="Import .zip, .mext, or index.js"
                         type="button"
                         onClick={this.handleImportExtension}
@@ -334,6 +358,14 @@ class ExtensionLibrary extends React.PureComponent {
                         onBeforeDeleteExtension={this.handleBeforeDeleteExtension}
                         onExtensionsChanged={this.handleUpdateDeviceExtensions}
                         onRequestClose={this.handleCloseCreateModal}
+                    />
+                ) : null}
+                {this.state.onlineModalOpen ? (
+                    <OnlineExtensionManagerModal
+                        locale={this.props.locale}
+                        onBeforeDeleteExtension={this.handleBeforeDeleteExtension}
+                        onExtensionsChanged={this.handleUpdateDeviceExtensions}
+                        onRequestClose={this.handleCloseOnlineModal}
                     />
                 ) : null}
             </React.Fragment>

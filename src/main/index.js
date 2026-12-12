@@ -31,6 +31,13 @@ import {
     readLibFilesRecursive,
     saveCustomExtension
 } from './customExtensionsStore';
+import {
+    fetchOnlineRegistry,
+    getOnlineExtensionConfig,
+    installOnlineExtension,
+    installOrLoadFromUrl,
+    removeRegistryUrl
+} from './onlineExtensionManager';
 import log from '../common/log.js';
 import {productName, version} from '../../package.json';
 
@@ -916,3 +923,42 @@ ipcMain.handle('custom-extensions:open-folder', async () => {
     const errMsg = await shell.openPath(dir);
     return {ok: !errMsg, extensionsDir: dir, error: errMsg || null};
 });
+
+ipcMain.handle('online-extensions:get-config', () => ({
+    ok: true,
+    config: getOnlineExtensionConfig(storage)
+}));
+
+ipcMain.handle('online-extensions:fetch-registry', async (event, registryUrl, locale) => {
+    try {
+        return await fetchOnlineRegistry(registryUrl, storage, locale);
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            config: getOnlineExtensionConfig(storage),
+            extensions: []
+        };
+    }
+});
+
+ipcMain.handle('online-extensions:install-entry', async (event, payload, locale) => {
+    try {
+        return await installOnlineExtension(payload, storage, locale);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('online-extensions:install-url', async (event, rawUrl, locale) => {
+    try {
+        return await installOrLoadFromUrl(rawUrl, storage, locale);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('online-extensions:remove-registry', (event, registryUrl) => ({
+    ok: true,
+    config: removeRegistryUrl(storage, registryUrl)
+}));

@@ -22,6 +22,7 @@ import {
 import {getCachedUserCustomExtensionsInfo} from '../../customExtensionsRuntime';
 
 import BlockPreview from './BlockPreview.jsx';
+import CodeEditModal from './CodeEditModal.jsx';
 import styles from './CustomExtensionModal.css';
 
 const MAIN_TABS = [
@@ -92,6 +93,11 @@ class CustomExtensionModal extends React.Component {
             'handleRemoveInclude',
             'handleCppFieldFocus',
             'handleInsertParamIntoCpp',
+            'handleOpenCppCodeEditor',
+            'handleOpenLibCodeEditor',
+            'handleOpenRawCodeEditor',
+            'handleCodeModalSave',
+            'handleCodeModalCancel',
             'handlePickSourceFiles',
             'handleImportLibFolder',
             'handleCreateLibFile',
@@ -143,6 +149,7 @@ class CustomExtensionModal extends React.Component {
             batchDropdownText: '',
             includeInput: '',
             focusedCppField: 'code',
+            codeEditorModal: null,
             advancedTab: 'blocksJs',
             activeTransLocale: 'vi',
             userExtensions: cached.extensions,
@@ -771,6 +778,100 @@ class CustomExtensionModal extends React.Component {
             const currentVal = blk[targetField] || '';
             blk[targetField] = `${currentVal}{${paramName}}`;
         });
+    }
+
+    handleOpenCppCodeEditor (e) {
+        const fieldName = e.currentTarget.getAttribute('data-cpp-field');
+        const fieldLabel = e.currentTarget.getAttribute('data-cpp-label') || fieldName;
+        const cat = this.state.project.categories[this.state.selectedCategoryIndex];
+        const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+        if (!blk || !fieldName) {
+            return;
+        }
+        this.setState({
+            focusedCppField: fieldName,
+            codeEditorModal: {
+                kind: 'cppField',
+                fieldName: fieldName,
+                subtitle: fieldLabel,
+                language: 'cpp',
+                value: blk[fieldName] || '',
+                readOnly: false,
+                useBlockParams: true
+            }
+        });
+    }
+
+    handleOpenLibCodeEditor () {
+        const activeFile = this.state.libFiles[this.state.selectedLibIndex];
+        if (!activeFile) {
+            return;
+        }
+        this.setState({
+            codeEditorModal: {
+                kind: 'libFile',
+                libIndex: this.state.selectedLibIndex,
+                subtitle: activeFile.path,
+                language: 'cpp',
+                value: activeFile.content || '',
+                readOnly: false,
+                useBlockParams: false
+            }
+        });
+    }
+
+    handleOpenRawCodeEditor () {
+        const {advancedTab, rawFiles, rawCodeMode} = this.state;
+        const tabMeta = ADVANCED_FILE_TABS.find(item => item.key === advancedTab);
+        this.setState({
+            codeEditorModal: {
+                kind: 'rawFile',
+                tabKey: advancedTab,
+                subtitle: (tabMeta && tabMeta.label) || advancedTab,
+                language: 'javascript',
+                value: rawFiles[advancedTab] || '',
+                readOnly: !rawCodeMode,
+                useBlockParams: false
+            }
+        });
+    }
+
+    handleCodeModalSave (nextValue) {
+        const modal = this.state.codeEditorModal;
+        if (!modal) {
+            return;
+        }
+        if (modal.kind === 'cppField') {
+            this.updateProject(proj => {
+                const cat = proj.categories[this.state.selectedCategoryIndex];
+                const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+                if (blk) {
+                    blk[modal.fieldName] = nextValue;
+                }
+            });
+            this.setState({codeEditorModal: null});
+            return;
+        }
+        if (modal.kind === 'libFile') {
+            this.setState(prev => ({
+                codeEditorModal: null,
+                libFiles: prev.libFiles.map((item, idx) => (
+                    idx === modal.libIndex ? Object.assign({}, item, {content: nextValue}) : item
+                ))
+            }));
+            return;
+        }
+        if (modal.kind === 'rawFile') {
+            this.setState(prev => ({
+                codeEditorModal: null,
+                rawCodeMode: true,
+                rawFiles: Object.assign({}, prev.rawFiles, {[modal.tabKey]: nextValue})
+            }));
+        }
+    }
+
+    handleCodeModalCancel () {
+        this.setState({codeEditorModal: null});
     }
 
     async handlePickSourceFiles () {
@@ -1914,61 +2015,62 @@ class CustomExtensionModal extends React.Component {
                                             </div>
                                         </div>
 
-                                        <div className={styles.field}>
-                                            <label className={styles.label}>declare (global definitions)</label>
-                                            <textarea
-                                                className={styles.textarea}
-                                                name="declare"
-                                                placeholder="e.g. Servo myServo_{pin};"
-                                                value={currentBlock.declare || ''}
-                                                onChange={this.handleBlockFieldChange}
-                                                onFocus={this.handleCppFieldFocus}
-                                            />
-                                        </div>
-
-                                        <div className={styles.field}>
-                                            <label className={styles.label}>setup (runs inside setup())</label>
-                                            <textarea
-                                                className={styles.textarea}
-                                                name="setup"
-                                                placeholder="e.g. pinMode({pin}, OUTPUT);"
-                                                value={currentBlock.setup || ''}
-                                                onChange={this.handleBlockFieldChange}
-                                                onFocus={this.handleCppFieldFocus}
-                                            />
-                                        </div>
-
-                                        <div className={styles.field}>
-                                            <label className={styles.label}>
-                                                {currentBlock.shape === 'statement' ?
+                                        {[
+                                            {
+                                                key: 'declare',
+                                                label: 'declare (global definitions)',
+                                                placeholder: '// e.g. Servo myServo_{pin};'
+                                            },
+                                            {
+                                                key: 'setup',
+                                                label: 'setup (runs inside setup())',
+                                                placeholder: '// e.g. pinMode({pin}, OUTPUT);'
+                                            },
+                                            {
+                                                key: 'code',
+                                                label: currentBlock.shape === 'statement' ?
                                                     'code (statement body)' :
-                                                    'code (C++ return expression)'}
-                                            </label>
-                                            <textarea
-                                                className={styles.textarea}
-                                                name="code"
-                                                placeholder={currentBlock.shape === 'statement' ?
-                                                    'e.g. digitalWrite({pin}, {state});' :
-                                                    'e.g. analogRead({pin})'}
-                                                value={currentBlock.code || ''}
-                                                onChange={this.handleBlockFieldChange}
-                                                onFocus={this.handleCppFieldFocus}
-                                            />
-                                        </div>
-
-                                        <div className={styles.field}>
-                                            <label className={styles.label}>
-                                                loop (runs repeatedly in loop() / repeat())
-                                            </label>
-                                            <textarea
-                                                className={styles.textarea}
-                                                name="loop"
-                                                placeholder="Optional C++ code executed inside loop()"
-                                                value={currentBlock.loop || ''}
-                                                onChange={this.handleBlockFieldChange}
-                                                onFocus={this.handleCppFieldFocus}
-                                            />
-                                        </div>
+                                                    'code (C++ return expression)',
+                                                placeholder: currentBlock.shape === 'statement' ?
+                                                    '// e.g. digitalWrite({pin}, {state});' :
+                                                    '// e.g. analogRead({pin})'
+                                            },
+                                            {
+                                                key: 'loop',
+                                                label: 'loop (runs repeatedly in loop() / repeat())',
+                                                placeholder: '// Optional C++ code executed inside loop()'
+                                            }
+                                        ].map(fieldCfg => {
+                                            const fieldVal = currentBlock[fieldCfg.key] || '';
+                                            const hasCode = Boolean(fieldVal.trim());
+                                            return (
+                                                <div
+                                                    className={styles.field}
+                                                    key={fieldCfg.key}
+                                                >
+                                                    <label className={styles.label}>{fieldCfg.label}</label>
+                                                    <button
+                                                        className={styles.codePreviewBox}
+                                                        data-cpp-field={fieldCfg.key}
+                                                        data-cpp-label={fieldCfg.label}
+                                                        type="button"
+                                                        onClick={this.handleOpenCppCodeEditor}
+                                                    >
+                                                        <span className={styles.codePreviewBadge}>
+                                                            Edit in VSCode
+                                                        </span>
+                                                        <pre
+                                                            className={hasCode ?
+                                                                styles.codePreviewPre :
+                                                                `${styles.codePreviewPre} ` +
+                                                                `${styles.codePreviewPlaceholder}`}
+                                                        >
+                                                            {hasCode ? fieldVal : fieldCfg.placeholder}
+                                                        </pre>
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             )}
@@ -2046,6 +2148,15 @@ class CustomExtensionModal extends React.Component {
                 <div className={styles.columnCard}>
                     <div className={styles.columnHeader}>
                         <span>{activeFile ? activeFile.path : 'No source file selected'}</span>
+                        {activeFile ? (
+                            <button
+                                className={`${styles.button} ${styles.buttonSmall}`}
+                                type="button"
+                                onClick={this.handleOpenLibCodeEditor}
+                            >
+                                Open in VSCode
+                            </button>
+                        ) : null}
                     </div>
                     {activeFile ? (
                         <textarea
@@ -2087,6 +2198,13 @@ class CustomExtensionModal extends React.Component {
                         ))}
                     </div>
                     <div className={styles.chipBar}>
+                        <button
+                            className={`${styles.button} ${styles.buttonSmall}`}
+                            type="button"
+                            onClick={this.handleOpenRawCodeEditor}
+                        >
+                            Open in VSCode
+                        </button>
                         {rawCodeMode ? (
                             <React.Fragment>
                                 <button
@@ -2387,6 +2505,27 @@ class CustomExtensionModal extends React.Component {
                         {mainTab === 'advanced' ? this.renderAdvancedTab() : null}
                         {mainTab === 'translations' ? this.renderTranslationsTab() : null}
                     </div>
+                    {this.state.codeEditorModal ? (
+                        <CodeEditModal
+                            key={`${this.state.codeEditorModal.kind}-${this.state.codeEditorModal.subtitle}`}
+                            language={this.state.codeEditorModal.language}
+                            params={this.state.codeEditorModal.useBlockParams ? (
+                                (
+                                    this.state.project.categories[this.state.selectedCategoryIndex] &&
+                                    this.state.project.categories[this.state.selectedCategoryIndex]
+                                        .blocks[this.state.selectedBlockIndex] &&
+                                    this.state.project.categories[this.state.selectedCategoryIndex]
+                                        .blocks[this.state.selectedBlockIndex].params
+                                ) || []
+                            ) : []}
+                            readOnly={Boolean(this.state.codeEditorModal.readOnly)}
+                            subtitle={this.state.codeEditorModal.subtitle}
+                            title="Code edit"
+                            value={this.state.codeEditorModal.value}
+                            onCancel={this.handleCodeModalCancel}
+                            onSave={this.handleCodeModalSave}
+                        />
+                    ) : null}
                 </div>
             </Modal>
         );

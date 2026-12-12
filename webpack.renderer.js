@@ -66,6 +66,25 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /extension-library\.jsx$/,
+                    resource => {
+                        const isOpenblockGuiContainers = resource.context &&
+                            /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(resource.context);
+                        const isExplicitRequest = resource.request &&
+                            resource.request.indexOf('openblock-gui') !== -1;
+                        if (isOpenblockGuiContainers || isExplicitRequest) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-extension-library',
+                                'CustomExtensionLibrary.jsx'
+                            );
+                        }
+                    }
                 )
             ]
         }

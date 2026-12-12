@@ -1,0 +1,735 @@
+const {
+    EXTENSION_TAGS,
+    sanitizeExtensionId,
+    toMsgPrefix
+} = require('./customExtensions');
+
+const BUILDER_LOCALES = ['en', 'vi', 'zh-cn'];
+
+const BLOCK_SHAPES = [
+    {value: 'statement', label: 'Command (Statement)'},
+    {value: 'number', label: 'Number Reporter'},
+    {value: 'string', label: 'String Reporter'},
+    {value: 'boolean', label: 'Boolean'},
+    {value: 'label', label: 'Section Label'}
+];
+
+const PARAM_TYPES = [
+    {value: 'number', label: 'Number'},
+    {value: 'string', label: 'String'},
+    {value: 'dropdown', label: 'Dropdown'},
+    {value: 'boolean', label: 'Boolean'},
+    {value: 'image', label: 'Image'}
+];
+
+const CATEGORY_COLORS = [
+    '#00BFA5',
+    '#4C97FF',
+    '#A1C057',
+    '#FF8C1A',
+    '#9966FF',
+    '#FF6680',
+    '#5CB1D6',
+    '#E6A23C'
+];
+
+/**
+ * Darken a hex color by a percentage for Blockly secondaryColour.
+ * @param {string} hex - hex color string like '#4C97FF'.
+ * @param {number} [amount] - darkening factor 0..1.
+ * @returns {string} darkened hex color.
+ */
+const darkenHexColor = (hex, amount = 0.18) => {
+    const match = /^#?([0-9a-fA-F]{6})$/.exec(String(hex || '').trim());
+    if (!match) {
+        return '#3373CC';
+    }
+    const num = parseInt(match[1], 16);
+    const r = Math.max(0, Math.round(((num >> 16) & 255) * (1 - amount)));
+    const g = Math.max(0, Math.round(((num >> 8) & 255) * (1 - amount)));
+    const b = Math.max(0, Math.round((num & 255) * (1 - amount)));
+    const toHex = n => n.toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+};
+
+/**
+ * Sanitize an identifier segment for block opcodes or translation keys.
+ * @param {string} raw - raw text.
+ * @param {string} [fallback] - fallback identifier.
+ * @returns {string} safe identifier.
+ */
+const sanitizeIdentifier = (raw, fallback = 'item') => {
+    const cleaned = String(raw || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_]/g, '_');
+    if (!cleaned) {
+        return fallback;
+    }
+    return /^[a-zA-Z]/.test(cleaned) ? cleaned : `b_${cleaned}`;
+};
+
+/**
+ * Escape a string for single-quoted JS output.
+ * @param {string} value - input string.
+ * @returns {string} escaped string.
+ */
+const escapeSingleQuote = value => String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, '\\\'')
+    .replace(/\r?\n/g, '\\n');
+
+/**
+ * Escape XML attribute text.
+ * @param {string} value - raw text.
+ * @returns {string} XML-safe attribute value.
+ */
+const escapeXmlAttr = value => String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+/**
+ * Parse `{paramName}` tokens out of a block content string in order of appearance.
+ * @param {string} content - block content template (e.g. `set pin {pin} to {state}`).
+ * @returns {Array.<string>} unique parameter names in order.
+ */
+const extractParamNamesFromContent = content => {
+    const seen = new Set();
+    const names = [];
+    const regex = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
+    let match = regex.exec(String(content || ''));
+    while (match) {
+        if (!seen.has(match[1])) {
+            seen.add(match[1]);
+            names.push(match[1]);
+        }
+        match = regex.exec(String(content || ''));
+    }
+    return names;
+};
+
+/**
+ * Synchronize a block's `params` array with the `{param}` placeholders present in `content`.
+ * @param {string} content - block content text.
+ * @param {Array.<object>} existingParams - current parameter definitions.
+ * @returns {Array.<object>} synchronized parameter list.
+ */
+const syncParamsWithContent = (content, existingParams = []) => {
+    const names = extractParamNamesFromContent(content);
+    const byName = new Map();
+    (existingParams || []).forEach(p => {
+        if (p && p.name) {
+            byName.set(p.name, p);
+        }
+    });
+
+    return names.map(name => {
+        if (byName.has(name)) {
+            return byName.get(name);
+        }
+        const lower = name.toLowerCase();
+        if (lower.includes('state') || lower.includes('mode') || lower.includes('drop') || lower.includes('type')) {
+            return {
+                name: name,
+                type: 'dropdown',
+                defaultValue: '1',
+                options: [
+                    {label: 'ON', value: '1'},
+                    {label: 'OFF', value: '0'}
+                ]
+            };
+        }
+        if (lower.includes('text') || lower.includes('str') || lower.includes('msg')) {
+            return {
+                name: name,
+                type: 'string',
+                defaultValue: 'hello',
+                options: []
+            };
+        }
+        if (lower.includes('bool') || lower.includes('flag')) {
+            return {
+                name: name,
+                type: 'boolean',
+                defaultValue: 'true',
+                options: []
+            };
+        }
+        return {
+            name: name,
+            type: 'number',
+            defaultValue: '2',
+            options: []
+        };
+    });
+};
+
+/**
+ * Create a default visual extension builder project with one starter category and block.
+ * @returns {object} default builder project state.
+ */
+const createDefaultBuilderProject = () => ({
+    schemaVersion: 1,
+    meta: {
+        name: 'My Hardware',
+        extensionId: 'myHardware',
+        version: '0.0.1',
+        author: 'Maker',
+        description: 'Custom hardware extension built with Extension Builder.',
+        tag: 'actuator',
+        helpLink: 'https://wiki.openblock.cc',
+        supportDevice: ['arduinoUno', 'arduinoNano', 'arduinoLeonardo', 'arduinoMega2560'],
+        iconDataUri: '',
+        iconRelPath: ''
+    },
+    categories: [
+        {
+            id: 'cat_led',
+            name: 'LED',
+            color: '#00BFA5',
+            blocks: [
+                {
+                    id: 'setLedState',
+                    shape: 'statement',
+                    content: 'set LED pin {pin} {state}',
+                    params: [
+                        {
+                            name: 'pin',
+                            type: 'number',
+                            defaultValue: '13',
+                            options: []
+                        },
+                        {
+                            name: 'state',
+                            type: 'dropdown',
+                            defaultValue: 'HIGH',
+                            options: [
+                                {label: 'ON', value: 'HIGH'},
+                                {label: 'OFF', value: 'LOW'}
+                            ]
+                        }
+                    ],
+                    includes: [],
+                    declare: '',
+                    setup: 'pinMode({pin}, OUTPUT);',
+                    code: 'digitalWrite({pin}, {state});',
+                    loop: ''
+                }
+            ]
+        }
+    ],
+    translations: {
+        'vi': {
+            extensionName: '',
+            extensionDescription: '',
+            categories: {},
+            blocks: {}
+        },
+        'zh-cn': {
+            extensionName: '',
+            extensionDescription: '',
+            categories: {},
+            blocks: {}
+        }
+    }
+});
+
+/**
+ * Format an include entry into a valid C/C++ `#include ...` directive.
+ * @param {string} rawInclude - header path or directive.
+ * @returns {string} formatted `#include` line.
+ */
+const formatIncludeDirective = rawInclude => {
+    const trimmed = String(rawInclude || '').trim();
+    if (!trimmed) {
+        return '';
+    }
+    if (/^#include\s+/i.test(trimmed)) {
+        return trimmed;
+    }
+    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+        (trimmed.startsWith('<') && trimmed.endsWith('>'))) {
+        return `#include ${trimmed}`;
+    }
+    return `#include "${trimmed}"`;
+};
+
+/**
+ * Compute a short deterministic hash string for deduplicating shared C++ declarations/setups.
+ * @param {string} text - source text.
+ * @returns {string} short alphanumeric hash.
+ */
+const shortHash = text => {
+    let hash = 2166136261;
+    const str = String(text || '');
+    for (let i = 0; i < str.length; i++) {
+        hash ^= str.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+};
+
+/**
+ * Convert a C++ template with `{paramName}` placeholders into a JS template literal expression.
+ * @param {string} templateText - C++ code template.
+ * @param {Map.<string, string>} paramVarMap - mapping from paramName to JS variable name.
+ * @returns {string} JS backtick template literal expression.
+ */
+const compileCppTemplateToJsExpr = (templateText, paramVarMap) => {
+    const raw = String(templateText || '');
+    let out = '';
+    let lastIndex = 0;
+    const regex = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
+    let match = regex.exec(raw);
+
+    const escapeSegment = seg => seg
+        .replace(/\\/g, '\\\\')
+        .replace(/`/g, '\\`')
+        .replace(/\$\{/g, '\\${');
+
+    while (match) {
+        out += escapeSegment(raw.slice(lastIndex, match.index));
+        const paramName = match[1];
+        if (paramVarMap.has(paramName)) {
+            out += `\${${paramVarMap.get(paramName)}}`;
+        } else {
+            out += match[0];
+        }
+        lastIndex = match.index + match[0].length;
+        match = regex.exec(raw);
+    }
+    out += escapeSegment(raw.slice(lastIndex));
+    return `\`${out}\``;
+};
+
+/**
+ * Convert block content with `{paramName}` placeholders into Blockly `message0` using `%1`, `%2`, ...
+ * @param {string} content - block content template.
+ * @param {Array.<object>} params - ordered parameter definitions.
+ * @returns {string} Blockly message0 text.
+ */
+const contentToBlocklyMessage = (content, params) => {
+    let text = String(content || '');
+    params.forEach((param, idx) => {
+        const placeholder = new RegExp(`\\{${param.name}\\}`, 'g');
+        text = text.replace(placeholder, `%${idx + 1}`);
+    });
+    return text;
+};
+
+/**
+ * Compile a visual Extension Builder project into the 5 OpenBlock extension JS files.
+ * @param {object} project - builder project state.
+ * @param {object} [options] - extra build flags (e.g. hasLibrary).
+ * @returns {{indexJs: string, blocksJs: string, generatorJs: string, toolboxJs: string, translationsJs: string}}
+ * compiled OpenBlock extension source files.
+ */
+const compileBuilderProject = (project, options = {}) => {
+    const meta = (project && project.meta) || {};
+    const extensionId = sanitizeExtensionId(meta.extensionId, meta.name || 'customExtension');
+    const prefix = toMsgPrefix(extensionId);
+    const name = String(meta.name || extensionId).trim() || extensionId;
+    const version = String(meta.version || '0.0.1').trim() || '0.0.1';
+    const author = String(meta.author || 'Custom Author').trim();
+    const description = String(meta.description || `${name} extension.`).trim();
+    const helpLink = String(meta.helpLink || '').trim();
+    const tag = EXTENSION_TAGS.includes(meta.tag) ? meta.tag : 'other';
+    const supportDevice = Array.isArray(meta.supportDevice) && meta.supportDevice.length > 0 ?
+        meta.supportDevice :
+        ['arduinoUno'];
+    const iconRelPath = meta.iconRelPath || '';
+    const hasLibrary = Boolean(options.hasLibrary);
+
+    const categories = Array.isArray(project && project.categories) ? project.categories : [];
+    const customTranslations = (project && project.translations) || {};
+
+    // 1. index.js
+    const supportDeviceLiteral = supportDevice.map(dev => `'${escapeSingleQuote(dev)}'`).join(', ');
+    const indexLines = [
+        `const ${extensionId} = formatMessage => ({`,
+        `    name: formatMessage({`,
+        `        id: '${extensionId}.name',`,
+        `        default: '${escapeSingleQuote(name)}',`,
+        `        description: 'Name of ${escapeSingleQuote(name)}'`,
+        `    }),`,
+        `    extensionId: '${extensionId}',`,
+        `    version: '${escapeSingleQuote(version)}',`,
+        `    supportDevice: [${supportDeviceLiteral}],`,
+        `    author: '${escapeSingleQuote(author)}',`,
+        iconRelPath ? `    iconURL: '${escapeSingleQuote(iconRelPath)}',` : null,
+        `    description: formatMessage({`,
+        `        id: '${extensionId}.description',`,
+        `        default: '${escapeSingleQuote(description)}',`,
+        `        description: 'Description of ${escapeSingleQuote(name)}'`,
+        `    }),`,
+        `    featured: true,`,
+        `    blocks: 'blocks.js',`,
+        `    generator: 'generator.js',`,
+        `    toolbox: 'toolbox.js',`,
+        `    translations: 'translations.js',`,
+        hasLibrary ? `    library: 'lib',` : null,
+        `    official: false,`,
+        `    tags: ['${tag}'],`,
+        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'` : `    helpLink: 'https://wiki.openblock.cc'`,
+        `});`,
+        ``,
+        `module.exports = ${extensionId};`,
+        ``
+    ].filter(line => line !== null);
+
+    const blocksLines = [`function registerBlocks (Blockly) {`];
+    const generatorLines = [`function registerGenerators (Blockly) {`];
+    const toolboxCategoryStrings = [];
+
+    const enMessages = {};
+    const extraLocaleMessages = {};
+    Object.keys(customTranslations).forEach(loc => {
+        extraLocaleMessages[loc] = {};
+    });
+
+    const usedOpcodes = new Set();
+
+    categories.forEach((cat, catIdx) => {
+        const catKey = sanitizeIdentifier(cat.id || cat.name, `cat${catIdx + 1}`);
+        const catMsgKey = `${prefix}_CAT_${catKey.toUpperCase()}`;
+        const catColor = cat.color || CATEGORY_COLORS[catIdx % CATEGORY_COLORS.length];
+        const catSecondary = darkenHexColor(catColor);
+
+        enMessages[catMsgKey] = cat.name || `Category ${catIdx + 1}`;
+        Object.keys(customTranslations).forEach(loc => {
+            const locCatName = customTranslations[loc] &&
+                customTranslations[loc].categories &&
+                customTranslations[loc].categories[cat.id];
+            extraLocaleMessages[loc][catMsgKey] = (locCatName && locCatName.trim()) ?
+                locCatName :
+                enMessages[catMsgKey];
+        });
+
+        const toolboxBlockXmls = [];
+        const blocks = Array.isArray(cat.blocks) ? cat.blocks : [];
+
+        blocks.forEach((blk, blkIdx) => {
+            const rawBlockId = sanitizeIdentifier(blk.id, `block_${catIdx + 1}_${blkIdx + 1}`);
+            let opcode = `${extensionId}_${rawBlockId}`;
+            let suffix = 2;
+            while (usedOpcodes.has(opcode)) {
+                opcode = `${extensionId}_${rawBlockId}_${suffix++}`;
+            }
+            usedOpcodes.add(opcode);
+
+            const blkMsgKey = `${prefix}_${opcode.slice(extensionId.length + 1).toUpperCase()}`;
+
+            if (blk.shape === 'label') {
+                const labelText = blk.content || 'Section';
+                enMessages[blkMsgKey] = labelText;
+                toolboxBlockXmls.push(`    <label text="${escapeXmlAttr(labelText)}"/>`);
+                return;
+            }
+
+            const params = syncParamsWithContent(blk.content, blk.params || []);
+            const message0 = contentToBlocklyMessage(blk.content || opcode, params);
+            enMessages[blkMsgKey] = message0;
+
+            Object.keys(customTranslations).forEach(loc => {
+                const locBlk = customTranslations[loc] &&
+                    customTranslations[loc].blocks &&
+                    customTranslations[loc].blocks[blk.id];
+                const translatedContent = locBlk && locBlk.content && locBlk.content.trim() ?
+                    contentToBlocklyMessage(locBlk.content, params) :
+                    message0;
+                extraLocaleMessages[loc][blkMsgKey] = translatedContent;
+            });
+
+            // Build args0 for Blockly.Blocks[opcode]
+            const argsLines = params.map(param => {
+                if (param.type === 'dropdown') {
+                    const dropdownOptions = Array.isArray(param.options) && param.options.length > 0 ?
+                        param.options :
+                        [{label: 'option', value: '0'}];
+                    const optionEntries = dropdownOptions.map((opt, optIdx) => {
+                        const optKey = `${blkMsgKey}_OPT_${sanitizeIdentifier(param.name).toUpperCase()}_${optIdx}`;
+                        enMessages[optKey] = opt.label || opt.value || `Option ${optIdx + 1}`;
+                        Object.keys(customTranslations).forEach(loc => {
+                            const locBlk = customTranslations[loc] &&
+                                customTranslations[loc].blocks &&
+                                customTranslations[loc].blocks[blk.id];
+                            const locOpt = locBlk && locBlk.options && locBlk.options[optKey];
+                            extraLocaleMessages[loc][optKey] = (locOpt && locOpt.trim()) ?
+                                locOpt :
+                                enMessages[optKey];
+                        });
+                        return `[Blockly.Msg.${optKey}, '${escapeSingleQuote(opt.value)}']`;
+                    });
+                    return [
+                        `                {`,
+                        `                    type: 'field_dropdown',`,
+                        `                    name: '${escapeSingleQuote(param.name)}',`,
+                        `                    options: [`,
+                        `                        ${optionEntries.join(',\n                        ')}`,
+                        `                    ]`,
+                        `                }`
+                    ].join('\n');
+                }
+                if (param.type === 'image') {
+                    const imgSrc = escapeSingleQuote(param.imageDataUri || '');
+                    return [
+                        `                {`,
+                        `                    type: 'field_image',`,
+                        `                    name: '${escapeSingleQuote(param.name)}',`,
+                        `                    src: '${imgSrc}',`,
+                        `                    width: 16,`,
+                        `                    height: 16,`,
+                        `                    alt: '*'`,
+                        `                }`
+                    ].join('\n');
+                }
+                if (param.type === 'boolean') {
+                    return [
+                        `                {`,
+                        `                    type: 'input_value',`,
+                        `                    name: '${escapeSingleQuote(param.name)}',`,
+                        `                    check: 'Boolean'`,
+                        `                }`
+                    ].join('\n');
+                }
+                return [
+                    `                {`,
+                    `                    type: 'input_value',`,
+                    `                    name: '${escapeSingleQuote(param.name)}'`,
+                    `                }`
+                ].join('\n');
+            });
+
+            let shapeExtension = 'shape_statement';
+            if (blk.shape === 'number') {
+                shapeExtension = 'output_number';
+            } else if (blk.shape === 'string') {
+                shapeExtension = 'output_string';
+            } else if (blk.shape === 'boolean') {
+                shapeExtension = 'output_boolean';
+            }
+
+            blocksLines.push(
+                `    Blockly.Blocks['${opcode}'] = {`,
+                `        init: function () {`,
+                `            this.jsonInit({`,
+                `                message0: Blockly.Msg.${blkMsgKey},`,
+                params.length > 0 ? `                args0: [\n${argsLines.join(',\n')}\n                ],` : null,
+                `                colour: '${catColor}',`,
+                `                secondaryColour: '${catSecondary}',`,
+                `                extensions: ['${shapeExtension}']`,
+                `            });`,
+                `        }`,
+                `    };`,
+                ``
+            );
+
+            // Build Blockly.Arduino[opcode]
+            const paramVarMap = new Map();
+            const codeParams = params.filter(p => p.type !== 'image');
+            codeParams.forEach(p => {
+                paramVarMap.set(p.name, `arg_${sanitizeIdentifier(p.name, 'val')}`);
+            });
+
+            const paramExtractLines = codeParams.map(param => {
+                const varName = paramVarMap.get(param.name);
+                if (param.type === 'dropdown') {
+                    return `        const ${varName} = this.getFieldValue('${escapeSingleQuote(param.name)}');`;
+                }
+                if (param.type === 'string') {
+                    const def = escapeSingleQuote(param.defaultValue || '');
+                    return `        const ${varName} = Blockly.Arduino.valueToCode(` +
+                        `block, '${escapeSingleQuote(param.name)}', Blockly.Arduino.ORDER_ATOMIC) || '"${def}"';`;
+                }
+                if (param.type === 'boolean') {
+                    const def = param.defaultValue === 'false' ? 'false' : 'true';
+                    return `        const ${varName} = Blockly.Arduino.valueToCode(` +
+                        `block, '${escapeSingleQuote(param.name)}', Blockly.Arduino.ORDER_ATOMIC) || '${def}';`;
+                }
+                const numDef = escapeSingleQuote(param.defaultValue || '0');
+                return `        const ${varName} = Blockly.Arduino.valueToCode(` +
+                    `block, '${escapeSingleQuote(param.name)}', Blockly.Arduino.ORDER_ATOMIC) || '${numDef}';`;
+            });
+
+            const includeLines = (Array.isArray(blk.includes) ? blk.includes : [])
+                .map(formatIncludeDirective)
+                .filter(Boolean)
+                .map(inc => {
+                    const incHash = shortHash(inc);
+                    return `        Blockly.Arduino.includes_['${extensionId}_inc_${incHash}'] = ` +
+                        `'${escapeSingleQuote(inc)}';`;
+                });
+
+            const buildDynamicKeySuffix = templateStr => {
+                const used = Array.from(paramVarMap.keys()).filter(pName =>
+                    new RegExp(`\\{${pName}\\}`).test(templateStr || '')
+                );
+                if (used.length === 0) {
+                    return `''`;
+                }
+                return `\`_${used.map(pName => `\${${paramVarMap.get(pName)}}`).join('_')}\``;
+            };
+
+            const declareTrimmed = blk.declare ? blk.declare.trim() : '';
+            const declareExpr = declareTrimmed ?
+                `        Blockly.Arduino.definitions_['${extensionId}_def_${shortHash(declareTrimmed)}' + ` +
+                `${buildDynamicKeySuffix(declareTrimmed)}] = ` +
+                `${compileCppTemplateToJsExpr(declareTrimmed, paramVarMap)};` :
+                null;
+
+            const setupTrimmed = blk.setup ? blk.setup.trim() : '';
+            const setupExpr = setupTrimmed ?
+                `        Blockly.Arduino.setups_['${extensionId}_setup_${shortHash(setupTrimmed)}' + ` +
+                `${buildDynamicKeySuffix(setupTrimmed)}] = ` +
+                `${compileCppTemplateToJsExpr(setupTrimmed, paramVarMap)};` :
+                null;
+
+            const loopTrimmed = blk.loop ? blk.loop.trim() : '';
+            const loopExpr = loopTrimmed ?
+                `        Blockly.Arduino.loops_['${extensionId}_loop_${shortHash(loopTrimmed)}' + ` +
+                `${buildDynamicKeySuffix(loopTrimmed)}] = ` +
+                `${compileCppTemplateToJsExpr(loopTrimmed, paramVarMap)};` :
+                null;
+
+            const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
+            const codeRaw = (blk.code || '').trim();
+            let returnLine;
+            if (isReporter) {
+                const expr = codeRaw ? compileCppTemplateToJsExpr(codeRaw, paramVarMap) : `'0'`;
+                returnLine = `        return [${expr}, Blockly.Arduino.ORDER_ATOMIC];`;
+            } else {
+                returnLine = codeRaw ?
+                    `        return ${compileCppTemplateToJsExpr(`${codeRaw}\n`, paramVarMap)};` :
+                    `        return '';`;
+            }
+
+            generatorLines.push(
+                `    Blockly.Arduino['${opcode}'] = function (block) {`,
+                ...paramExtractLines,
+                ...includeLines,
+                declareExpr,
+                setupExpr,
+                loopExpr,
+                returnLine,
+                `    };`,
+                ``
+            );
+
+            // Build Toolbox XML for this block
+            const valueShadowXmls = params
+                .filter(p => p.type === 'number' || p.type === 'string')
+                .map(p => {
+                    if (p.type === 'string') {
+                        return [
+                            `        <value name="${escapeXmlAttr(p.name)}">`,
+                            `            <shadow type="text">`,
+                            `                <field name="TEXT">${escapeXmlAttr(p.defaultValue || '')}</field>`,
+                            `            </shadow>`,
+                            `        </value>`
+                        ].join('\n');
+                    }
+                    return [
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="math_number">`,
+                        `                <field name="NUM">${escapeXmlAttr(p.defaultValue || '0')}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n');
+                });
+
+            if (valueShadowXmls.length > 0) {
+                toolboxBlockXmls.push(
+                    `    <block type="${opcode}" id="${opcode}">`,
+                    ...valueShadowXmls,
+                    `    </block>`
+                );
+            } else {
+                toolboxBlockXmls.push(`    <block type="${opcode}" id="${opcode}"/>`);
+            }
+        });
+
+        toolboxCategoryStrings.push([
+            `<category name="%{BKY_${catMsgKey}}" id="${prefix}_${catKey.toUpperCase()}" ` +
+            `colour="${catColor}" secondaryColour="${catSecondary}">`,
+            ...toolboxBlockXmls,
+            `</category>`
+        ].join('\n'));
+    });
+
+    blocksLines.push(`    return Blockly;`, `}`, ``, `exports = registerBlocks;`, ``);
+    generatorLines.push(`    return Blockly;`, `}`, ``, `exports = registerGenerators;`, ``);
+
+    const toolboxJs = [
+        `function registerToolboxs () {`,
+        `    return \``,
+        toolboxCategoryStrings.join('\n'),
+        `\`;`,
+        `}`,
+        ``,
+        `exports = registerToolboxs;`,
+        ``
+    ].join('\n');
+
+    // 4. translations.js
+    const interfaceTranslations = {
+        en: {
+            [`${extensionId}.name`]: name,
+            [`${extensionId}.description`]: description
+        }
+    };
+    Object.keys(customTranslations).forEach(loc => {
+        const t = customTranslations[loc] || {};
+        interfaceTranslations[loc] = {
+            [`${extensionId}.name`]: (t.extensionName && t.extensionName.trim()) ? t.extensionName : name,
+            [`${extensionId}.description`]: (t.extensionDescription && t.extensionDescription.trim()) ?
+                t.extensionDescription :
+                description
+        };
+    });
+
+    const serializeMsgAssign = (loc, map) => [
+        `    Blockly.ScratchMsgs.locales['${escapeSingleQuote(loc)}'] = ` +
+            `Blockly.ScratchMsgs.locales['${escapeSingleQuote(loc)}'] || {};`,
+        `    Object.assign(Blockly.ScratchMsgs.locales['${escapeSingleQuote(loc)}'], ${JSON.stringify(map, null, 8)});`
+    ].join('\n');
+
+    const translationsLines = [
+        `function getInterfaceTranslations () {`,
+        `    return ${JSON.stringify(interfaceTranslations, null, 4)};`,
+        `}`,
+        ``,
+        `function registerBlocksMessages (Blockly) {`,
+        serializeMsgAssign('en', enMessages),
+        ...Object.keys(extraLocaleMessages).map(loc => serializeMsgAssign(loc, extraLocaleMessages[loc])),
+        `    return Blockly;`,
+        `}`,
+        ``,
+        `if (typeof module !== 'undefined') {`,
+        `    module.exports = {getInterfaceTranslations};`,
+        `}`,
+        `exports = registerBlocksMessages;`,
+        ``
+    ];
+
+    return {
+        indexJs: indexLines.join('\n'),
+        blocksJs: blocksLines.filter(line => line !== null).join('\n'),
+        generatorJs: generatorLines.filter(line => line !== null).join('\n'),
+        toolboxJs: toolboxJs,
+        translationsJs: translationsLines.join('\n')
+    };
+};
+
+module.exports = {
+    BLOCK_SHAPES,
+    BUILDER_LOCALES,
+    CATEGORY_COLORS,
+    PARAM_TYPES,
+    compileBuilderProject,
+    contentToBlocklyMessage,
+    createDefaultBuilderProject,
+    darkenHexColor,
+    extractParamNamesFromContent,
+    syncParamsWithContent
+};

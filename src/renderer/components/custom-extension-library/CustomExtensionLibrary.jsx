@@ -1,0 +1,367 @@
+import {ipcRenderer} from 'electron';
+import bindAll from 'lodash.bindall';
+import PropTypes from 'prop-types';
+import React from 'react';
+import VM from 'openblock-vm';
+import {compose} from 'redux';
+import {connect} from 'react-redux';
+import {defineMessages, FormattedMessage, injectIntl, intlShape} from 'react-intl';
+
+import analytics from 'openblock-gui/src/lib/analytics';
+import extensionLibraryContent from 'openblock-gui/src/lib/libraries/extensions/index.jsx';
+import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
+import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
+
+import CustomExtensionModal from './CustomExtensionModal.jsx';
+import styles from './CustomExtensionLibrary.css';
+
+const messages = defineMessages({
+    extensionTitle: {
+        defaultMessage: 'Choose an Extension',
+        description: 'Heading for the extension library',
+        id: 'gui.extensionLibrary.chooseAnExtension'
+    },
+    extensionUrl: {
+        defaultMessage: 'Enter the URL of the extension',
+        description: 'Prompt for unoffical extension url',
+        id: 'gui.extensionLibrary.extensionUrl'
+    },
+    shieldTag: {
+        id: 'gui.library.shieldTag',
+        defaultMessage: 'Shield',
+        description: 'Shield tag to filter all shield libraries.'
+    },
+    actuatorTag: {
+        id: 'gui.library.actuatorTag',
+        defaultMessage: 'Actuator',
+        description: 'Actuator tag to filter all actuator libraries.'
+    },
+    sensorTag: {
+        id: 'gui.library.sensorTag',
+        defaultMessage: 'Sensor',
+        description: 'Sensor tag to filter all sensor libraries.'
+    },
+    displayTag: {
+        id: 'gui.library.displayTag',
+        defaultMessage: 'Display',
+        description: 'Display tag to filter all display libraries.'
+    },
+    communicationTag: {
+        id: 'gui.library.communicationTag',
+        defaultMessage: 'Communication',
+        description: 'Communication tag to filter all communication libraries.'
+    },
+    otherTag: {
+        id: 'gui.library.otherTag',
+        defaultMessage: 'Other',
+        description: 'Other tag to filter all other libraries.'
+    },
+    customTag: {
+        id: 'gui.extensionLibrary.customTag',
+        defaultMessage: 'Custom',
+        description: 'Custom tag to filter imported or user-created extensions.'
+    }
+});
+
+const SHIELD_TAG = {tag: 'shield', intlLabel: messages.shieldTag};
+const ACTUATOR_TAG = {tag: 'actuator', intlLabel: messages.actuatorTag};
+const SENSOR_TAG = {tag: 'sensor', intlLabel: messages.sensorTag};
+const DISPLAY_TAG = {tag: 'display', intlLabel: messages.displayTag};
+const COMMUNICATION_TAG = {tag: 'communication', intlLabel: messages.communicationTag};
+const OTHER_TAG = {tag: 'other', intlLabel: messages.otherTag};
+const CUSTOM_TAG = {tag: 'custom', intlLabel: messages.customTag};
+const tagListPrefix = [SHIELD_TAG, ACTUATOR_TAG, SENSOR_TAG, DISPLAY_TAG, COMMUNICATION_TAG, OTHER_TAG, CUSTOM_TAG];
+
+class ExtensionLibrary extends React.PureComponent {
+    constructor (props) {
+        super(props);
+        bindAll(this, [
+            'handleUpdateScratchExtensions',
+            'handleUpdateDeviceExtensions',
+            'handleItemSelect',
+            'handleImportExtension',
+            'handleOpenCreateModal',
+            'handleCloseCreateModal',
+            'handleBeforeDeleteExtension',
+            'handleDismissNotice'
+        ]);
+        this.state = {
+            scratchExtensions: [],
+            deviceExtensions: [],
+            createModalOpen: false,
+            statusNotice: null
+        };
+    }
+
+    componentDidMount () {
+        if (this.props.isRealtimeMode) {
+            this.handleUpdateScratchExtensions();
+        } else {
+            this.handleUpdateDeviceExtensions();
+        }
+    }
+
+    handleUpdateScratchExtensions () {
+        return this.props.vm.extensionManager.getExtensionsList(Object.assign([], extensionLibraryContent))
+            .then(data => {
+                if (data) {
+                    this.setState({scratchExtensions: data});
+                }
+            });
+    }
+
+    handleUpdateDeviceExtensions () {
+        return this.props.vm.extensionManager.getDeviceExtensionsList()
+            .then(data => {
+                if (data) {
+                    this.setState({deviceExtensions: data});
+                }
+            });
+    }
+
+    isExtensionCompatibleWithCurrentDevice (extension) {
+        if (!extension || !extension.supportDevice) {
+            return true;
+        }
+        const device = this.props.deviceData.find(dev => dev.deviceId === this.props.deviceId);
+        return extension.supportDevice.includes(this.props.deviceId) ||
+            Boolean(device && extension.supportDevice.includes(device.deviceExtensionsCompatible)) ||
+            extension.supportDevice.includes('*');
+    }
+
+    handleItemSelect (item) {
+        const id = item.extensionId;
+
+        if (this.props.isRealtimeMode) {
+            let url = item.extensionURL ? item.extensionURL : id;
+            if (!item.disabled && !id) {
+                // eslint-disable-next-line no-alert
+                url = prompt(this.props.intl.formatMessage(messages.extensionUrl));
+            }
+            if (id && !item.disabled) {
+                if (this.props.vm.extensionManager.isExtensionLoaded(url)) {
+                    this.props.vm.extensionManager.unloadExtension(url);
+                    this.handleUpdateScratchExtensions();
+                } else {
+                    this.props.vm.extensionManager.loadExtensionURL(url).then(() => {
+                        this.handleUpdateScratchExtensions();
+                        analytics.event({
+                            category: 'extensions',
+                            action: 'select extension',
+                            label: id
+                        });
+                    })
+                        .catch(err => {
+                            this.setState({
+                                statusNotice: {
+                                    type: 'error',
+                                    text: `Failed to load extension "${item.name || id}": ${err.message || err}`
+                                }
+                            });
+                        });
+                }
+            }
+        } else if (id && !item.disabled) {
+            if (this.props.vm.extensionManager.isDeviceExtensionLoaded(id)) {
+                this.props.vm.extensionManager.unloadDeviceExtension(id);
+                this.handleUpdateDeviceExtensions();
+            } else {
+                this.props.vm.extensionManager.loadDeviceExtension(id).then(() => {
+                    this.handleUpdateDeviceExtensions();
+                    analytics.event({
+                        category: 'extensions',
+                        action: 'select device extension',
+                        label: id
+                    });
+                })
+                    .catch(err => {
+                        console.error(err); // eslint-disable-line no-console
+                        this.setState({
+                            statusNotice: {
+                                type: 'error',
+                                text: `Failed to load extension "${item.name || id}": ${err.message || err}`
+                            }
+                        });
+                    });
+            }
+        }
+    }
+
+    async handleImportExtension () {
+        this.setState({statusNotice: null});
+        const result = await ipcRenderer.invoke('custom-extensions:import-file', this.props.locale);
+        if (!result || result.canceled) {
+            return;
+        }
+        if (!result.ok) {
+            this.setState({
+                statusNotice: {
+                    type: 'error',
+                    text: result.error || 'Failed to import extension.'
+                }
+            });
+            return;
+        }
+
+        await this.handleUpdateDeviceExtensions();
+
+        const imported = Array.isArray(result.imported) ? result.imported : [];
+        const names = imported.map(ext => `${ext.name} (${ext.extensionId})`).join(', ');
+        let detail = '';
+        if (this.props.isRealtimeMode) {
+            detail = ' Switch to Upload mode and select a supported device to use this device extension.';
+        } else if (imported.length > 0 && !imported.some(ext => this.isExtensionCompatibleWithCurrentDevice(ext))) {
+            const supported = Array.from(new Set(
+                imported.reduce((acc, ext) => acc.concat(ext.supportDevice || []), [])
+            )).join(', ');
+            detail = ` Note: current board is not in supportDevice (${supported}).` +
+                ' Select a supported board or edit supported devices in "+ Create Extension".';
+        }
+
+        this.setState({
+            statusNotice: {
+                type: 'success',
+                text: `Imported ${names}.${detail}`
+            }
+        });
+    }
+
+    handleOpenCreateModal () {
+        this.setState({createModalOpen: true, statusNotice: null});
+    }
+
+    handleCloseCreateModal () {
+        this.setState({createModalOpen: false});
+    }
+
+    handleBeforeDeleteExtension (extensionId) {
+        if (this.props.vm.extensionManager.isDeviceExtensionLoaded(extensionId)) {
+            this.props.vm.extensionManager.unloadDeviceExtension(extensionId);
+        }
+    }
+
+    handleDismissNotice () {
+        this.setState({statusNotice: null});
+    }
+
+    render () {
+        let extensionLibraryThumbnailData = [];
+        const device = this.props.deviceData.find(dev => dev.deviceId === this.props.deviceId);
+        const filterAndSort = extensions => extensions.filter(extension => {
+            if (extension.supportDevice) {
+                return extension.supportDevice.includes(this.props.deviceId) ||
+                    Boolean(device && extension.supportDevice.includes(device.deviceExtensionsCompatible)) ||
+                    extension.supportDevice.includes('*');
+            }
+            return true;
+        })
+            .map(extension => ({
+                rawURL: extension.iconURL || extensionIcon,
+                ...extension
+            }))
+            .sort((a, b) => {
+                if ((b.isLoaded !== true) && (a.isLoaded === true)) return -1;
+                return 1;
+            });
+
+        if (this.props.isRealtimeMode) {
+            extensionLibraryThumbnailData = filterAndSort(this.state.scratchExtensions);
+        } else {
+            extensionLibraryThumbnailData = filterAndSort(this.state.deviceExtensions);
+        }
+
+        const {statusNotice} = this.state;
+
+        return (
+            <React.Fragment>
+                <LibraryComponent
+                    autoClose={false}
+                    data={extensionLibraryThumbnailData}
+                    filterable
+                    id="extensionLibrary"
+                    isUnloadble
+                    tags={this.props.isRealtimeMode ? [] : tagListPrefix}
+                    title={this.props.intl.formatMessage(messages.extensionTitle)}
+                    visible={this.props.visible}
+                    onItemSelected={this.handleItemSelect}
+                    onRequestClose={this.props.onRequestClose}
+                />
+                <div className={styles.headerActions}>
+                    <button
+                        className={styles.actionButton}
+                        title="Import .zip, .mext, or index.js"
+                        type="button"
+                        onClick={this.handleImportExtension}
+                    >
+                        <FormattedMessage
+                            defaultMessage="Import Extension"
+                            description="Button to import an OpenBlock or mBlock extension (.zip / .mext)"
+                            id="gui.extensionLibrary.importCustomExtension"
+                        />
+                    </button>
+                    <button
+                        className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
+                        type="button"
+                        onClick={this.handleOpenCreateModal}
+                    >
+                        <FormattedMessage
+                            defaultMessage="+ Create Extension"
+                            description="Button to open the create or manage custom extension modal"
+                            id="gui.extensionLibrary.createCustomExtension"
+                        />
+                    </button>
+                </div>
+                {statusNotice ? (
+                    <div
+                        className={`${styles.statusBanner} ${
+                            statusNotice.type === 'error' ? styles.statusBannerError : styles.statusBannerSuccess
+                        }`}
+                    >
+                        <span>{statusNotice.text}</span>
+                        <button
+                            aria-label="Close"
+                            className={styles.statusBannerClose}
+                            type="button"
+                            onClick={this.handleDismissNotice}
+                        >
+                            ×
+                        </button>
+                    </div>
+                ) : null}
+                {this.state.createModalOpen ? (
+                    <CustomExtensionModal
+                        locale={this.props.locale}
+                        onBeforeDeleteExtension={this.handleBeforeDeleteExtension}
+                        onExtensionsChanged={this.handleUpdateDeviceExtensions}
+                        onRequestClose={this.handleCloseCreateModal}
+                    />
+                ) : null}
+            </React.Fragment>
+        );
+    }
+}
+
+ExtensionLibrary.propTypes = {
+    deviceData: PropTypes.instanceOf(Array).isRequired,
+    deviceId: PropTypes.string,
+    intl: intlShape.isRequired,
+    isRealtimeMode: PropTypes.bool,
+    locale: PropTypes.string,
+    onRequestClose: PropTypes.func,
+    visible: PropTypes.bool,
+    vm: PropTypes.instanceOf(VM).isRequired // eslint-disable-line react/no-unused-prop-types
+};
+
+const mapStateToProps = state => ({
+    deviceData: state.scratchGui.deviceData.deviceData,
+    deviceId: state.scratchGui.device.deviceId,
+    isRealtimeMode: state.scratchGui.programMode.isRealtimeMode,
+    locale: state.locales.locale
+});
+
+export default compose(
+    injectIntl,
+    connect(
+        mapStateToProps
+    )
+)(ExtensionLibrary);

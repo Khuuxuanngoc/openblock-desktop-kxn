@@ -34,6 +34,7 @@ import {makeDeviceLibrary} from 'openblock-gui/src//lib/libraries/devices/index.
 import ElectronStorageHelper from '../common/ElectronStorageHelper';
 
 import {patchVmExtensionManager} from './customBoardsRuntime';
+import {patchVmCustomExtensions} from './customExtensionsRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
 
 /**
@@ -53,6 +54,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 'handleUpdateProjectTitle'
             ]);
             patchVmExtensionManager(this.props.vm);
+            patchVmCustomExtensions(this.props.vm, () => this.props.locale);
             this.props.onLoadingStarted();
             ipcRenderer.invoke('get-initial-project-data').then(async initialProjectData => {
                 const hasInitialProject = initialProjectData && (initialProjectData.length > 0);

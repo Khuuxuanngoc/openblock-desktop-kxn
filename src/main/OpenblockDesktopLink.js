@@ -2,6 +2,7 @@ import {app} from 'electron';
 import path from 'path';
 import os from 'os';
 import {execFile, spawn} from 'child_process';
+import Module from 'module';
 import fs from 'fs-extra';
 
 import sudo from 'sudo-prompt';
@@ -9,6 +10,112 @@ import {productName} from '../../package.json';
 
 import OpenBlockLink from 'openblock-link';
 import OpenblockResourceServer from 'openblock-resource';
+
+/**
+ * Locate a bundled subfolder library matching a slash `#include` path (e.g. `MKL-S01/UltraSonicDistanceSensor.h`).
+ * @param {Array.<string>} libraryPaths - extension library root directories.
+ * @param {string} relHeader - normalized include path containing `/`.
+ * @returns {?string} source directory for the top-level subfolder, or null if not found.
+ */
+const findSubDirLibraryFolder = (libraryPaths, relHeader) => {
+    const parts = relHeader.split('/').filter(Boolean);
+    if (parts.length < 2) {
+        return null;
+    }
+    const subDir = parts[0];
+
+    for (const libDir of libraryPaths) {
+        if (!libDir || !fs.existsSync(libDir)) {
+            continue;
+        }
+        const candidates = [
+            {folder: path.join(libDir, subDir), checkFile: path.join(libDir, relHeader)},
+            {folder: path.join(libDir, subDir, 'src', subDir), checkFile: path.join(libDir, subDir, 'src', relHeader)},
+            {folder: path.join(libDir, '..', 'lib', subDir), checkFile: path.join(libDir, '..', 'lib', relHeader)}
+        ];
+        for (const candidate of candidates) {
+            if (fs.existsSync(candidate.folder) && fs.existsSync(candidate.checkFile)) {
+                return candidate.folder;
+            }
+        }
+    }
+    return null;
+};
+
+/**
+ * Copy any slash-included extension sub-libraries into `<sketch>/src/<subDir>` and rewrite their
+ * `#include` directives to `"src/<subDir>/..."` so `arduino-cli` discovers and compiles them reliably.
+ * @param {string} code - generated `.ino` sketch source.
+ * @param {string} codeFolderPath - Arduino CLI sketch folder path.
+ * @param {Array.<string>} libraryPaths - extension library root directories.
+ * @returns {string} rewritten sketch code ready for `arduino-cli`.
+ */
+const prepareSketchCodeAndLibs = (code, codeFolderPath, libraryPaths) => {
+    if (!codeFolderPath || typeof code !== 'string') {
+        return code;
+    }
+
+    const sketchSrcDir = path.join(codeFolderPath, 'src');
+    fs.removeSync(sketchSrcDir);
+
+    if (!Array.isArray(libraryPaths) || libraryPaths.length === 0) {
+        return code;
+    }
+
+    const copiedSubDirs = new Set();
+    return code.replace(/^(\s*#\s*include\s*)(["<])([^">\r\n]+)[">]/gm, (fullMatch, prefix, quoteChar, rawInc) => {
+        const normInc = rawInc.replace(/\\/g, '/').replace(/^\/+/, '');
+        if (normInc.indexOf('/') === -1 || normInc.startsWith('src/')) {
+            return fullMatch;
+        }
+        const subDir = normInc.split('/')[0];
+        const sourceFolder = findSubDirLibraryFolder(libraryPaths, normInc);
+        if (!sourceFolder) {
+            return fullMatch;
+        }
+        if (!copiedSubDirs.has(subDir)) {
+            const destFolder = path.join(sketchSrcDir, subDir);
+            fs.ensureDirSync(sketchSrcDir);
+            fs.copySync(sourceFolder, destFolder, {overwrite: true});
+            copiedSubDirs.add(subDir);
+        }
+        return `${prefix}"src/${normInc}"`;
+    });
+};
+
+/**
+ * Patch `openblock-link`'s `Arduino.prototype.build` so custom extension libraries using subfolder
+ * `#include` paths (e.g. mBlock `.mext` `#include "MKL-S01/UltraSonicDistanceSensor.h"`) compile cleanly.
+ */
+const patchOpenBlockLinkArduinoBuild = () => {
+    const cache = Module._cache || {};
+    const arduinoModuleKey = Object.keys(cache).find(key =>
+        /[\\/]openblock-link[\\/]src[\\/]upload[\\/]arduino\.js$/i.test(key)
+    );
+    const ArduinoClass = arduinoModuleKey && cache[arduinoModuleKey] && cache[arduinoModuleKey].exports;
+    if (!ArduinoClass || !ArduinoClass.prototype || ArduinoClass.prototype.__customExtLibPatched) {
+        return;
+    }
+
+    ArduinoClass.prototype.__customExtLibPatched = true;
+    const origBuild = ArduinoClass.prototype.build;
+    ArduinoClass.prototype.build = function (code) {
+        const cliPath = this._arduinoCliPath;
+        if (cliPath && !fs.existsSync(cliPath) && !fs.existsSync(`${cliPath}.exe`)) {
+            const msg = `Missing arduino-cli at "${cliPath}". ` +
+                'Run "npm run fetch:tools" or copy the tools folder into the app root.';
+            if (typeof this._sendstd === 'function') {
+                this._sendstd(`\r\n${msg}\r\n`);
+            }
+            return Promise.reject(new Error(msg));
+        }
+        const libs = (this._config && Array.isArray(this._config.library)) ? this._config.library : [];
+        const preparedCode = prepareSketchCodeAndLibs(code, this._codeFolderPath, libs);
+        return origBuild.call(this, preparedCode);
+    };
+};
+
+patchOpenBlockLinkArduinoBuild();
 
 class OpenblockDesktopLink {
     constructor () {
@@ -84,4 +191,5 @@ class OpenblockDesktopLink {
     }
 }
 
+export {prepareSketchCodeAndLibs};
 export default OpenblockDesktopLink;

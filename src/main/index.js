@@ -19,6 +19,18 @@ import {
     listCustomBoards,
     saveCustomBoard
 } from './customBoardsStore';
+import {
+    deleteCustomExtension,
+    exportCustomExtensionToZip,
+    getCustomExtensionScripts,
+    getCustomExtensionSources,
+    getCustomExtensionsDir,
+    importCustomExtensionFromFile,
+    importCustomExtensionFromFolder,
+    listCustomExtensions,
+    readLibFilesRecursive,
+    saveCustomExtension
+} from './customExtensionsStore';
 import log from '../common/log.js';
 import {productName, version} from '../../package.json';
 
@@ -725,4 +737,182 @@ ipcMain.handle('custom-boards:open-folder', async () => {
     const dir = getCustomBoardsDir();
     const errMsg = await shell.openPath(dir);
     return {ok: !errMsg, configDir: dir, error: errMsg || null};
+});
+
+ipcMain.handle('custom-extensions:list', (event, locale) => listCustomExtensions(locale));
+
+ipcMain.handle('custom-extensions:get-scripts', (event, extensionId, locale) => {
+    try {
+        return {ok: true, ...getCustomExtensionScripts(extensionId, locale)};
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:get-sources', (event, extensionId, locale) => {
+    try {
+        return {ok: true, ...getCustomExtensionSources(extensionId, locale)};
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:save', (event, payload, locale) => {
+    try {
+        return saveCustomExtension(payload, locale);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:delete', (event, extensionId, locale) => {
+    try {
+        return deleteCustomExtension(extensionId, locale);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:import-file', async (event, locale) => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Import OpenBlock / mBlock Extension (.zip, .mext, or index.js)',
+            filters: [
+                {name: 'OpenBlock / mBlock Extension', extensions: ['zip', 'mext', 'js']},
+                {name: 'mBlock Extension (.mext)', extensions: ['mext']},
+                {name: 'Zip Archives', extensions: ['zip']},
+                {name: 'All Files', extensions: ['*']}
+            ],
+            properties: ['openFile', 'multiSelections']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const imported = [];
+        let latestResult = null;
+        for (const filePath of result.filePaths) {
+            latestResult = await importCustomExtensionFromFile(filePath, locale);
+            imported.push(...latestResult.imported);
+        }
+        return {
+            ok: true,
+            canceled: false,
+            imported: imported,
+            extensions: latestResult ? latestResult.extensions : listCustomExtensions(locale).extensions,
+            extensionsDir: latestResult ? latestResult.extensionsDir : getCustomExtensionsDir()
+        };
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:import-folder', async (event, locale) => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Select OpenBlock Extension Folder',
+            properties: ['openDirectory']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const res = importCustomExtensionFromFolder(result.filePaths[0], locale);
+        return {
+            ok: true,
+            canceled: false,
+            imported: res.imported,
+            extensions: res.extensions,
+            extensionsDir: res.extensionsDir
+        };
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:export-zip', async (event, payload) => {
+    try {
+        const defaultName = `${(payload && payload.extensionId) || 'custom-extension'}.zip`;
+        const result = await dialog.showSaveDialog(_windows.main, {
+            title: 'Export Extension Archive (.zip)',
+            defaultPath: path.join(getCustomExtensionsDir(), defaultName),
+            filters: [{name: 'Zip Archive', extensions: ['zip']}]
+        });
+        if (result.canceled || !result.filePath) {
+            return {canceled: true};
+        }
+        const res = await exportCustomExtensionToZip(payload, result.filePath);
+        return {ok: true, canceled: false, filePath: res.filePath};
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:pick-icon', async () => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Select Extension Icon',
+            filters: [
+                {name: 'Images', extensions: ['png', 'svg', 'jpg', 'jpeg', 'gif', 'webp']}
+            ],
+            properties: ['openFile']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const filePath = result.filePaths[0];
+        const dataUri = imageFileToDataUri(filePath);
+        return {
+            ok: true,
+            canceled: false,
+            dataUri,
+            fileName: path.basename(filePath)
+        };
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:pick-library-dir', async () => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Select Arduino C/C++ Library Folder',
+            properties: ['openDirectory']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const dirPath = result.filePaths[0];
+        const libFiles = readLibFilesRecursive(dirPath);
+        return {ok: true, canceled: false, dirPath, libFiles};
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:pick-source-files', async () => {
+    try {
+        const result = await dialog.showOpenDialog(_windows.main, {
+            title: 'Select C/C++ Source Files (.h, .cpp, .c)',
+            filters: [
+                {name: 'C/C++ Source Files', extensions: ['h', 'hpp', 'cpp', 'c', 'cc', 'txt', 'properties']},
+                {name: 'All Files', extensions: ['*']}
+            ],
+            properties: ['openFile', 'multiSelections']
+        });
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+            return {canceled: true};
+        }
+        const files = result.filePaths.map(filePath => ({
+            path: path.basename(filePath),
+            content: fs.readFileSync(filePath, 'utf8')
+        }));
+        return {ok: true, canceled: false, files};
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-extensions:open-folder', async () => {
+    const dir = getCustomExtensionsDir();
+    const errMsg = await shell.openPath(dir);
+    return {ok: !errMsg, extensionsDir: dir, error: errMsg || null};
 });

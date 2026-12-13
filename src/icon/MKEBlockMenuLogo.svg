@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 36">
+  <g transform="translate(2, 3) scale(0.0315)" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 240,22 L 22,22 L 22,223" stroke-width="48"/>
+    <path d="M 784,22 L 1002,22 L 1002,223" stroke-width="48"/>
+    <path d="M 22,698 L 22,899 L 240,899" stroke-width="48"/>
+    <path d="M 1002,698 L 1002,899 L 784,899" stroke-width="48"/>
+    <polygon points="512,96 809,278 809,642 512,824 215,642 215,278" stroke-width="118"/>
+    <polyline points="358,535 512,628 666,535" stroke-width="94"/>
+  </g>
+  <text x="44" y="25.5" fill="#FFFFFF" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="800" letter-spacing="0.4">MKEBlock</text>
+</svg>

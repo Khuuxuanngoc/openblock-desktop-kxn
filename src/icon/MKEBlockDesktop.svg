@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="mkeblock-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4D97FF"/>
+      <stop offset="100%" stop-color="#1E5CE6"/>
+    </linearGradient>
+    <linearGradient id="mkeblock-shine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" ry="54" fill="url(#mkeblock-bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="52" ry="52" fill="none" stroke="url(#mkeblock-shine)" stroke-width="3"/>
+  <g transform="translate(42, 50) scale(0.168)" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 240,22 L 22,22 L 22,223" stroke-width="46"/>
+    <path d="M 784,22 L 1002,22 L 1002,223" stroke-width="46"/>
+    <path d="M 22,698 L 22,899 L 240,899" stroke-width="46"/>
+    <path d="M 1002,698 L 1002,899 L 784,899" stroke-width="46"/>
+    <polygon points="512,96 809,278 809,642 512,824 215,642 215,278" stroke-width="116"/>
+    <polyline points="358,535 512,628 666,535" stroke-width="92"/>
+  </g>
+</svg>

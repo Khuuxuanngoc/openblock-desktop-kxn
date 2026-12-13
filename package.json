@@ -1,7 +1,7 @@
 {
-  "name": "openblock-desktop",
-  "productName": "OpenBlockDesktop",
-  "description": "OpenBlock as a self-contained desktop application",
+  "name": "mkeblock",
+  "productName": "MKEBlock",
+  "description": "MKEBlock Desktop - Block programming environment for MakerEDU & ESP hardware",
   "author": "Openblock.cc Team <contact@openblock.cc> (http://www.openblock.cc/)",
   "version": "2.6.3",
   "license": "MIT",

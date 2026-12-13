@@ -85,6 +85,36 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /openblock-logo\.svg$/,
+                    resource => {
+                        const isMenuBar = resource.context &&
+                            /[\\/]openblock-gui[\\/]src[\\/]components[\\/]menu-bar$/.test(resource.context);
+                        if (isMenuBar) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'icon',
+                                'MKEBlockMenuLogo.svg'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /openblock-logo-small\.svg$/,
+                    resource => {
+                        const isMenuBar = resource.context &&
+                            /[\\/]openblock-gui[\\/]src[\\/]components[\\/]menu-bar$/.test(resource.context);
+                        if (isMenuBar) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'icon',
+                                'MKEBlockMenuLogoSmall.svg'
+                            );
+                        }
+                    }
                 )
             ]
         }

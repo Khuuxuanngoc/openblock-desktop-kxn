@@ -36,6 +36,7 @@ import ElectronStorageHelper from '../common/ElectronStorageHelper';
 import {patchVmExtensionManager} from './customBoardsRuntime';
 import {patchVmCustomExtensions} from './customExtensionsRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
+import menuLogo from '../icon/MKEBlockMenuLogo.svg';
 
 /**
  * Higher-order component to add desktop logic to the GUI.
@@ -190,6 +191,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 canModifyCloudData={false}
                 canSave={false}
                 isScratchDesktop
+                logo={menuLogo}
                 onClickAbout={[
                     {
                         title: (<FormattedMessage

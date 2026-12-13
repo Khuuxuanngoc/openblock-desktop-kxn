@@ -49,7 +49,17 @@ import locales from 'openblock-l10n/locales/desktop-msgs';
 const storage = new ElectronStore();
 const desktopLink = new DesktopLink();
 
-formatMessage.setup({translations: locales});
+const rebrandMessages = rawLocales => Object.keys(rawLocales).reduce((acc, localeKey) => {
+    const entries = rawLocales[localeKey];
+    acc[localeKey] = Object.keys(entries).reduce((msgAcc, msgKey) => {
+        const val = entries[msgKey];
+        msgAcc[msgKey] = typeof val === 'string' ? val.replace(/Open[Bb]lock/g, productName) : val;
+        return msgAcc;
+    }, {});
+    return acc;
+}, {});
+
+formatMessage.setup({translations: rebrandMessages(locales)});
 
 // suppress deprecation warning; this will be the default in Electron 9
 app.allowRendererProcessReuse = true;
@@ -103,7 +113,7 @@ const displayPermissionDeniedWarning = (browserWindow, permissionType) => {
         message = formatMessage({
             id: 'index.cameraPermissionDeniedMessage',
             default: 'Permission to use the camera has been denied. ' +
-                'OpenBlock will not be able to take a photo or use video sensing blocks.',
+                `${productName} will not be able to take a photo or use video sensing blocks.`,
             description: 'message for camera permission denied'
         });
         break;
@@ -116,7 +126,7 @@ const displayPermissionDeniedWarning = (browserWindow, permissionType) => {
         message = formatMessage({
             id: 'index.microphonePermissionDeniedMessage',
             default: 'Permission to use the microphone has been denied. ' +
-                    'OpenBlock will not be able to record sounds or detect loudness.',
+                    `${productName} will not be able to record sounds or detect loudness.`,
             description: 'message for microphone permission denied'
         });
         break;
@@ -138,14 +148,15 @@ const displayPermissionDeniedWarning = (browserWindow, permissionType) => {
     case 'darwin':
         instructions = formatMessage({
             id: 'index.darwinPermissionDeniedInstructions',
-            default: 'To change OpenBlock permissions, please check "Security & Privacy" in System Preferences.',
+            default: `To change ${productName} permissions, please check "Security & Privacy" in System Preferences.`,
             description: 'prompt for fix darwin permission denied instructions'
         });
         break;
     default:
         instructions = formatMessage({
             id: 'index.permissionDeniedInstructions',
-            default: 'To change OpenBlock permissions, please check your system settings and restart OpenBlock.',
+            default: `To change ${productName} permissions, ` +
+                `please check your system settings and restart ${productName}.`,
             description: 'prompt for fix permission denied instructions'
         });
         break;
@@ -244,10 +255,14 @@ const handlePermissionRequest = async (webContents, permission, callback, detail
     return callback(true);
 };
 
+const devWindowIconPath = path.join(process.cwd(), 'buildResources', 'MKEBlock.png');
+const windowIcon = (isDevelopment && fs.existsSync(devWindowIconPath)) ? devWindowIconPath : null;
+
 const createWindow = ({search = null, url = 'index.html', ...browserWindowOptions}) => {
     const window = new BrowserWindow({
         useContentSize: true,
         show: false,
+        ...(windowIcon ? {icon: windowIcon} : {}),
         webPreferences: {
             contextIsolation: false,
             nodeIntegration: true
@@ -328,7 +343,7 @@ const createLoadingWindow = () => {
         transparent: true,
         hasShadow: false,
         search: 'route=loading',
-        title: `Loding ${productName} ${version}`
+        title: `Loading ${productName} ${version}`
     });
 
     window.once('ready-to-show', () => {
@@ -437,7 +452,7 @@ const createMainWindow = () => {
             type: 'question',
             message: formatMessage({
                 id: 'index.questionLeave',
-                default: 'Leave Openblock?',
+                default: `Leave ${productName}?`,
                 description: 'prompt for leave Openblock'
             }),
             detail: formatMessage({

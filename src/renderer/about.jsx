@@ -1,7 +1,7 @@
 import React from 'react';
 import {productName, version} from '../../package.json';
 
-import logo from '../icon/OpenBlockDesktop.svg';
+import logo from '../icon/MKEBlockDesktop.svg';
 import styles from './about.css';
 
 const AboutElement = () => (
@@ -13,7 +13,14 @@ const AboutElement = () => (
         /></div>
         <div className={styles.aboutText}>
             <h2>{productName}</h2>
-            Version {version}
+            <div className={styles.aboutSubtitle}>
+                <a
+                    href="https://makeredu.vn"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >MakerEDU.vn</a>
+            </div>
+            <div className={styles.aboutVersion}>Version {version}</div>
             <table className={styles.aboutDetails}><tbody>
                 {
                     ['Electron', 'Chrome', 'Node'].map(component => {
@@ -22,6 +29,7 @@ const AboutElement = () => (
                     })
                 }
             </tbody></table>
+            <div className={styles.aboutFooter}>Based on OpenBlock &amp; Scratch</div>
         </div>
     </div>
 );

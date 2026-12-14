@@ -99,7 +99,13 @@ class BoardManagerModal extends React.Component {
             policy: res.policy || config.policy || this.state.policy,
             notInitialized: false,
             repoUrl: null,
-            sampleBoardsJson: res.sampleBoardsJson || ''
+            sampleBoardsJson: res.sampleBoardsJson || '',
+            notice: res.offline ? {
+                type: 'info',
+                text: `Offline mode — showing cached board list (${
+                    Array.isArray(res.boards) ? res.boards.length : 0
+                } board(s)).`
+            } : null
         });
 
         if (typeof this.props.onBoardsChanged === 'function') {
@@ -238,6 +244,8 @@ class BoardManagerModal extends React.Component {
             downloadUrl: targetVer.downloadUrl || entry.downloadUrl,
             inlineConfig: targetVer.inlineConfig || entry.inlineConfig || null,
             iconURL: entry.iconURL || '',
+            connectionIconURL: entry.connectionIconURL || '',
+            connectionSmallIconURL: entry.connectionSmallIconURL || '',
             registryUrl: this.state.activeRegistryUrl
         });
 
@@ -555,6 +563,12 @@ class BoardManagerModal extends React.Component {
         const canRemoveRegistry = Boolean(currentRegistry && !currentRegistry.isDefault);
         const settings = (policy && policy.settings) || {};
         const overridesCount = policy && policy.overrides ? Object.keys(policy.overrides).length : 0;
+        let noticeVariantClass = styles.noticeSuccess;
+        if (notice && notice.type === 'error') {
+            noticeVariantClass = styles.noticeError;
+        } else if (notice && notice.type === 'info') {
+            noticeVariantClass = styles.noticeInfo;
+        }
 
         return (
             <Modal
@@ -640,11 +654,7 @@ class BoardManagerModal extends React.Component {
                     </div>
 
                     {notice ? (
-                        <div
-                            className={`${styles.notice} ${
-                                notice.type === 'error' ? styles.noticeError : styles.noticeSuccess
-                            }`}
-                        >
+                        <div className={`${styles.notice} ${noticeVariantClass}`}>
                             <span>{notice.text}</span>
                             <button
                                 aria-label="Close"

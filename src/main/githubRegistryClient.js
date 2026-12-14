@@ -359,13 +359,199 @@ const resolveGitHubCandidateBranches = async (owner, repo) => {
     return ['main', 'master'];
 };
 
+const IMAGE_MIME_BY_EXT = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml'
+};
+
+/**
+ * Determine MIME type for an image response using headers first, then URL extension.
+ * @param {string} imageUrl - source URL.
+ * @param {object} headers - HTTP response headers.
+ * @returns {?string} MIME type or null when response is clearly non-image (e.g. HTML).
+ */
+const inferImageMimeType = (imageUrl, headers) => {
+    const rawContentType = String((headers && headers['content-type']) || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+    if (rawContentType && rawContentType.startsWith('image/')) {
+        return rawContentType;
+    }
+    if (rawContentType === 'text/html' || rawContentType === 'application/json') {
+        return null;
+    }
+
+    const extMatch = /\.(png|jpe?g|gif|webp|svg)(?:[?#]|$)/i.exec(String(imageUrl || ''));
+    if (extMatch) {
+        return IMAGE_MIME_BY_EXT[`.${extMatch[1].toLowerCase()}`] || 'image/png';
+    }
+    return 'image/png';
+};
+
+/**
+ * Download an image URL and return an inline base64 data URI for offline persistence.
+ * Already-inlined `data:image/...` strings are returned unchanged; failures return null.
+ * @param {string} imageUrl - remote HTTP/HTTPS image URL or data URI.
+ * @param {object} [options] - `{timeoutMs?: number, maxBytes?: number}`.
+ * @returns {Promise<?string>} base64 data URI or null when unavailable.
+ */
+const downloadImageAsDataUri = async (imageUrl, options = {}) => {
+    if (!imageUrl || typeof imageUrl !== 'string') {
+        return null;
+    }
+    const cleanUrl = imageUrl.trim();
+    if (/^data:image\//i.test(cleanUrl)) {
+        return cleanUrl;
+    }
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+        return null;
+    }
+
+    try {
+        const res = await requestFreshBuffer(cleanUrl, {
+            fallbackGitHubApiOn404: true,
+            timeoutMs: options.timeoutMs || 8000,
+            maxBytes: options.maxBytes || (2 * 1024 * 1024)
+        });
+        if (res.statusCode !== 200 || !res.buffer || res.buffer.length === 0) {
+            return null;
+        }
+        const mimeType = inferImageMimeType(res.finalUrl || cleanUrl, res.headers);
+        if (!mimeType) {
+            return null;
+        }
+        return `data:${mimeType};base64,${res.buffer.toString('base64')}`;
+    } catch (_) {
+        return null;
+    }
+};
+
+/**
+ * Download and inline HTTP(S) image fields across a list of registry records in place.
+ * Deduplicates identical URLs within the batch and preserves the original URL if offline.
+ * @param {Array.<object>} records - objects containing image URL fields.
+ * @param {Array.<string>} [fieldNames] - image property names to convert.
+ * @param {number} [timeoutMs] - per-request timeout in ms.
+ * @returns {Promise<Array.<object>>} same records array after inlining available images.
+ */
+const cacheImageFields = async (records, fieldNames = ['iconURL'], timeoutMs = 8000) => {
+    if (!Array.isArray(records) || records.length === 0) {
+        return records;
+    }
+    const urlPromises = new Map();
+    const assignments = [];
+    records.forEach(record => {
+        if (!record || typeof record !== 'object') {
+            return;
+        }
+        fieldNames.forEach(field => {
+            const val = record[field];
+            if (typeof val === 'string' && /^https?:\/\//i.test(val.trim())) {
+                const cleanUrl = val.trim();
+                assignments.push({record, field, url: cleanUrl});
+                if (!urlPromises.has(cleanUrl)) {
+                    urlPromises.set(cleanUrl, downloadImageAsDataUri(cleanUrl, {timeoutMs}));
+                }
+            }
+        });
+    });
+
+    const resolvedByUrl = new Map();
+    await Promise.all(Array.from(urlPromises.entries()).map(async ([url, promise]) => {
+        resolvedByUrl.set(url, await promise);
+    }));
+
+    assignments.forEach(({record, field, url}) => {
+        const dataUri = resolvedByUrl.get(url);
+        if (dataUri) {
+            record[field] = dataUri;
+        }
+    });
+    return records;
+};
+
+/**
+ * Look up a cached registry catalog by exact key, canonical URL, or GitHub `owner/repo` prefix.
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} storeKey - top-level ElectronStore key.
+ * @param {Array.<string>} candidateKeys - URL or repo keys to search in priority order.
+ * @returns {?{registryUrl: string, registryName: string, items: Array.<object>, updatedAt: number}} cached payload.
+ */
+const readCachedCatalog = (storage, storeKey, candidateKeys = []) => {
+    const saved = storage ? storage.get(storeKey) : null;
+    const catalogs = (saved && saved.cachedCatalogs && typeof saved.cachedCatalogs === 'object') ?
+        saved.cachedCatalogs :
+        null;
+    if (!catalogs) {
+        return null;
+    }
+
+    for (const rawKey of candidateKeys) {
+        const cleanKey = String(rawKey || '').trim();
+        if (!cleanKey) {
+            continue;
+        }
+        const normalizedKey = normalizeGitHubFileUrl(cleanKey);
+        if (catalogs[cleanKey]) {
+            return catalogs[cleanKey];
+        }
+        if (catalogs[normalizedKey]) {
+            return catalogs[normalizedKey];
+        }
+        const repoInfo = parseGitHubRepoUrl(cleanKey);
+        if (repoInfo) {
+            const prefix = `https://raw.githubusercontent.com/${repoInfo.owner}/${repoInfo.repo}/`.toLowerCase();
+            const matchingUrl = Object.keys(catalogs).find(k => k.toLowerCase().startsWith(prefix));
+            if (matchingUrl && catalogs[matchingUrl]) {
+                return catalogs[matchingUrl];
+            }
+        }
+    }
+    return null;
+};
+
+/**
+ * Merge a freshly fetched catalog snapshot into the existing `cachedCatalogs` map.
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} storeKey - top-level ElectronStore key.
+ * @param {Array.<string>} keys - lookup keys (e.g. `[targetUrl, resolvedUrl]`) referencing the same snapshot.
+ * @param {{registryUrl: string, registryName: string, items: Array.<object>}} snapshot - catalog data to cache.
+ * @returns {object} updated `cachedCatalogs` dictionary.
+ */
+const buildUpdatedCatalogCache = (storage, storeKey, keys, snapshot) => {
+    const saved = storage ? storage.get(storeKey) : null;
+    const nextMap = Object.assign(
+        {},
+        (saved && saved.cachedCatalogs && typeof saved.cachedCatalogs === 'object') ? saved.cachedCatalogs : {}
+    );
+    const entry = {
+        registryUrl: snapshot.registryUrl,
+        registryName: snapshot.registryName,
+        items: Array.isArray(snapshot.items) ? snapshot.items : [],
+        updatedAt: Date.now()
+    };
+    Array.from(new Set(keys.map(k => String(k || '').trim()).filter(Boolean))).forEach(key => {
+        nextMap[key] = entry;
+    });
+    return nextMap;
+};
+
 export {
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
+    buildUpdatedCatalogCache,
+    cacheImageFields,
     compareVersions,
+    downloadImageAsDataUri,
     normalizeGitHubFileUrl,
     parseGitHubRepoUrl,
     parseRawGitHubUrl,
+    readCachedCatalog,
     requestBuffer,
     requestFreshBuffer,
     resolveGitHubCandidateBranches,

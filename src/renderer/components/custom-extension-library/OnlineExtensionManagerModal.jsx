@@ -95,7 +95,13 @@ class OnlineExtensionManagerModal extends React.Component {
             extensions: Array.isArray(res.extensions) ? res.extensions : [],
             notInitialized: false,
             repoUrl: null,
-            sampleRegistryJson: res.sampleRegistryJson || ''
+            sampleRegistryJson: res.sampleRegistryJson || '',
+            notice: res.offline ? {
+                type: 'info',
+                text: `Offline mode — showing cached extension list (${
+                    Array.isArray(res.extensions) ? res.extensions.length : 0
+                } item(s)).`
+            } : null
         });
     }
 
@@ -542,6 +548,12 @@ class OnlineExtensionManagerModal extends React.Component {
 
         const currentRegistry = registries.find(item => item.url === activeRegistryUrl);
         const canRemoveRegistry = Boolean(currentRegistry && !currentRegistry.isDefault);
+        let noticeVariantClass = styles.noticeSuccess;
+        if (notice && notice.type === 'error') {
+            noticeVariantClass = styles.noticeError;
+        } else if (notice && notice.type === 'info') {
+            noticeVariantClass = styles.noticeInfo;
+        }
 
         return (
             <Modal
@@ -623,11 +635,7 @@ class OnlineExtensionManagerModal extends React.Component {
                     </div>
 
                     {notice ? (
-                        <div
-                            className={`${styles.notice} ${
-                                notice.type === 'error' ? styles.noticeError : styles.noticeSuccess
-                            }`}
-                        >
+                        <div className={`${styles.notice} ${noticeVariantClass}`}>
                             <span>{notice.text}</span>
                             <button
                                 aria-label="Close"

@@ -186,6 +186,12 @@
     color: #991b1b;
 }
 
+.notice-info {
+    background-color: #eff6ff;
+    border: 1px solid #93c5fd;
+    color: #1e40af;
+}
+
 .notice-close {
     border: none;
     background: transparent;

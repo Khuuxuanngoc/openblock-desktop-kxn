@@ -10,9 +10,12 @@ import {
 import {
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
+    buildUpdatedCatalogCache,
+    cacheImageFields,
     compareVersions,
     normalizeGitHubFileUrl,
     parseGitHubRepoUrl,
+    readCachedCatalog,
     requestBuffer,
     requestFreshBuffer,
     resolveGitHubCandidateBranches,
@@ -102,9 +105,11 @@ const getOnlineExtensionConfig = storage => {
  */
 const saveOnlineExtensionConfig = (storage, nextConfig) => {
     if (storage) {
+        const currentRaw = storage.get(STORE_KEY);
         storage.set(STORE_KEY, {
             registries: nextConfig.registries,
-            activeRegistryUrl: nextConfig.activeRegistryUrl
+            activeRegistryUrl: nextConfig.activeRegistryUrl,
+            cachedCatalogs: nextConfig.cachedCatalogs || (currentRaw && currentRaw.cachedCatalogs) || {}
         });
     }
     return getOnlineExtensionConfig(storage);
@@ -182,9 +187,12 @@ const fetchRawRegistryDocument = async rawUrl => {
             );
         });
 
+        let sawHttpResponse = false;
+        let lastNetworkError = null;
         for (const candidateUrl of candidates) {
             try {
                 const res = await requestFreshBuffer(candidateUrl, {preferGitHubApi: true});
+                sawHttpResponse = true;
                 if (res.statusCode === 200) {
                     const parsed = JSON.parse(res.buffer.toString('utf8'));
                     const rawList = Array.isArray(parsed) ?
@@ -201,9 +209,13 @@ const fetchRawRegistryDocument = async rawUrl => {
                         };
                     }
                 }
-            } catch (_) {
-                // Try next branch/filename candidate
+            } catch (err) {
+                lastNetworkError = err;
             }
+        }
+
+        if (!sawHttpResponse && lastNetworkError) {
+            throw lastNetworkError;
         }
 
         return {
@@ -393,24 +405,79 @@ const normalizeRegistryItems = (rawItems, baseUrl, locale = 'en') => {
 const fetchOnlineRegistry = async (registryUrl, storage, locale = 'en') => {
     const config = getOnlineExtensionConfig(storage);
     const targetUrl = (registryUrl && registryUrl.trim()) || config.activeRegistryUrl || DEFAULT_REGISTRY_URL;
-    const fetched = await fetchRawRegistryDocument(targetUrl);
 
-    if (!fetched.ok) {
+    let fetched = null;
+    let fetchError = null;
+    try {
+        fetched = await fetchRawRegistryDocument(targetUrl);
+    } catch (err) {
+        fetchError = err;
+    }
+
+    if (fetchError || !fetched || !fetched.ok) {
+        const isNotInit = Boolean(fetched && fetched.notInitialized);
+        if (!isNotInit) {
+            const cached = readCachedCatalog(storage, STORE_KEY, [
+                targetUrl,
+                fetched && fetched.registryUrl
+            ]);
+            if (cached) {
+                const offlineReason = fetchError ?
+                    fetchError.message :
+                    ((fetched && fetched.error) || 'Network unavailable');
+                return {
+                    ok: true,
+                    offline: true,
+                    offlineReason,
+                    cachedAt: cached.updatedAt || null,
+                    registryUrl: cached.registryUrl || targetUrl,
+                    registryName: cached.registryName || targetUrl,
+                    extensions: normalizeRegistryItems(cached.items || [], cached.registryUrl || targetUrl, locale),
+                    sampleRegistryJson: SAMPLE_REGISTRY_JSON,
+                    config
+                };
+            }
+        }
         return {
             ok: false,
-            notInitialized: Boolean(fetched.notInitialized),
-            repoUrl: fetched.repoUrl || null,
-            registryUrl: fetched.registryUrl,
-            registryName: fetched.registryName,
+            offline: Boolean(fetchError),
+            notInitialized: isNotInit,
+            repoUrl: (fetched && fetched.repoUrl) || null,
+            registryUrl: (fetched && fetched.registryUrl) || targetUrl,
+            registryName: (fetched && fetched.registryName) || targetUrl,
             sampleRegistryJson: SAMPLE_REGISTRY_JSON,
             extensions: [],
             config,
-            error: fetched.error
+            error: fetchError ? fetchError.message : ((fetched && fetched.error) || 'Failed to load registry.')
         };
     }
 
-    const updatedConfig = addOrActivateRegistry(storage, fetched.registryUrl, fetched.registryName);
-    const extensions = normalizeRegistryItems(fetched.extensions, fetched.registryUrl, locale);
+    const cachedExtensions = fetched.extensions.map(item => {
+        if (!item || typeof item !== 'object') {
+            return item;
+        }
+        const clone = Object.assign({}, item);
+        const resolvedIcon = resolveUrlRelative(item.iconURL || item.iconUrl || item.icon || '', fetched.registryUrl);
+        if (resolvedIcon) {
+            clone.iconURL = resolvedIcon;
+        }
+        return clone;
+    });
+    await cacheImageFields(cachedExtensions, ['iconURL']);
+
+    const nextCatalogCache = buildUpdatedCatalogCache(storage, STORE_KEY, [targetUrl, fetched.registryUrl], {
+        registryUrl: fetched.registryUrl,
+        registryName: fetched.registryName,
+        items: cachedExtensions
+    });
+
+    let updatedConfig = addOrActivateRegistry(storage, fetched.registryUrl, fetched.registryName);
+    updatedConfig = saveOnlineExtensionConfig(storage, {
+        registries: updatedConfig.registries,
+        activeRegistryUrl: updatedConfig.activeRegistryUrl,
+        cachedCatalogs: nextCatalogCache
+    });
+    const extensions = normalizeRegistryItems(cachedExtensions, fetched.registryUrl, locale);
 
     return {
         ok: true,

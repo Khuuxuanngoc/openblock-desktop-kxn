@@ -13,9 +13,12 @@ import {
 import {
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
+    buildUpdatedCatalogCache,
+    cacheImageFields,
     compareVersions,
     normalizeGitHubFileUrl,
     parseGitHubRepoUrl,
+    readCachedCatalog,
     requestFreshBuffer,
     resolveGitHubCandidateBranches,
     resolveUrlRelative
@@ -25,6 +28,31 @@ const DEFAULT_BOARDS_URL =
     `https://raw.githubusercontent.com/${DEFAULT_REGISTRY_REPO}/main/boards.json`;
 
 const STORE_KEY = 'onlineBoards';
+const BOARD_IMAGE_FIELDS = ['iconURL', 'connectionIconURL', 'connectionSmallIconURL'];
+
+/**
+ * Resolve `iconURL`, `connectionIconURL`, and `connectionSmallIconURL` fields relative to a registry base URL.
+ * @param {object} source - source board/override object.
+ * @param {string} baseUrl - base registry URL.
+ * @param {object} [target] - object to mutate (defaults to a shallow copy of source).
+ * @returns {object} object with resolved image URLs where present.
+ */
+const resolveBoardImageFields = (source, baseUrl, target = null) => {
+    const dest = target || Object.assign({}, source);
+    const rawIcon = source.iconURL || source.iconUrl || source.icon;
+    if (typeof rawIcon === 'string' && rawIcon.trim()) {
+        dest.iconURL = resolveUrlRelative(rawIcon, baseUrl);
+    }
+    const rawConn = source.connectionIconURL || source.connectionIconUrl;
+    if (typeof rawConn === 'string' && rawConn.trim()) {
+        dest.connectionIconURL = resolveUrlRelative(rawConn, baseUrl);
+    }
+    const rawConnSmall = source.connectionSmallIconURL || source.connectionSmallIconUrl;
+    if (typeof rawConnSmall === 'string' && rawConnSmall.trim()) {
+        dest.connectionSmallIconURL = resolveUrlRelative(rawConnSmall, baseUrl);
+    }
+    return dest;
+};
 
 const DEFAULT_BOARD_POLICY = {
     settings: {
@@ -135,11 +163,7 @@ const normalizeBoardPolicy = (parsed, baseUrl = DEFAULT_BOARDS_URL) => {
         if (!val || typeof val !== 'object' || Array.isArray(val)) {
             return;
         }
-        const cleaned = Object.assign({}, val);
-        const rawIcon = cleaned.iconURL || cleaned.iconUrl || cleaned.icon;
-        if (typeof rawIcon === 'string' && rawIcon.trim()) {
-            cleaned.iconURL = resolveUrlRelative(rawIcon, baseUrl);
-        }
+        const cleaned = resolveBoardImageFields(val, baseUrl, Object.assign({}, val));
         overrides[deviceId] = cleaned;
     });
 
@@ -211,12 +235,14 @@ const getOnlineBoardConfig = storage => {
  * @returns {object} updated config.
  */
 const saveOnlineBoardConfig = (storage, patch) => {
+    const currentRaw = storage ? storage.get(STORE_KEY) : null;
     const current = getOnlineBoardConfig(storage);
     const merged = {
         registries: patch.registries || current.registries,
         activeRegistryUrl: patch.activeRegistryUrl || current.activeRegistryUrl,
         cachedPolicy: patch.policy || current.policy,
-        autoInstalledIds: patch.autoInstalledIds || current.autoInstalledIds
+        autoInstalledIds: patch.autoInstalledIds || current.autoInstalledIds,
+        cachedCatalogs: patch.cachedCatalogs || (currentRaw && currentRaw.cachedCatalogs) || {}
     };
     if (storage) {
         storage.set(STORE_KEY, merged);
@@ -293,11 +319,14 @@ const fetchRawBoardsDocument = async (rawUrl, timeoutMs = 15000) => {
             [repoInfo.branch] :
             await resolveGitHubCandidateBranches(repoInfo.owner, repoInfo.repo);
 
+        let sawHttpResponse = false;
+        let lastNetworkError = null;
         for (const branch of branches) {
             const candidateUrl =
                 `https://raw.githubusercontent.com/${repoInfo.owner}/${repoInfo.repo}/${branch}/boards.json`;
             try {
                 const res = await requestFreshBuffer(candidateUrl, {preferGitHubApi: true, timeoutMs});
+                sawHttpResponse = true;
                 if (res.statusCode === 200) {
                     const parsed = JSON.parse(res.buffer.toString('utf8'));
                     const rawList = Array.isArray(parsed) ?
@@ -314,9 +343,13 @@ const fetchRawBoardsDocument = async (rawUrl, timeoutMs = 15000) => {
                         policy
                     };
                 }
-            } catch (_) {
-                // Try next branch
+            } catch (err) {
+                lastNetworkError = err;
             }
+        }
+
+        if (!sawHttpResponse && lastNetworkError) {
+            throw lastNetworkError;
         }
 
         return {
@@ -379,12 +412,27 @@ const fetchRawBoardsDocument = async (rawUrl, timeoutMs = 15000) => {
 };
 
 /**
+ * Copy resolved image fields onto a target board payload without clobbering inline overrides.
+ * @param {object} target - target board object.
+ * @param {object} resolvedIcons - resolved image fields `{iconURL?, connectionIconURL?, connectionSmallIconURL?}`.
+ * @returns {object} mutated target board object.
+ */
+const applyResolvedBoardIcons = (target, resolvedIcons = {}) => {
+    BOARD_IMAGE_FIELDS.forEach(field => {
+        if (resolvedIcons[field] && (!target[field] || (field === 'iconURL' && !target.icon))) {
+            target[field] = resolvedIcons[field];
+        }
+    });
+    return target;
+};
+
+/**
  * Extract an inline board config object when a board entry defines parameters directly inside `boards.json`.
  * @param {object} item - raw entry from `boards[]`.
- * @param {?string} resolvedIconUrl - resolved icon URL.
+ * @param {object} [resolvedIcons] - resolved icon fields.
  * @returns {?object} raw board config object or null if `baseBoard` is absent.
  */
-const extractInlineBoardConfig = (item, resolvedIconUrl) => {
+const extractInlineBoardConfig = (item, resolvedIcons = {}) => {
     if (!item || !item.baseBoard) {
         return null;
     }
@@ -392,10 +440,7 @@ const extractInlineBoardConfig = (item, resolvedIconUrl) => {
     delete cfg.versions;
     delete cfg.downloadUrl;
     delete cfg.defaultInstalled;
-    if (resolvedIconUrl) {
-        cfg.iconURL = resolvedIconUrl;
-    }
-    return cfg;
+    return applyResolvedBoardIcons(cfg, resolvedIcons);
 };
 
 /**
@@ -403,13 +448,13 @@ const extractInlineBoardConfig = (item, resolvedIconUrl) => {
  * @param {object} item - raw board entry.
  * @param {string} baseUrl - registry base URL.
  * @param {?string} installedVersion - installed board version, if any.
- * @param {?string} resolvedIconUrl - resolved icon URL.
+ * @param {object} [resolvedIcons] - resolved icon fields.
  * @returns {Array.<object>} descending list of version entries.
  */
-const normalizeBoardVersions = (item, baseUrl, installedVersion, resolvedIconUrl) => {
+const normalizeBoardVersions = (item, baseUrl, installedVersion, resolvedIcons = {}) => {
     const versionMap = new Map();
     const rawVersions = Array.isArray(item.versions) ? item.versions : [];
-    const fallbackInline = extractInlineBoardConfig(item, resolvedIconUrl);
+    const fallbackInline = extractInlineBoardConfig(item, resolvedIcons);
 
     rawVersions.forEach(entry => {
         if (!entry || typeof entry !== 'object') {
@@ -422,7 +467,7 @@ const normalizeBoardVersions = (item, baseUrl, installedVersion, resolvedIconUrl
         );
         const inlineCfg = extractInlineBoardConfig(
             Object.assign({}, fallbackInline || {}, entry),
-            resolvedIconUrl
+            resolvedIcons
         );
         if (ver && (url || inlineCfg) && !versionMap.has(ver)) {
             versionMap.set(ver, {
@@ -472,7 +517,7 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
     return rawItems
         .filter(item => item && typeof item === 'object')
         .map(item => {
-            const resolvedIconUrl = resolveUrlRelative(item.iconURL || item.iconUrl || item.icon || '', baseUrl);
+            const resolvedIcons = resolveBoardImageFields(item, baseUrl, {});
             let deviceId = item.deviceId || '';
             let baseBoard = item.baseBoard || '';
             let prefix = item.id || '';
@@ -496,7 +541,7 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
 
             const installedBoard = deviceId ? (installedById.get(deviceId) || null) : null;
             const installedVersion = installedBoard ? String(installedBoard.version || '1.0.0') : null;
-            const versions = normalizeBoardVersions(item, baseUrl, installedVersion, resolvedIconUrl);
+            const versions = normalizeBoardVersions(item, baseUrl, installedVersion, resolvedIcons);
             const latest = versions[0] || null;
             const remoteVersion = latest ? latest.version : String(item.version || '1.0.0');
             const hasUpdate = Boolean(
@@ -511,7 +556,9 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
                 version: remoteVersion,
                 manufactor: String(item.manufactor || 'Custom'),
                 description: String(item.description || ''),
-                iconURL: resolvedIconUrl,
+                iconURL: resolvedIcons.iconURL || null,
+                connectionIconURL: resolvedIcons.connectionIconURL || null,
+                connectionSmallIconURL: resolvedIcons.connectionSmallIconURL || null,
                 downloadUrl: latest ? latest.downloadUrl : '',
                 inlineConfig: latest ? latest.inlineConfig : null,
                 versions,
@@ -533,9 +580,8 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
 const installBoardFromSource = async payload => {
     if (payload && payload.inlineConfig && !payload.downloadUrl) {
         const inline = Object.assign({}, payload.inlineConfig);
-        if (payload.iconURL && !inline.iconURL && !inline.icon) {
-            inline.iconURL = payload.iconURL;
-        }
+        applyResolvedBoardIcons(inline, payload);
+        await cacheImageFields([inline], BOARD_IMAGE_FIELDS);
         const saveRes = saveCustomBoard(inline);
         return {
             ok: true,
@@ -596,7 +642,20 @@ const installBoardFromSource = async payload => {
                 const norm = jsonEntry.name.replace(/\\/g, '/').replace(/^\/+/, '');
                 const jsonPath = path.join(stagingDir, norm);
                 latestRes = importCustomBoardFromFile(jsonPath);
-                imported.push(...latestRes.imported);
+                for (const boardItem of latestRes.imported) {
+                    const cachedItem = Object.assign({}, boardItem);
+                    await cacheImageFields([cachedItem], BOARD_IMAGE_FIELDS);
+                    if (
+                        cachedItem.iconURL !== boardItem.iconURL ||
+                        cachedItem.connectionIconURL !== boardItem.connectionIconURL ||
+                        cachedItem.connectionSmallIconURL !== boardItem.connectionSmallIconURL
+                    ) {
+                        latestRes = saveCustomBoard(cachedItem);
+                        imported.push(latestRes.board);
+                    } else {
+                        imported.push(boardItem);
+                    }
+                }
             }
             return {
                 ok: true,
@@ -622,13 +681,12 @@ const installBoardFromSource = async payload => {
 
     const imported = [];
     let latestRes = null;
+    const baseFileUrl = res.finalUrl || normalizedUrl;
     for (const entry of entries) {
         const withIcon = Object.assign({}, entry);
-        const rawIcon = withIcon.iconURL || withIcon.iconUrl || withIcon.icon ||
-            (payload && payload.iconURL) || '';
-        if (typeof rawIcon === 'string' && rawIcon.trim() && !rawIcon.startsWith('data:')) {
-            withIcon.iconURL = resolveUrlRelative(rawIcon, res.finalUrl || normalizedUrl);
-        }
+        applyResolvedBoardIcons(withIcon, payload || {});
+        resolveBoardImageFields(withIcon, baseFileUrl, withIcon);
+        await cacheImageFields([withIcon], BOARD_IMAGE_FIELDS);
         latestRes = saveCustomBoard(withIcon);
         imported.push(latestRes.board);
     }
@@ -651,22 +709,68 @@ const installBoardFromSource = async payload => {
 const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => {
     const config = getOnlineBoardConfig(storage);
     const targetUrl = (registryUrl && registryUrl.trim()) || config.activeRegistryUrl || DEFAULT_BOARDS_URL;
-    const fetched = await fetchRawBoardsDocument(targetUrl, options.timeoutMs || 15000);
 
-    if (!fetched.ok) {
+    let fetched = null;
+    let fetchError = null;
+    try {
+        fetched = await fetchRawBoardsDocument(targetUrl, options.timeoutMs || 15000);
+    } catch (err) {
+        fetchError = err;
+    }
+
+    if (fetchError || !fetched || !fetched.ok) {
+        const isNotInit = Boolean(fetched && fetched.notInitialized);
+        if (!isNotInit) {
+            const cached = readCachedCatalog(storage, STORE_KEY, [
+                targetUrl,
+                fetched && fetched.registryUrl
+            ]);
+            if (cached) {
+                const offlineReason = fetchError ?
+                    fetchError.message :
+                    ((fetched && fetched.error) || 'Network unavailable');
+                return {
+                    ok: true,
+                    offline: true,
+                    offlineReason,
+                    cachedAt: cached.updatedAt || null,
+                    registryUrl: cached.registryUrl || targetUrl,
+                    registryName: cached.registryName || targetUrl,
+                    boards: normalizeBoardRegistryItems(cached.items || [], cached.registryUrl || targetUrl),
+                    policy: config.policy,
+                    sampleBoardsJson: SAMPLE_BOARDS_JSON,
+                    config
+                };
+            }
+        }
         return {
             ok: false,
-            notInitialized: Boolean(fetched.notInitialized),
-            repoUrl: fetched.repoUrl || null,
-            registryUrl: fetched.registryUrl,
-            registryName: fetched.registryName,
+            offline: Boolean(fetchError),
+            notInitialized: isNotInit,
+            repoUrl: (fetched && fetched.repoUrl) || null,
+            registryUrl: (fetched && fetched.registryUrl) || targetUrl,
+            registryName: (fetched && fetched.registryName) || targetUrl,
             sampleBoardsJson: SAMPLE_BOARDS_JSON,
             boards: [],
             policy: config.policy,
             config,
-            error: fetched.error
+            error: fetchError ? fetchError.message : ((fetched && fetched.error) || 'Failed to load boards registry.')
         };
     }
+
+    await cacheImageFields(Object.values((fetched.policy && fetched.policy.overrides) || {}), BOARD_IMAGE_FIELDS);
+    const cachedBoards = fetched.boards.map(item => (
+        item && typeof item === 'object' ?
+            resolveBoardImageFields(item, fetched.registryUrl, Object.assign({}, item)) :
+            item
+    ));
+    await cacheImageFields(cachedBoards, BOARD_IMAGE_FIELDS);
+
+    const nextCatalogCache = buildUpdatedCatalogCache(storage, STORE_KEY, [targetUrl, fetched.registryUrl], {
+        registryUrl: fetched.registryUrl,
+        registryName: fetched.registryName,
+        items: cachedBoards
+    });
 
     let updatedConfig = addOrActivateBoardRegistry(
         storage,
@@ -674,7 +778,9 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
         fetched.registryName,
         fetched.policy
     );
-    let boards = normalizeBoardRegistryItems(fetched.boards, fetched.registryUrl);
+    updatedConfig = saveOnlineBoardConfig(storage, {cachedCatalogs: nextCatalogCache});
+
+    let boards = normalizeBoardRegistryItems(cachedBoards, fetched.registryUrl);
 
     if (options.autoInstallDefaults !== false) {
         const seenAuto = new Set(updatedConfig.autoInstalledIds || []);
@@ -685,7 +791,9 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
                     await installBoardFromSource({
                         downloadUrl: board.downloadUrl,
                         inlineConfig: board.inlineConfig,
-                        iconURL: board.iconURL
+                        iconURL: board.iconURL,
+                        connectionIconURL: board.connectionIconURL,
+                        connectionSmallIconURL: board.connectionSmallIconURL
                     });
                     seenAuto.add(board.deviceId);
                     didAutoInstall = true;
@@ -698,7 +806,7 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
             updatedConfig = saveOnlineBoardConfig(storage, {
                 autoInstalledIds: Array.from(seenAuto)
             });
-            boards = normalizeBoardRegistryItems(fetched.boards, fetched.registryUrl);
+            boards = normalizeBoardRegistryItems(cachedBoards, fetched.registryUrl);
         }
     }
 

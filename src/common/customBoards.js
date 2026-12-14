@@ -488,6 +488,12 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     if (iconURL) {
         normalized.iconURL = iconURL;
     }
+    if (typeof rawConfig.connectionIconURL === 'string' && rawConfig.connectionIconURL.trim()) {
+        normalized.connectionIconURL = rawConfig.connectionIconURL.trim();
+    }
+    if (typeof rawConfig.connectionSmallIconURL === 'string' && rawConfig.connectionSmallIconURL.trim()) {
+        normalized.connectionSmallIconURL = rawConfig.connectionSmallIconURL.trim();
+    }
     if (rawConfig.icon && typeof rawConfig.icon === 'string' && !rawConfig.icon.startsWith('data:')) {
         normalized.icon = rawConfig.icon;
     }
@@ -552,6 +558,19 @@ const toSerializableBoardConfig = board => {
     } else if (normalized.iconURL && /^https?:\/\//i.test(normalized.iconURL)) {
         out.iconURL = normalized.iconURL;
     }
+    if (
+        normalized.connectionIconURL &&
+        (normalized.connectionIconURL.startsWith('data:') || /^https?:\/\//i.test(normalized.connectionIconURL))
+    ) {
+        out.connectionIconURL = normalized.connectionIconURL;
+    }
+    if (
+        normalized.connectionSmallIconURL &&
+        (normalized.connectionSmallIconURL.startsWith('data:') ||
+            /^https?:\/\//i.test(normalized.connectionSmallIconURL))
+    ) {
+        out.connectionSmallIconURL = normalized.connectionSmallIconURL;
+    }
 
     return out;
 };
@@ -584,6 +603,12 @@ const applyBoardOverride = (board, override) => {
     }
     if (override.iconURL) {
         merged.iconURL = override.iconURL;
+    }
+    if (override.connectionIconURL) {
+        merged.connectionIconURL = override.connectionIconURL;
+    }
+    if (override.connectionSmallIconURL) {
+        merged.connectionSmallIconURL = override.connectionSmallIconURL;
     }
     return merged;
 };

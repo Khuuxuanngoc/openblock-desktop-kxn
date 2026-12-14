@@ -361,7 +361,9 @@ const convertMextZipToPayload = async zip => {
             author: 'mBlock Import',
             description: extDesc,
             tag: 'other',
-            helpLink: String(extJson.homepage || manifest.homepage || 'https://wiki.openblock.cc'),
+            learnMore: String(extJson.learnMore || manifest.learnMore || '').trim(),
+            helpLink: String(extJson.homepage || manifest.homepage || '').trim(),
+            buyUrl: String(extJson.buyUrl || extJson.buyLink || manifest.buyUrl || manifest.buyLink || '').trim(),
             supportDevice: mapMextTargetsToOpenBlock(extJson.targets || manifest.targets),
             iconDataUri: iconDataUri,
             iconRelPath: iconRelPath

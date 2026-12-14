@@ -6,6 +6,7 @@ import React from 'react';
 import Modal from 'openblock-gui/src/containers/modal.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import CardExternalLinks from '../custom-library-item/CardExternalLinks.jsx';
 import styles from './OnlineExtensionManagerModal.css';
 
 class OnlineExtensionManagerModal extends React.Component {
@@ -525,6 +526,11 @@ class OnlineExtensionManagerModal extends React.Component {
                             <div className={styles.cardDevices}>
                                 {`Devices: ${(item.supportDevice || ['*']).join(', ')}`}
                             </div>
+                            <CardExternalLinks
+                                buyUrl={item.buyUrl}
+                                helpLink={item.helpLink}
+                                learnMore={item.learnMore}
+                            />
                             {this.renderVersionSelector(item)}
                         </div>
                         <div className={styles.cardActions}>

@@ -479,11 +479,19 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     if (Array.isArray(rawConfig.deviceExtensions)) {
         normalized.deviceExtensions = rawConfig.deviceExtensions.map(item => String(item).trim()).filter(Boolean);
     }
-    if (rawConfig.learnMore) {
-        normalized.learnMore = String(rawConfig.learnMore).trim();
+    if (typeof rawConfig.learnMore === 'string') {
+        normalized.learnMore = rawConfig.learnMore.trim();
+    } else if (!meta.isBuiltIn) {
+        normalized.learnMore = '';
     }
-    if (rawConfig.helpLink) {
-        normalized.helpLink = String(rawConfig.helpLink).trim();
+    if (typeof rawConfig.helpLink === 'string') {
+        normalized.helpLink = rawConfig.helpLink.trim();
+    } else if (!meta.isBuiltIn) {
+        normalized.helpLink = '';
+    }
+    const rawBuyUrl = typeof rawConfig.buyUrl === 'string' ? rawConfig.buyUrl : rawConfig.buyLink;
+    if (typeof rawBuyUrl === 'string' && rawBuyUrl.trim()) {
+        normalized.buyUrl = rawBuyUrl.trim();
     }
     if (iconURL) {
         normalized.iconURL = iconURL;
@@ -553,6 +561,9 @@ const toSerializableBoardConfig = board => {
     if (normalized.helpLink) {
         out.helpLink = normalized.helpLink;
     }
+    if (normalized.buyUrl) {
+        out.buyUrl = normalized.buyUrl;
+    }
     if (normalized.iconURL && normalized.iconURL.startsWith('data:')) {
         out.icon = normalized.iconURL;
     } else if (normalized.iconURL && /^https?:\/\//i.test(normalized.iconURL)) {
@@ -609,6 +620,15 @@ const applyBoardOverride = (board, override) => {
     }
     if (override.connectionSmallIconURL) {
         merged.connectionSmallIconURL = override.connectionSmallIconURL;
+    }
+    ['learnMore', 'helpLink'].forEach(field => {
+        if (typeof override[field] === 'string') {
+            merged[field] = override[field].trim();
+        }
+    });
+    const rawOverrideBuy = typeof override.buyUrl === 'string' ? override.buyUrl : override.buyLink;
+    if (typeof rawOverrideBuy === 'string') {
+        merged.buyUrl = rawOverrideBuy.trim();
     }
     return merged;
 };

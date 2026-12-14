@@ -166,6 +166,9 @@ const normalizeBoardPolicy = (parsed, baseUrl = DEFAULT_BOARDS_URL) => {
             return;
         }
         const cleaned = resolveBoardImageFields(val, baseUrl, Object.assign({}, val));
+        if (typeof cleaned.buyLink === 'string' && !cleaned.buyUrl) {
+            cleaned.buyUrl = cleaned.buyLink.trim();
+        }
         overrides[deviceId] = cleaned;
     });
 
@@ -548,6 +551,9 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
                 iconURL: resolvedIcons.iconURL || null,
                 connectionIconURL: resolvedIcons.connectionIconURL || null,
                 connectionSmallIconURL: resolvedIcons.connectionSmallIconURL || null,
+                learnMore: typeof item.learnMore === 'string' ? item.learnMore.trim() : '',
+                helpLink: typeof item.helpLink === 'string' ? item.helpLink.trim() : '',
+                buyUrl: String(item.buyUrl || item.buyLink || '').trim(),
                 downloadUrl: latest ? latest.downloadUrl : '',
                 inlineConfig: latest ? latest.inlineConfig : null,
                 versions,
@@ -674,6 +680,11 @@ const installBoardFromSource = async payload => {
     for (const entry of entries) {
         const withIcon = Object.assign({}, entry);
         applyResolvedBoardIcons(withIcon, payload || {});
+        ['learnMore', 'helpLink', 'buyUrl'].forEach(field => {
+            if (!withIcon[field] && payload && typeof payload[field] === 'string' && payload[field].trim()) {
+                withIcon[field] = payload[field].trim();
+            }
+        });
         resolveBoardImageFields(withIcon, baseFileUrl, withIcon);
         await cacheImageFields([withIcon], BOARD_IMAGE_FIELDS);
         latestRes = saveCustomBoard(withIcon);

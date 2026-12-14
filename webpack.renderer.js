@@ -87,6 +87,23 @@ module.exports = defaultConfig =>
                     }
                 ),
                 new webpack.NormalModuleReplacementPlugin(
+                    /library-item\.jsx$/,
+                    resource => {
+                        const isOpenblockGuiContainers = resource.context &&
+                            /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(resource.context);
+                        if (isOpenblockGuiContainers) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-library-item',
+                                'CustomLibraryItem.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
                     /openblock-logo\.svg$/,
                     resource => {
                         const isMenuBar = resource.context &&

@@ -19,6 +19,7 @@ import {
     getCachedBoardPolicy,
     syncOnlineBoardPolicy
 } from '../../customBoardsRuntime';
+import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
 import BoardManagerModal from './BoardManagerModal.jsx';
 import CustomBoardModal from './CustomBoardModal.jsx';
 import styles from './CustomDeviceLibrary.css';
@@ -174,6 +175,7 @@ class DeviceLibrary extends React.PureComponent {
             rawURL: device.iconURL || deviceIcon,
             ...device
         }));
+        registerCardBuyUrls('device', deviceLibraryThumbnailData);
         const policySettings = (this.state.boardPolicy && this.state.boardPolicy.settings) || {};
         const allowUserCustom = policySettings.allowUserCustomBoards !== false;
 

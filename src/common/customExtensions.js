@@ -74,7 +74,9 @@ const generateExtensionFiles = form => {
     const version = (form.version && String(form.version).trim()) || '0.0.1';
     const author = (form.author && String(form.author).trim()) || 'Custom Author';
     const description = (form.description && String(form.description).trim()) || `${name} custom extension.`;
-    const helpLink = (form.helpLink && String(form.helpLink).trim()) || 'https://wiki.openblock.cc';
+    const learnMore = (form.learnMore && String(form.learnMore).trim()) || '';
+    const helpLink = (form.helpLink && String(form.helpLink).trim()) || '';
+    const buyUrl = ((form.buyUrl || form.buyLink) && String(form.buyUrl || form.buyLink).trim()) || '';
     const tag = (form.tag && EXTENSION_TAGS.includes(form.tag)) ? form.tag : 'other';
     const supportDevice = Array.isArray(form.supportDevice) && form.supportDevice.length > 0 ?
         form.supportDevice :
@@ -113,8 +115,10 @@ const generateExtensionFiles = form => {
         `    translations: 'translations.js',`,
         libraryLine ? libraryLine.slice(0, -1) : null,
         `    official: false,`,
-        `    tags: ['${tag}'],`,
-        `    helpLink: '${escapeJsSingleQuote(helpLink)}'`,
+        `    tags: ['${tag}']${(learnMore || helpLink || buyUrl) ? ',' : ''}`,
+        learnMore ? `    learnMore: '${escapeJsSingleQuote(learnMore)}'${(helpLink || buyUrl) ? ',' : ''}` : null,
+        helpLink ? `    helpLink: '${escapeJsSingleQuote(helpLink)}'${buyUrl ? ',' : ''}` : null,
+        buyUrl ? `    buyUrl: '${escapeJsSingleQuote(buyUrl)}'` : null,
         `});`,
         ``,
         `module.exports = ${extensionId};`,

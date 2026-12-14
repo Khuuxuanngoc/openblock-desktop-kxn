@@ -6,6 +6,7 @@ import React from 'react';
 import Modal from 'openblock-gui/src/containers/modal.jsx';
 import deviceIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import CardExternalLinks from '../custom-library-item/CardExternalLinks.jsx';
 import styles from '../custom-extension-library/OnlineExtensionManagerModal.css';
 
 class BoardManagerModal extends React.Component {
@@ -246,6 +247,9 @@ class BoardManagerModal extends React.Component {
             iconURL: entry.iconURL || '',
             connectionIconURL: entry.connectionIconURL || '',
             connectionSmallIconURL: entry.connectionSmallIconURL || '',
+            learnMore: entry.learnMore || '',
+            helpLink: entry.helpLink || '',
+            buyUrl: entry.buyUrl || '',
             registryUrl: this.state.activeRegistryUrl
         });
 
@@ -537,6 +541,11 @@ class BoardManagerModal extends React.Component {
                             <div className={styles.cardDevices}>
                                 {`Base: ${item.baseBoard || 'custom'} • Manufacturer: ${item.manufactor}`}
                             </div>
+                            <CardExternalLinks
+                                buyUrl={item.buyUrl}
+                                helpLink={item.helpLink}
+                                learnMore={item.learnMore}
+                            />
                             {this.renderVersionSelector(item)}
                         </div>
                         <div className={styles.cardActions}>

@@ -12,6 +12,7 @@ import extensionLibraryContent from 'openblock-gui/src/lib/libraries/extensions/
 import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
 import CustomExtensionModal from './CustomExtensionModal.jsx';
 import OnlineExtensionManagerModal from './OnlineExtensionManagerModal.jsx';
 import styles from './CustomExtensionLibrary.css';
@@ -281,6 +282,7 @@ class ExtensionLibrary extends React.PureComponent {
         } else {
             extensionLibraryThumbnailData = filterAndSort(this.state.deviceExtensions);
         }
+        registerCardBuyUrls('extension', extensionLibraryThumbnailData);
 
         const {statusNotice} = this.state;
 

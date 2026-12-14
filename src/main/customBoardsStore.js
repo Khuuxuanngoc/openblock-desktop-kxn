@@ -499,6 +499,15 @@ const exportCustomBoardToPackage = async (rawConfig, targetPath) => {
         downloadUrl: `boards/${path.basename(targetPath)}`,
         defaultInstalled: true
     };
+    if (outConfig.learnMore) {
+        boardsSampleEntry.learnMore = outConfig.learnMore;
+    }
+    if (outConfig.helpLink) {
+        boardsSampleEntry.helpLink = outConfig.helpLink;
+    }
+    if (outConfig.buyUrl) {
+        boardsSampleEntry.buyUrl = outConfig.buyUrl;
+    }
     zip.file(
         'boards-json-entry.txt',
         `// Paste inside "boards": [...] of myBlockBoard/boards.json\n${JSON.stringify(boardsSampleEntry, null, 2)}\n`

@@ -318,6 +318,29 @@
     color: #64748b;
 }
 
+.card-links {
+    margin-top: 0.45rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    font-size: 0.75rem;
+}
+
+.card-link {
+    color: #2563eb;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.card-link:hover {
+    text-decoration: underline;
+}
+
+.card-link-buy {
+    color: #ea580c;
+    font-weight: 700;
+}
+
 .version-row {
     margin-top: 0.45rem;
     display: flex;

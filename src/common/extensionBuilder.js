@@ -178,7 +178,9 @@ const createDefaultBuilderProject = () => ({
         author: 'Maker',
         description: 'Custom hardware extension built with Extension Builder.',
         tag: 'actuator',
-        helpLink: 'https://wiki.openblock.cc',
+        learnMore: '',
+        helpLink: '',
+        buyUrl: '',
         supportDevice: ['arduinoUno', 'arduinoNano', 'arduinoLeonardo', 'arduinoMega2560'],
         iconDataUri: '',
         iconRelPath: ''
@@ -333,7 +335,9 @@ const compileBuilderProject = (project, options = {}) => {
     const version = String(meta.version || '0.0.1').trim() || '0.0.1';
     const author = String(meta.author || 'Custom Author').trim();
     const description = String(meta.description || `${name} extension.`).trim();
+    const learnMore = String(meta.learnMore || '').trim();
     const helpLink = String(meta.helpLink || '').trim();
+    const buyUrl = String(meta.buyUrl || meta.buyLink || '').trim();
     const tag = EXTENSION_TAGS.includes(meta.tag) ? meta.tag : 'other';
     const supportDevice = Array.isArray(meta.supportDevice) && meta.supportDevice.length > 0 ?
         meta.supportDevice :
@@ -370,8 +374,10 @@ const compileBuilderProject = (project, options = {}) => {
         `    translations: 'translations.js',`,
         hasLibrary ? `    library: 'lib',` : null,
         `    official: false,`,
-        `    tags: ['${tag}'],`,
-        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'` : `    helpLink: 'https://wiki.openblock.cc'`,
+        `    tags: ['${tag}']${(learnMore || helpLink || buyUrl) ? ',' : ''}`,
+        learnMore ? `    learnMore: '${escapeSingleQuote(learnMore)}'${(helpLink || buyUrl) ? ',' : ''}` : null,
+        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'${buyUrl ? ',' : ''}` : null,
+        buyUrl ? `    buyUrl: '${escapeSingleQuote(buyUrl)}'` : null,
         `});`,
         ``,
         `module.exports = ${extensionId};`,

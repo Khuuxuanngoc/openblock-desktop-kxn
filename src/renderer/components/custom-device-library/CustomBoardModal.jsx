@@ -59,6 +59,9 @@ const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
         pnpidText: template.pnpidList.join('\n'),
         fqbnOverride: '',
         firmware: template.firmware || '',
+        learnMore: '',
+        helpLink: '',
+        buyUrl: '',
         iconDataUri: '',
         connectionIconDataUri: '',
         connectionSmallIconDataUri: '',
@@ -157,8 +160,13 @@ class CustomBoardModal extends React.Component {
             description: form.description.trim(),
             defaultBaudRate: form.defaultBaudRate.trim() || BASE_BOARDS[form.baseBoard].defaultBaudRate,
             programMode: programMode,
-            pnpidList: pnpidList
+            pnpidList: pnpidList,
+            learnMore: (form.learnMore || '').trim(),
+            helpLink: (form.helpLink || '').trim()
         };
+        if (form.buyUrl && form.buyUrl.trim()) {
+            rawConfig.buyUrl = form.buyUrl.trim();
+        }
 
         if (form.baseBoard === 'arduinoEsp32S3') {
             rawConfig.esp32S3Options = {
@@ -475,6 +483,9 @@ class CustomBoardModal extends React.Component {
                 pnpidText: Array.isArray(board.pnpidList) ? board.pnpidList.join('\n') : '',
                 fqbnOverride: rawFqbn,
                 firmware: board.firmware || template.firmware || '',
+                learnMore: board.learnMore || '',
+                helpLink: board.helpLink || '',
+                buyUrl: board.buyUrl || '',
                 iconDataUri: iconUri,
                 connectionIconDataUri: connUri,
                 connectionSmallIconDataUri: connSmallUri,
@@ -1000,6 +1011,42 @@ class CustomBoardModal extends React.Component {
                                 <span className={styles.hint}>
                                     Active FQBN: <code>{computedFqbn}</code>
                                 </span>
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Learn More URL (Optional)</label>
+                                <input
+                                    className={styles.input}
+                                    name="learnMore"
+                                    placeholder="https://makeredu.vn/docs/board-pinout"
+                                    type="text"
+                                    value={form.learnMore}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Help URL (Optional - Driver / Upload Fix)</label>
+                                <input
+                                    className={styles.input}
+                                    name="helpLink"
+                                    placeholder="https://makeredu.vn/docs/board-help"
+                                    type="text"
+                                    value={form.helpLink}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={`${styles.field} ${styles.fieldFull}`}>
+                                <label className={styles.label}>Buy URL (Optional - Show Buy button)</label>
+                                <input
+                                    className={styles.input}
+                                    name="buyUrl"
+                                    placeholder="https://makeredu.vn/san-pham/..."
+                                    type="text"
+                                    value={form.buyUrl}
+                                    onChange={this.handleFieldChange}
+                                />
                             </div>
                         </div>
 

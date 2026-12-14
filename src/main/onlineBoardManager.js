@@ -159,6 +159,7 @@ const normalizeBoardPolicy = (parsed, baseUrl = DEFAULT_BOARDS_URL) => {
         parsed.overrides :
         {};
 
+    const isOfficialSource = String(baseUrl || '').trim() === DEFAULT_BOARDS_URL;
     const overrides = {};
     Object.keys(rawOverrides).forEach(deviceId => {
         const val = rawOverrides[deviceId];
@@ -166,8 +167,13 @@ const normalizeBoardPolicy = (parsed, baseUrl = DEFAULT_BOARDS_URL) => {
             return;
         }
         const cleaned = resolveBoardImageFields(val, baseUrl, Object.assign({}, val));
-        if (typeof cleaned.buyLink === 'string' && !cleaned.buyUrl) {
-            cleaned.buyUrl = cleaned.buyLink.trim();
+        if (isOfficialSource) {
+            if (typeof cleaned.buyLink === 'string' && !cleaned.buyUrl) {
+                cleaned.buyUrl = cleaned.buyLink.trim();
+            }
+        } else {
+            delete cleaned.buyUrl;
+            delete cleaned.buyLink;
         }
         overrides[deviceId] = cleaned;
     });
@@ -500,6 +506,7 @@ const normalizeBoardVersions = (item, baseUrl, installedVersion, resolvedIcons =
  * @returns {Array.<object>} normalized board catalog entries.
  */
 const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
+    const allowBuyUrl = String(baseUrl || '').trim() === DEFAULT_BOARDS_URL;
     const {boards: installedBoards} = listCustomBoards();
     const installedById = new Map();
     installedBoards.forEach(board => {
@@ -553,7 +560,7 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
                 connectionSmallIconURL: resolvedIcons.connectionSmallIconURL || null,
                 learnMore: typeof item.learnMore === 'string' ? item.learnMore.trim() : '',
                 helpLink: typeof item.helpLink === 'string' ? item.helpLink.trim() : '',
-                buyUrl: String(item.buyUrl || item.buyLink || '').trim(),
+                buyUrl: allowBuyUrl ? String(item.buyUrl || item.buyLink || '').trim() : '',
                 downloadUrl: latest ? latest.downloadUrl : '',
                 inlineConfig: latest ? latest.inlineConfig : null,
                 versions,
@@ -729,14 +736,16 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
                 const offlineReason = fetchError ?
                     fetchError.message :
                     ((fetched && fetched.error) || 'Network unavailable');
+                const cachedUrl = cached.registryUrl || targetUrl;
                 return {
                     ok: true,
                     offline: true,
                     offlineReason,
                     cachedAt: cached.updatedAt || null,
-                    registryUrl: cached.registryUrl || targetUrl,
+                    isOfficialRegistry: cachedUrl === DEFAULT_BOARDS_URL,
+                    registryUrl: cachedUrl,
                     registryName: cached.registryName || targetUrl,
-                    boards: normalizeBoardRegistryItems(cached.items || [], cached.registryUrl || targetUrl),
+                    boards: normalizeBoardRegistryItems(cached.items || [], cachedUrl),
                     policy: config.policy,
                     sampleBoardsJson: SAMPLE_BOARDS_JSON,
                     config
@@ -812,6 +821,7 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
 
     return {
         ok: true,
+        isOfficialRegistry: fetched.registryUrl === DEFAULT_BOARDS_URL,
         registryUrl: fetched.registryUrl,
         registryName: fetched.registryName,
         boards,
@@ -866,6 +876,7 @@ const installOrLoadBoardFromUrl = async (rawUrl, storage) => {
         return {
             ok: true,
             action: 'loaded_registry',
+            isOfficialRegistry: Boolean(reg.isOfficialRegistry),
             registryUrl: reg.registryUrl,
             registryName: reg.registryName,
             boards: reg.boards,
@@ -886,6 +897,7 @@ const installOrLoadBoardFromUrl = async (rawUrl, storage) => {
         return {
             ok: true,
             action: 'loaded_registry',
+            isOfficialRegistry: Boolean(reg.isOfficialRegistry),
             registryUrl: reg.registryUrl,
             registryName: reg.registryName,
             boards: reg.boards,
@@ -898,11 +910,40 @@ const installOrLoadBoardFromUrl = async (rawUrl, storage) => {
     return Object.assign({action: 'installed', sourceUrl: normalizedUrl}, installRes);
 };
 
+/**
+ * Collect approved `buyUrl` links exclusively from the official default board repository (`myBlockBoard`).
+ * @param {object} storage - ElectronStore instance.
+ * @returns {object} map of `{[deviceId]: buyUrl}`.
+ */
+const getOfficialBoardBuyUrls = storage => {
+    const buyMap = {};
+    const config = getOnlineBoardConfig(storage);
+    const overrides = (config && config.policy && config.policy.overrides) || {};
+    Object.keys(overrides).forEach(deviceId => {
+        const ov = overrides[deviceId];
+        const rawBuy = ov && (ov.buyUrl || ov.buyLink);
+        if (typeof rawBuy === 'string' && /^https?:\/\//i.test(rawBuy.trim())) {
+            buyMap[deviceId] = rawBuy.trim();
+        }
+    });
+
+    const cachedOfficial = readCachedCatalog(storage, STORE_KEY, [DEFAULT_BOARDS_URL]);
+    if (cachedOfficial && Array.isArray(cachedOfficial.items)) {
+        normalizeBoardRegistryItems(cachedOfficial.items, DEFAULT_BOARDS_URL).forEach(item => {
+            if (item.deviceId && item.buyUrl && /^https?:\/\//i.test(item.buyUrl) && !buyMap[item.deviceId]) {
+                buyMap[item.deviceId] = item.buyUrl;
+            }
+        });
+    }
+    return buyMap;
+};
+
 export {
     DEFAULT_BOARD_POLICY,
     DEFAULT_BOARDS_URL,
     SAMPLE_BOARDS_JSON,
     fetchOnlineBoardsRegistry,
+    getOfficialBoardBuyUrls,
     getOnlineBoardConfig,
     installOnlineBoard,
     installOrLoadBoardFromUrl,

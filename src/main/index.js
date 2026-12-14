@@ -35,6 +35,7 @@ import {
 } from './customExtensionsStore';
 import {
     fetchOnlineBoardsRegistry,
+    getOfficialBoardBuyUrls,
     getOnlineBoardConfig,
     installOnlineBoard,
     installOrLoadBoardFromUrl,
@@ -42,6 +43,7 @@ import {
 } from './onlineBoardManager';
 import {
     fetchOnlineRegistry,
+    getOfficialExtensionBuyUrls,
     getOnlineExtensionConfig,
     installOnlineExtension,
     installOrLoadFromUrl,
@@ -678,13 +680,50 @@ const initialProjectDataPromise = (async () => {
 
 ipcMain.handle('get-initial-project-data', () => initialProjectDataPromise);
 
-ipcMain.handle('custom-boards:list', () => Object.assign({}, listCustomBoards(), {
-    policy: getOnlineBoardConfig(storage).policy
-}));
+const sanitizeBoardBuyUrls = boards => {
+    const officialMap = getOfficialBoardBuyUrls(storage);
+    return (Array.isArray(boards) ? boards : []).map(board => {
+        if (!board || typeof board !== 'object') {
+            return board;
+        }
+        const cleaned = Object.assign({}, board);
+        delete cleaned.buyLink;
+        if (officialMap[cleaned.deviceId]) {
+            cleaned.buyUrl = officialMap[cleaned.deviceId];
+        } else {
+            delete cleaned.buyUrl;
+        }
+        return cleaned;
+    });
+};
+
+const sanitizeExtensionBuyUrls = extensions => {
+    const officialMap = getOfficialExtensionBuyUrls(storage);
+    return (Array.isArray(extensions) ? extensions : []).map(ext => {
+        if (!ext || typeof ext !== 'object') {
+            return ext;
+        }
+        const cleaned = Object.assign({}, ext);
+        delete cleaned.buyLink;
+        cleaned.buyUrl = officialMap[cleaned.extensionId] || '';
+        return cleaned;
+    });
+};
+
+ipcMain.handle('custom-boards:list', () => {
+    const res = listCustomBoards();
+    return Object.assign({}, res, {
+        boards: sanitizeBoardBuyUrls(res.boards),
+        policy: getOnlineBoardConfig(storage).policy
+    });
+});
 
 ipcMain.handle('custom-boards:save', (event, rawConfig) => {
     try {
-        return saveCustomBoard(rawConfig);
+        const res = saveCustomBoard(rawConfig);
+        return Object.assign({}, res, {
+            boards: sanitizeBoardBuyUrls(res.boards)
+        });
     } catch (err) {
         return {ok: false, error: err.message};
     }
@@ -692,7 +731,10 @@ ipcMain.handle('custom-boards:save', (event, rawConfig) => {
 
 ipcMain.handle('custom-boards:delete', (event, deviceId) => {
     try {
-        return deleteCustomBoard(deviceId);
+        const res = deleteCustomBoard(deviceId);
+        return Object.assign({}, res, {
+            boards: sanitizeBoardBuyUrls(res.boards)
+        });
     } catch (err) {
         return {ok: false, error: err.message};
     }
@@ -721,7 +763,7 @@ ipcMain.handle('custom-boards:import-file', async () => {
             ok: true,
             canceled: false,
             imported: imported,
-            boards: latestResult ? latestResult.boards : listCustomBoards().boards,
+            boards: sanitizeBoardBuyUrls(latestResult ? latestResult.boards : listCustomBoards().boards),
             configDir: latestResult ? latestResult.configDir : getCustomBoardsDir()
         };
     } catch (err) {
@@ -797,7 +839,12 @@ ipcMain.handle('custom-boards:open-folder', async () => {
     return {ok: !errMsg, configDir: dir, error: errMsg || null};
 });
 
-ipcMain.handle('custom-extensions:list', (event, locale) => listCustomExtensions(locale));
+ipcMain.handle('custom-extensions:list', (event, locale) => {
+    const res = listCustomExtensions(locale);
+    return Object.assign({}, res, {
+        extensions: sanitizeExtensionBuyUrls(res.extensions)
+    });
+});
 
 ipcMain.handle('custom-extensions:get-scripts', (event, extensionId, locale) => {
     try {
@@ -1028,13 +1075,13 @@ ipcMain.handle('online-boards:sync-policy', async () => {
         return {
             ok: Boolean(res && res.ok),
             policy: (res && res.policy) || getOnlineBoardConfig(storage).policy,
-            boards: listCustomBoards().boards
+            boards: sanitizeBoardBuyUrls(listCustomBoards().boards)
         };
     } catch (err) {
         return {
             ok: false,
             policy: getOnlineBoardConfig(storage).policy,
-            boards: listCustomBoards().boards,
+            boards: sanitizeBoardBuyUrls(listCustomBoards().boards),
             error: err.message
         };
     }

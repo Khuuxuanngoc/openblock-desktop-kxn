@@ -342,6 +342,7 @@ const normalizeVersionEntries = (item, baseUrl, installedVersion) => {
  * @returns {Array.<object>} normalized extension items.
  */
 const normalizeRegistryItems = (rawItems, baseUrl, locale = 'en') => {
+    const allowBuyUrl = String(baseUrl || '').trim() === DEFAULT_REGISTRY_URL;
     const {extensions: installedList} = listCustomExtensions(locale);
     const installedById = new Map();
     installedList.forEach(item => {
@@ -372,7 +373,7 @@ const normalizeRegistryItems = (rawItems, baseUrl, locale = 'en') => {
                 iconURL: resolvedIconUrl,
                 learnMore: typeof item.learnMore === 'string' ? item.learnMore.trim() : '',
                 helpLink: typeof item.helpLink === 'string' ? item.helpLink.trim() : '',
-                buyUrl: String(item.buyUrl || item.buyLink || '').trim(),
+                buyUrl: allowBuyUrl ? String(item.buyUrl || item.buyLink || '').trim() : '',
                 downloadUrl: resolvedDownloadUrl,
                 versions,
                 tags: Array.isArray(item.tags) ? item.tags.map(t => String(t).toLowerCase()) : ['custom'],
@@ -417,14 +418,16 @@ const fetchOnlineRegistry = async (registryUrl, storage, locale = 'en') => {
                 const offlineReason = fetchError ?
                     fetchError.message :
                     ((fetched && fetched.error) || 'Network unavailable');
+                const cachedUrl = cached.registryUrl || targetUrl;
                 return {
                     ok: true,
                     offline: true,
                     offlineReason,
                     cachedAt: cached.updatedAt || null,
-                    registryUrl: cached.registryUrl || targetUrl,
+                    isOfficialRegistry: cachedUrl === DEFAULT_REGISTRY_URL,
+                    registryUrl: cachedUrl,
                     registryName: cached.registryName || targetUrl,
-                    extensions: normalizeRegistryItems(cached.items || [], cached.registryUrl || targetUrl, locale),
+                    extensions: normalizeRegistryItems(cached.items || [], cachedUrl, locale),
                     sampleRegistryJson: SAMPLE_REGISTRY_JSON,
                     config
                 };
@@ -473,6 +476,7 @@ const fetchOnlineRegistry = async (registryUrl, storage, locale = 'en') => {
 
     return {
         ok: true,
+        isOfficialRegistry: fetched.registryUrl === DEFAULT_REGISTRY_URL,
         registryUrl: fetched.registryUrl,
         registryName: fetched.registryName,
         extensions,
@@ -680,6 +684,7 @@ const installOrLoadFromUrl = async (rawUrl, storage, locale = 'en') => {
         return {
             ok: true,
             action: 'loaded_registry',
+            isOfficialRegistry: Boolean(registry.isOfficialRegistry),
             registryUrl: registry.registryUrl,
             registryName: registry.registryName,
             extensions: registry.extensions,
@@ -691,6 +696,29 @@ const installOrLoadFromUrl = async (rawUrl, storage, locale = 'en') => {
     return Object.assign({action: 'installed', sourceUrl: normalizedUrl}, importRes);
 };
 
+/**
+ * Collect approved `buyUrl` links exclusively from the official default extension registry (`makereduvn`).
+ * @param {object} storage - ElectronStore instance.
+ * @returns {object} map of `{[extensionId]: buyUrl}`.
+ */
+const getOfficialExtensionBuyUrls = storage => {
+    const buyMap = {};
+    const cachedOfficial = readCachedCatalog(storage, STORE_KEY, [DEFAULT_REGISTRY_URL]);
+    if (cachedOfficial && Array.isArray(cachedOfficial.items)) {
+        cachedOfficial.items.forEach(item => {
+            if (!item || typeof item !== 'object') {
+                return;
+            }
+            const extId = String(item.extensionId || item.id || '').trim();
+            const rawBuy = String(item.buyUrl || item.buyLink || '').trim();
+            if (extId && rawBuy && /^https?:\/\//i.test(rawBuy)) {
+                buyMap[extId] = rawBuy;
+            }
+        });
+    }
+    return buyMap;
+};
+
 export {
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
@@ -698,6 +726,7 @@ export {
     SAMPLE_REGISTRY_JSON,
     compareVersions,
     fetchOnlineRegistry,
+    getOfficialExtensionBuyUrls,
     getOnlineExtensionConfig,
     installOnlineExtension,
     installOrLoadFromUrl,

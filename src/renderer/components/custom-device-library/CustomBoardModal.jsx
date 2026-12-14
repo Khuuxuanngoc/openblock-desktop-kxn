@@ -61,7 +61,6 @@ const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
         firmware: template.firmware || '',
         learnMore: '',
         helpLink: '',
-        buyUrl: '',
         iconDataUri: '',
         connectionIconDataUri: '',
         connectionSmallIconDataUri: '',
@@ -164,9 +163,6 @@ class CustomBoardModal extends React.Component {
             learnMore: (form.learnMore || '').trim(),
             helpLink: (form.helpLink || '').trim()
         };
-        if (form.buyUrl && form.buyUrl.trim()) {
-            rawConfig.buyUrl = form.buyUrl.trim();
-        }
 
         if (form.baseBoard === 'arduinoEsp32S3') {
             rawConfig.esp32S3Options = {
@@ -485,7 +481,6 @@ class CustomBoardModal extends React.Component {
                 firmware: board.firmware || template.firmware || '',
                 learnMore: board.learnMore || '',
                 helpLink: board.helpLink || '',
-                buyUrl: board.buyUrl || '',
                 iconDataUri: iconUri,
                 connectionIconDataUri: connUri,
                 connectionSmallIconDataUri: connSmallUri,
@@ -1033,18 +1028,6 @@ class CustomBoardModal extends React.Component {
                                     placeholder="https://makeredu.vn/docs/board-help"
                                     type="text"
                                     value={form.helpLink}
-                                    onChange={this.handleFieldChange}
-                                />
-                            </div>
-
-                            <div className={`${styles.field} ${styles.fieldFull}`}>
-                                <label className={styles.label}>Buy URL (Optional - Show Buy button)</label>
-                                <input
-                                    className={styles.input}
-                                    name="buyUrl"
-                                    placeholder="https://makeredu.vn/san-pham/..."
-                                    type="text"
-                                    value={form.buyUrl}
                                     onChange={this.handleFieldChange}
                                 />
                             </div>

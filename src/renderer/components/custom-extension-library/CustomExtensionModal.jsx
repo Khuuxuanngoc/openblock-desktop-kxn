@@ -1214,7 +1214,6 @@ class CustomExtensionModal extends React.Component {
                     tag: primaryTag,
                     learnMore: ext.learnMore || '',
                     helpLink: ext.helpLink || '',
-                    buyUrl: ext.buyUrl || '',
                     supportDevice: Array.isArray(ext.supportDevice) ? ext.supportDevice.slice() : ['*'],
                     iconDataUri: ext.iconURL && ext.iconURL.startsWith('data:') ? ext.iconURL : '',
                     iconRelPath: ext.rawIconRelPath || ''
@@ -1371,17 +1370,6 @@ class CustomExtensionModal extends React.Component {
                             placeholder="https://makeredu.vn/docs/ext"
                             type="text"
                             value={meta.learnMore || ''}
-                            onChange={this.handleMetaFieldChange}
-                        />
-                    </div>
-                    <div className={styles.field}>
-                        <label className={styles.label}>Buy Link (Optional)</label>
-                        <input
-                            className={styles.input}
-                            name="buyUrl"
-                            placeholder="https://makeredu.vn/san-pham/..."
-                            type="text"
-                            value={meta.buyUrl || ''}
                             onChange={this.handleMetaFieldChange}
                         />
                     </div>

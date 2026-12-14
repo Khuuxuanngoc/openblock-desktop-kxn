@@ -67,6 +67,7 @@ class DeviceLibrary extends React.PureComponent {
             'handleOpenBoardManagerModal',
             'handleCloseBoardManagerModal',
             'handleImportConfig',
+            'handleKeyDown',
             'handleRefreshDeviceList',
             'requestLoadDevice'
         ]);
@@ -78,6 +79,7 @@ class DeviceLibrary extends React.PureComponent {
     }
 
     componentDidMount () {
+        window.addEventListener('keydown', this.handleKeyDown);
         this.handleRefreshDeviceList();
         syncOnlineBoardPolicy().then(res => {
             if (res && res.policy) {
@@ -85,6 +87,21 @@ class DeviceLibrary extends React.PureComponent {
                 this.handleRefreshDeviceList();
             }
         });
+    }
+
+    componentWillUnmount () {
+        window.removeEventListener('keydown', this.handleKeyDown);
+    }
+
+    handleKeyDown (event) {
+        const isModifierMatch = (event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey;
+        if (isModifierMatch && event.code === 'KeyB') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!this.state.boardManagerModalOpen) {
+                this.handleOpenBoardManagerModal();
+            }
+        }
     }
 
     handleRefreshDeviceList () {
@@ -172,18 +189,6 @@ class DeviceLibrary extends React.PureComponent {
                     onRequestClose={this.props.onRequestClose}
                 />
                 <div className={styles.headerActions}>
-                    <button
-                        className={styles.actionButton}
-                        title="Browse GitHub Board Registry, Settings, or Install from URL"
-                        type="button"
-                        onClick={this.handleOpenBoardManagerModal}
-                    >
-                        <FormattedMessage
-                            defaultMessage="Board Manager"
-                            description="Button to open the online board manager modal"
-                            id="gui.deviceLibrary.boardManager"
-                        />
-                    </button>
                     {allowUserCustom ? (
                         <React.Fragment>
                             <button

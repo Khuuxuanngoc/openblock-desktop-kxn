@@ -1,19 +1,20 @@
 # Hướng dẫn phát triển & sử dụng Board Manager và Extension Manager (MKEBlock)
 
 Tài liệu này dành cho:
-1. **Đội ngũ phát triển nội bộ (Admin / Maintainer):** Quản lý kho cấu hình online trên GitHub (`Khuuxuanngoc/OpenBlock_Mangager`), kiểm soát hiển thị board, ghi đè thông số board, và bảo trì mã nguồn trong app.
-2. **Giáo viên / Học sinh / Người dùng mở rộng:** Tự thiết kế bộ khối lệnh (Extension) riêng kèm code Arduino C++ và chia sẻ/cài đặt online.
+1. **Đội ngũ phát triển nội bộ (Admin / Maintainer):** Quản lý cấu hình Board ngầm trên GitHub (`khuuxuanngoc/myBlockBoard`), phát hành App tại `makereduvn/mkeblock-releases`, kiểm soát hiển thị board, ghi đè thông số board, và bảo trì mã nguồn trong app.
+2. **Giáo viên / Học sinh / Người dùng mở rộng:** Tự thiết kế bộ khối lệnh (Extension) riêng kèm code Arduino C++ và cài đặt/chia sẻ qua kho công khai **`makereduvn/mkeblock-extensions`**.
 
 ---
 
 ## 1. Kiến trúc tổng quan
 
-Toàn bộ phần cấu hình kho online của app mặc định đọc từ repo GitHub công khai **`Khuuxuanngoc/OpenBlock_Mangager`** (nhánh `main`), tách làm 2 file cấu hình độc lập:
+Hệ thống cấu hình online của MKEBlock được phân tách rõ giữa kho công khai cho người dùng (`makereduvn`) và kho vận hành ngầm (`khuuxuanngoc`):
 
-| Thành phần | File trên GitHub (`OpenBlock_Mangager`) | Module xử lý chính (Main Process) | Giao diện (Renderer) |
+| Thành phần | Repo / Nguồn cấu hình (nhánh `main`) | Module xử lý chính (Main Process) | Giao diện (Renderer) |
 | :--- | :--- | :--- | :--- |
-| **Board Manager** | `boards.json` | `src/main/onlineBoardManager.js` + `src/main/customBoardsStore.js` | `BoardManagerModal.jsx`, `CustomDeviceLibrary.jsx`, `CustomBoardModal.jsx` |
-| **Extension Manager** | `registry.json` | `src/main/onlineExtensionManager.js` + `src/main/customExtensionsStore.js` | `OnlineExtensionManagerModal.jsx`, `CustomExtensionLibrary.jsx`, `CustomExtensionModal.jsx` |
+| **Board Manager (chạy ngầm)** | `khuuxuanngoc/myBlockBoard` (`boards.json`) | `src/main/onlineBoardManager.js` + `src/main/customBoardsStore.js` | `BoardManagerModal.jsx` (mở bằng phím tắt ẩn `Ctrl + Shift + Alt + B` ở màn hình *Choose an Device*), `CustomDeviceLibrary.jsx`, `CustomBoardModal.jsx` |
+| **Extension Manager (công khai)** | `makereduvn/mkeblock-extensions` (`registry.json`) | `src/main/onlineExtensionManager.js` + `src/main/customExtensionsStore.js` | `OnlineExtensionManagerModal.jsx`, `CustomExtensionLibrary.jsx`, `CustomExtensionModal.jsx` |
+| **Update App (công khai)** | `makereduvn/mkeblock-releases` (GitHub Releases) | `src/main/OpenblockDesktopUpdater.js` | Hộp thoại Update tích hợp |
 | **GitHub Client dùng chung** | — | `src/main/githubRegistryClient.js` | — |
 | **Biên dịch thư viện C++** | — | `src/main/OpenblockDesktopLink.js` | — |
 
@@ -29,7 +30,7 @@ Toàn bộ phần cấu hình kho online của app mặc định đọc từ rep
 
 ## 2. Hướng dẫn Board Manager (`boards.json`)
 
-File `boards.json` đặt ở thư mục gốc repo `Khuuxuanngoc/OpenBlock_Mangager` gồm **3 khối chính**: `settings`, `overrides` và `boards`.
+File `boards.json` đặt ở thư mục gốc repo `khuuxuanngoc/myBlockBoard` gồm **3 khối chính**: `settings`, `overrides` và `boards`. (Nút **Board Manager** được ẩn khỏi giao diện người dùng cuối; nhà phát triển mở nhanh tại màn hình **Choose an Device** bằng tổ hợp phím `Ctrl + Shift + Alt + B`).
 
 ### 2.1. Cấu trúc chuẩn của `boards.json`
 
@@ -144,13 +145,13 @@ Mỗi custom board có `deviceId` chuẩn dạng `<id>_<baseBoard>` (ví dụ `m
 
 ## 3. Hướng dẫn Extension Manager (`registry.json`) & Tự tạo Extension
 
-### 3.1. Dành cho nội bộ: Quản lý kho `registry.json` trên `OpenBlock_Mangager`
+### 3.1. Dành cho nội bộ: Quản lý kho `registry.json` trên `makereduvn/mkeblock-extensions`
 
 File `registry.json` đặt ở gốc nhánh `main`:
 
 ```json
 {
-  "name": "OpenBlock_Mangager Extensions",
+  "name": "MakerEDU Extensions",
   "extensions": [
     {
       "extensionId": "mkl_vn",
@@ -263,4 +264,8 @@ Từ cơ chế này, **có khả năng dùng chung thư viện tương tự Ardu
 - Chạy dev app trực tiếp:
   ```powershell
   node --openssl-legacy-provider ./node_modules/electron-webpack/out/cli.js dev --bail --display-error-details --env.minify=false --no-progress
+  ```
+- Đóng gói bộ cài giữ nguyên `tools/` / `external-resources/` / `firmwares/` / `drivers/` cục bộ:
+  ```powershell
+  $env:NODE_OPTIONS='--openssl-legacy-provider'; npm run dist:local
   ```

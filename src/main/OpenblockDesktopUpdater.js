@@ -72,30 +72,14 @@ class OpenblockDesktopUpdater {
             this.applicationAvailable(applicationUpdateInfo);
         });
 
-        const resourceServerCheckUpdate = () => {
-            this._resourceServer.checkUpdate()
-                .then(resourceUpdateInfo => {
-                    if (resourceUpdateInfo.updateble) {
-                        this.resourceAvailable(resourceUpdateInfo);
-                    }
-                })
-                .catch(err => {
-                    console.warn(`Error while checking for resource update: ${err}`);
-                });
-        };
-
         autoUpdater.once('update-not-available', () => {
             this.removeAllAutoUpdaterListeners();
-            resourceServerCheckUpdate();
         });
 
         if ((app.getLocaleCountryCode() === 'CN') || (process.platform === 'darwin')) {
-            // Due to widespread network issues in China, and the large size of the macOS installer,
-            // we skip checking for application updates and only check for resource updates.
-            resourceServerCheckUpdate();
-        } else {
-            autoUpdater.checkForUpdates();
+            return;
         }
+        autoUpdater.checkForUpdates();
     }
 
     reqeustCheckUpdate (_windows) {
@@ -138,26 +122,9 @@ class OpenblockDesktopUpdater {
             this.applicationAvailable(applicationUpdateInfo);
         });
 
-        const resourceServerCheckUpdate = () => {
-            this.abortController = new AbortController();
-            this._resourceServer.checkUpdate({signal: this.abortController.signal})
-                .then(resourceUpdateInfo => {
-                    if (resourceUpdateInfo.updateble) {
-                        this.updaterState = UPDATE_MODAL_STATE.resourceUpdateAvailable;
-                        this.resourceAvailable(resourceUpdateInfo);
-                    } else {
-                        this.reportUpdateState({phase: 'latest'});
-                    }
-                })
-                .catch(err => {
-                    this.reportUpdateState({phase: 'error', message: err});
-                });
-            this.updaterState = UPDATE_MODAL_STATE.checkingResource;
-        };
-
         autoUpdater.once('update-not-available', () => {
             this.removeAllAutoUpdaterListeners();
-            resourceServerCheckUpdate();
+            this.reportUpdateState({phase: 'latest'});
         });
 
         let skipCheckAppUpdates = 0;
@@ -194,7 +161,7 @@ class OpenblockDesktopUpdater {
         });
 
         const openDownloadPage = () => {
-            shell.openExternal('https://wiki.openblock.cc/install-desktop-version');
+            shell.openExternal('https://github.com/makereduvn/mkeblock-releases/releases');
         };
 
         if (process.platform === 'darwin') {
@@ -232,10 +199,8 @@ class OpenblockDesktopUpdater {
             skipCheckAppUpdates = (choice !== 1);
         }
         if (skipCheckAppUpdates) {
-            console.log('resourceServerCheckUpdate');
-            resourceServerCheckUpdate();
+            this.reportUpdateState({phase: 'latest'});
         } else {
-            console.log('checkForUpdates');
             this.updaterState = UPDATE_MODAL_STATE.checkingApplication;
             autoUpdater.checkForUpdates();
         }

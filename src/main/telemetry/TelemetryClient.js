@@ -21,7 +21,7 @@ import {
   */
 const TelemetryServerURL = Object.freeze({
     staging: '',
-    production: 'https://telemetry.openblock.cc/'
+    production: ''
 });
 const DefaultServerURL = (
     process.env.NODE_ENV === 'production' ? TelemetryServerURL.production : TelemetryServerURL.staging
@@ -117,47 +117,22 @@ class TelemetryClient {
          */
         this._serverURL = serverURL || DefaultServerURL;
 
-        /**
-         * Can we currently reach the telemetry service?
-         */
         this._networkIsOnline = false;
-
-        /**
-         * Try to deliver telemetry packets at this interval
-         */
         this._deliveryInterval = (deliveryInterval > 0) ? deliveryInterval : DefaultDeliveryInterval;
-
-        /**
-         * Check for connectivity at this interval
-         */
         this._networkCheckInterval = (networkCheckInterval > 0) ? networkCheckInterval : DefaultNetworkCheckInterval;
-
-        /**
-         * Queue at most this many events
-         */
         this._queueLimit = (queueLimit > 0) ? queueLimit : DefaultQueueLimit;
-
-        /**
-         * Attempt to deliver an event at most this many times
-         */
         this._deliveryAttemptLimit = (deliveryAttemptLimit > 0) ? deliveryAttemptLimit : DeliveryAttemptLimit;
 
-        /**
-         * Bind event handlers
-         */
         this._attemptDelivery = this._attemptDelivery.bind(this);
         this._updateNetworkStatus = this._updateNetworkStatus.bind(this);
+        this._networkTimer = null;
+        this._deliveryTimer = null;
 
-        /**
-         * Begin monitoring network status
-         */
-        this._networkTimer = setInterval(this._updateNetworkStatus, this._networkCheckInterval * 1000);
-        setTimeout(this._updateNetworkStatus, 0);
-
-        /**
-         * Begin the delivery interval
-         */
-        this._deliveryTimer = setInterval(this._attemptDelivery, this._deliveryInterval * 1000);
+        if (this._serverURL) {
+            this._networkTimer = setInterval(this._updateNetworkStatus, this._networkCheckInterval * 1000);
+            setTimeout(this._updateNetworkStatus, 0);
+            this._deliveryTimer = setInterval(this._attemptDelivery, this._deliveryInterval * 1000);
+        }
     }
 
     /**
@@ -179,6 +154,9 @@ class TelemetryClient {
      * @type {boolean}
      */
     get didOptIn () {
+        if (!this._serverURL) {
+            return false;
+        }
         // don't supply a default here: we want to track "opt out" separately from "undecided"
         return this._store.get('optIn');
     }
@@ -215,6 +193,9 @@ class TelemetryClient {
      * @param {object} additionalFields - optional event fields to add or override before sending the event.
      */
     addEvent (eventName, additionalFields = null) {
+        if (!this._serverURL) {
+            return;
+        }
         const packetId = uuidv4();
         const now = new Date();
 
@@ -239,7 +220,7 @@ class TelemetryClient {
      * Attempt to deliver events to the telemetry service. If telemetry is disabled, this will do nothing.
      */
     _attemptDelivery () {
-        if (this._busy) {
+        if (!this._serverURL || this._busy) {
             return;
         }
 
@@ -288,6 +269,10 @@ class TelemetryClient {
      * Check if the telemetry service is available
      */
     _updateNetworkStatus () {
+        if (!this._serverURL) {
+            this._networkIsOnline = false;
+            return;
+        }
         nets({
             method: 'GET',
             url: this._serverURL

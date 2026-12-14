@@ -10,6 +10,7 @@ import {
 import {
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
+    STORE_SCHEMA_VERSION,
     buildUpdatedCatalogCache,
     cacheImageFields,
     compareVersions,
@@ -19,6 +20,7 @@ import {
     requestBuffer,
     requestFreshBuffer,
     resolveGitHubCandidateBranches,
+    resolveStoredRegistries,
     resolveUrlRelative
 } from './githubRegistryClient';
 
@@ -28,7 +30,7 @@ const DEFAULT_REGISTRY_URL =
 const STORE_KEY = 'onlineExtensions';
 
 const SAMPLE_REGISTRY_JSON = JSON.stringify({
-    name: 'OpenBlock_Mangager Extensions',
+    name: 'MakerEDU Extensions',
     extensions: [
         {
             extensionId: 'mkl_vn',
@@ -63,37 +65,23 @@ const SAMPLE_REGISTRY_JSON = JSON.stringify({
  */
 const getOnlineExtensionConfig = storage => {
     const saved = storage ? storage.get(STORE_KEY) : null;
-    const savedList = Array.isArray(saved && saved.registries) ? saved.registries : [];
+    const {registries, activeRegistryUrl, migrated} = resolveStoredRegistries(
+        saved,
+        DEFAULT_REGISTRY_URL,
+        DEFAULT_REGISTRY_NAME
+    );
 
-    const registryMap = new Map();
-    registryMap.set(DEFAULT_REGISTRY_URL, {
-        name: DEFAULT_REGISTRY_NAME,
-        url: DEFAULT_REGISTRY_URL,
-        isDefault: true
-    });
-
-    savedList.forEach(item => {
-        if (!item || typeof item.url !== 'string' || !item.url.trim()) {
-            return;
-        }
-        const cleanUrl = item.url.trim();
-        if (!registryMap.has(cleanUrl)) {
-            registryMap.set(cleanUrl, {
-                name: String(item.name || cleanUrl),
-                url: cleanUrl,
-                isDefault: cleanUrl === DEFAULT_REGISTRY_URL
-            });
-        }
-    });
-
-    const registries = Array.from(registryMap.values());
-    const active = (saved && typeof saved.activeRegistryUrl === 'string' && registryMap.has(saved.activeRegistryUrl)) ?
-        saved.activeRegistryUrl :
-        DEFAULT_REGISTRY_URL;
+    if (migrated && storage) {
+        storage.set(STORE_KEY, Object.assign({}, saved, {
+            schemaVersion: STORE_SCHEMA_VERSION,
+            registries,
+            activeRegistryUrl
+        }));
+    }
 
     return {
         registries,
-        activeRegistryUrl: active
+        activeRegistryUrl
     };
 };
 
@@ -107,6 +95,7 @@ const saveOnlineExtensionConfig = (storage, nextConfig) => {
     if (storage) {
         const currentRaw = storage.get(STORE_KEY);
         storage.set(STORE_KEY, {
+            schemaVersion: STORE_SCHEMA_VERSION,
             registries: nextConfig.registries,
             activeRegistryUrl: nextConfig.activeRegistryUrl,
             cachedCatalogs: nextConfig.cachedCatalogs || (currentRaw && currentRaw.cachedCatalogs) || {}

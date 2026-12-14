@@ -13,10 +13,12 @@ import DesktopLink from './OpenblockDesktopLink.js';
 import MacOSMenu from './MacOSMenu';
 import {
     deleteCustomBoard,
+    exportCustomBoardToPackage,
     getCustomBoardsDir,
     imageFileToDataUri,
-    importCustomBoardFromFile,
+    importCustomBoardPackage,
     listCustomBoards,
+    resizeImageDataUri,
     saveCustomBoard
 } from './customBoardsStore';
 import {
@@ -699,9 +701,9 @@ ipcMain.handle('custom-boards:delete', (event, deviceId) => {
 ipcMain.handle('custom-boards:import-file', async () => {
     try {
         const result = await dialog.showOpenDialog(_windows.main, {
-            title: 'Import Custom Board Config',
+            title: 'Import Custom Board Package (.zip) or Config (.json)',
             filters: [
-                {name: 'JSON Config', extensions: ['json']},
+                {name: 'Board Package / Config', extensions: ['zip', 'json']},
                 {name: 'All Files', extensions: ['*']}
             ],
             properties: ['openFile', 'multiSelections']
@@ -711,10 +713,10 @@ ipcMain.handle('custom-boards:import-file', async () => {
         }
         const imported = [];
         let latestResult = null;
-        result.filePaths.forEach(filePath => {
-            latestResult = importCustomBoardFromFile(filePath);
+        for (const filePath of result.filePaths) {
+            latestResult = await importCustomBoardPackage(filePath);
             imported.push(...latestResult.imported);
-        });
+        }
         return {
             ok: true,
             canceled: false,
@@ -729,23 +731,34 @@ ipcMain.handle('custom-boards:import-file', async () => {
 
 ipcMain.handle('custom-boards:export-file', async (event, rawConfig) => {
     try {
-        const defaultName = `${(rawConfig && rawConfig.id) || 'custom-board'}.json`;
+        const baseId = (rawConfig && rawConfig.id) || 'custom-board';
+        const baseBoard = (rawConfig && rawConfig.baseBoard) || '';
+        const prefix = baseBoard ? `${baseId}_${baseBoard}` : baseId;
         const result = await dialog.showSaveDialog(_windows.main, {
-            title: 'Export Custom Board Config',
-            defaultPath: path.join(getCustomBoardsDir(), defaultName),
-            filters: [{name: 'JSON Config', extensions: ['json']}]
+            title: 'Export Custom Board Package',
+            defaultPath: path.join(getCustomBoardsDir(), `${prefix}.zip`),
+            filters: [
+                {name: 'Board Zip Package (.zip)', extensions: ['zip']},
+                {name: 'JSON Config (.json)', extensions: ['json']}
+            ]
         });
         if (result.canceled || !result.filePath) {
             return {canceled: true};
         }
-        fs.writeJsonSync(result.filePath, rawConfig, {spaces: 2});
-        return {ok: true, canceled: false, filePath: result.filePath};
+        const exportRes = await exportCustomBoardToPackage(rawConfig, result.filePath);
+        return {
+            ok: true,
+            canceled: false,
+            filePath: exportRes.filePath,
+            format: exportRes.format,
+            files: exportRes.files
+        };
     } catch (err) {
         return {ok: false, canceled: false, error: err.message};
     }
 });
 
-ipcMain.handle('custom-boards:pick-icon', async () => {
+ipcMain.handle('custom-boards:pick-icon', async (event, resizeOptions) => {
     try {
         const result = await dialog.showOpenDialog(_windows.main, {
             title: 'Select Board Icon',
@@ -757,10 +770,24 @@ ipcMain.handle('custom-boards:pick-icon', async () => {
         if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
             return {canceled: true};
         }
-        const dataUri = imageFileToDataUri(result.filePaths[0]);
+        let dataUri = imageFileToDataUri(result.filePaths[0]);
+        if (dataUri && resizeOptions && (resizeOptions.maxWidth || resizeOptions.maxHeight)) {
+            dataUri = resizeImageDataUri(dataUri, resizeOptions);
+        }
         return {ok: true, canceled: false, dataUri};
     } catch (err) {
         return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-boards:resize-icon', (event, dataUri, resizeOptions) => {
+    try {
+        return {
+            ok: true,
+            dataUri: resizeImageDataUri(dataUri, resizeOptions || {})
+        };
+    } catch (err) {
+        return {ok: false, error: err.message};
     }
 });
 

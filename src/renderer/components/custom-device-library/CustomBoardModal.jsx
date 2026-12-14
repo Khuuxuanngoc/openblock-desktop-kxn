@@ -25,6 +25,12 @@ import {
 
 import styles from './CustomBoardModal.css';
 
+const ICON_LIMITS = {
+    iconDataUri: {maxWidth: 600, maxHeight: 400},
+    connectionIconDataUri: {maxWidth: 108, maxHeight: 87},
+    connectionSmallIconDataUri: {maxWidth: 40, maxHeight: 40}
+};
+
 const getAllowedBaseBoardList = policy => {
     const allBoards = Object.values(BASE_BOARDS);
     const allowed = policy && policy.settings && policy.settings.allowedUserBaseBoards;
@@ -54,6 +60,9 @@ const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
         fqbnOverride: '',
         firmware: template.firmware || '',
         iconDataUri: '',
+        connectionIconDataUri: '',
+        connectionSmallIconDataUri: '',
+        reuseBoardIconForConnection: true,
         flashSize: esp32S3Opts.flashSize,
         psram: esp32S3Opts.psram,
         partitionScheme: esp32S3Opts.partitionScheme,
@@ -74,6 +83,7 @@ class CustomBoardModal extends React.Component {
             'handleCheckboxChange',
             'handlePickIcon',
             'handleClearIcon',
+            'handleCopyBoardIcon',
             'handleImportJson',
             'handleExportJson',
             'handleOpenFolder',
@@ -176,6 +186,16 @@ class CustomBoardModal extends React.Component {
         if (form.iconDataUri) {
             rawConfig.icon = form.iconDataUri;
         }
+        if (form.connectionIconDataUri) {
+            rawConfig.connectionIconURL = form.connectionIconDataUri;
+        } else if (form.reuseBoardIconForConnection && form.iconDataUri) {
+            rawConfig.connectionIconURL = form.iconDataUri;
+        }
+        if (form.connectionSmallIconDataUri) {
+            rawConfig.connectionSmallIconURL = form.connectionSmallIconDataUri;
+        } else if (form.reuseBoardIconForConnection && form.iconDataUri) {
+            rawConfig.connectionSmallIconURL = form.iconDataUri;
+        }
 
         return rawConfig;
     }
@@ -252,30 +272,81 @@ class CustomBoardModal extends React.Component {
         }));
     }
 
-    handleCheckboxChange (e) {
+    async handleCheckboxChange (e) {
         const {name, checked} = e.target;
         this.setState(prevState => ({
             errorMessage: null,
             form: Object.assign({}, prevState.form, {[name]: checked})
         }));
+        if (name === 'reuseBoardIconForConnection' && checked && this.state.form.iconDataUri) {
+            await this.syncConnectionIconsFromBoardIcon(this.state.form.iconDataUri);
+        }
     }
 
-    async handlePickIcon () {
-        const result = await ipcRenderer.invoke('custom-boards:pick-icon');
-        if (result && result.ok && result.dataUri) {
+    async syncConnectionIconsFromBoardIcon (boardIconUri) {
+        if (!boardIconUri) {
+            return;
+        }
+        const [connRes, smallRes] = await Promise.all([
+            ipcRenderer.invoke('custom-boards:resize-icon', boardIconUri, ICON_LIMITS.connectionIconDataUri),
+            ipcRenderer.invoke('custom-boards:resize-icon', boardIconUri, ICON_LIMITS.connectionSmallIconDataUri)
+        ]);
+        this.setState(prevState => ({
+            form: Object.assign({}, prevState.form, {
+                connectionIconDataUri: (connRes && connRes.ok && connRes.dataUri) || boardIconUri,
+                connectionSmallIconDataUri: (smallRes && smallRes.ok && smallRes.dataUri) || boardIconUri
+            })
+        }));
+    }
+
+    async handleCopyBoardIcon (e) {
+        const targetField = e && e.currentTarget && e.currentTarget.getAttribute('data-field');
+        const boardIconUri = this.state.form.iconDataUri;
+        if (!targetField || !boardIconUri) {
+            return;
+        }
+        const res = await ipcRenderer.invoke(
+            'custom-boards:resize-icon',
+            boardIconUri,
+            ICON_LIMITS[targetField] || {}
+        );
+        if (res && res.ok && res.dataUri) {
             this.setState(prevState => ({
                 errorMessage: null,
-                form: Object.assign({}, prevState.form, {iconDataUri: result.dataUri})
+                form: Object.assign({}, prevState.form, {[targetField]: res.dataUri})
             }));
+        }
+    }
+
+    async handlePickIcon (e) {
+        const targetField = (e && e.currentTarget && e.currentTarget.getAttribute('data-field')) || 'iconDataUri';
+        const result = await ipcRenderer.invoke('custom-boards:pick-icon', ICON_LIMITS[targetField] || {});
+        if (result && result.ok && result.dataUri) {
+            const shouldReuse = targetField === 'iconDataUri' && this.state.form.reuseBoardIconForConnection;
+            this.setState(prevState => ({
+                errorMessage: null,
+                form: Object.assign({}, prevState.form, {[targetField]: result.dataUri})
+            }));
+            if (shouldReuse) {
+                await this.syncConnectionIconsFromBoardIcon(result.dataUri);
+            }
         } else if (result && result.error) {
             this.setState({errorMessage: result.error});
         }
     }
 
-    handleClearIcon () {
-        this.setState(prevState => ({
-            form: Object.assign({}, prevState.form, {iconDataUri: ''})
-        }));
+    handleClearIcon (e) {
+        const targetField = (e && e.currentTarget && e.currentTarget.getAttribute('data-field')) || 'iconDataUri';
+        this.setState(prevState => {
+            const patch = {[targetField]: ''};
+            if (targetField === 'iconDataUri' && prevState.form.reuseBoardIconForConnection) {
+                patch.connectionIconDataUri = '';
+                patch.connectionSmallIconDataUri = '';
+            }
+            return {
+                form: Object.assign({}, prevState.form, patch)
+            };
+        });
     }
 
     async handleImportJson () {
@@ -379,6 +450,15 @@ class CustomBoardModal extends React.Component {
             board.esp32S3Options || {}
         );
         const rawFqbn = typeof board.fqbn === 'string' ? board.fqbn : '';
+        const iconUri = board.iconURL && (board.iconURL.startsWith('data:') || /^https?:\/\//i.test(board.iconURL)) ?
+            board.iconURL :
+            '';
+        const connUri = board.connectionIconURL || '';
+        const connSmallUri = board.connectionSmallIconURL || '';
+        const matchesMainIcon = Boolean(
+            (!connUri && !connSmallUri) ||
+            (iconUri && connUri === iconUri && connSmallUri === iconUri)
+        );
         this.setState({
             errorMessage: null,
             successMessage: null,
@@ -395,7 +475,10 @@ class CustomBoardModal extends React.Component {
                 pnpidText: Array.isArray(board.pnpidList) ? board.pnpidList.join('\n') : '',
                 fqbnOverride: rawFqbn,
                 firmware: board.firmware || template.firmware || '',
-                iconDataUri: board.iconURL && board.iconURL.startsWith('data:') ? board.iconURL : '',
+                iconDataUri: iconUri,
+                connectionIconDataUri: connUri,
+                connectionSmallIconDataUri: connSmallUri,
+                reuseBoardIconForConnection: matchesMainIcon,
                 flashSize: espOpts.flashSize,
                 psram: espOpts.psram,
                 partitionScheme: espOpts.partitionScheme,
@@ -478,14 +561,14 @@ class CustomBoardModal extends React.Component {
                             type="button"
                             onClick={this.handleImportJson}
                         >
-                            Import Config (.json)
+                            Import (.zip / .json)
                         </button>
                         <button
                             className={styles.button}
                             type="button"
                             onClick={this.handleExportJson}
                         >
-                            Export Config (.json)
+                            Export (.zip / .json)
                         </button>
                         <button
                             className={styles.button}
@@ -650,6 +733,7 @@ class CustomBoardModal extends React.Component {
                                     )}
                                     <button
                                         className={styles.button}
+                                        data-field="iconDataUri"
                                         type="button"
                                         onClick={this.handlePickIcon}
                                     >
@@ -658,6 +742,7 @@ class CustomBoardModal extends React.Component {
                                     {form.iconDataUri ? (
                                         <button
                                             className={styles.button}
+                                            data-field="iconDataUri"
                                             type="button"
                                             onClick={this.handleClearIcon}
                                         >
@@ -665,6 +750,113 @@ class CustomBoardModal extends React.Component {
                                         </button>
                                     ) : null}
                                 </div>
+                                <div
+                                    className={styles.checkboxRow}
+                                    style={{marginTop: '0.5rem'}}
+                                >
+                                    <label className={styles.checkboxLabel}>
+                                        <input
+                                            checked={form.reuseBoardIconForConnection}
+                                            name="reuseBoardIconForConnection"
+                                            type="checkbox"
+                                            onChange={this.handleCheckboxChange}
+                                        />
+                                        Also use Board Icon for USB Connection &amp; Upload header
+                                    </label>
+                                </div>
+                                {form.reuseBoardIconForConnection ? null : (
+                                    <div
+                                        className={styles.formGrid}
+                                        style={{marginTop: '0.5rem'}}
+                                    >
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>Connection Icon (108×87)</label>
+                                            <div className={styles.iconPickerRow}>
+                                                {form.connectionIconDataUri ? (
+                                                    <img
+                                                        alt="Connection preview"
+                                                        className={styles.iconPreview}
+                                                        src={form.connectionIconDataUri}
+                                                    />
+                                                ) : (
+                                                    <div className={styles.iconPlaceholder}>Default</div>
+                                                )}
+                                                <button
+                                                    className={styles.button}
+                                                    data-field="connectionIconDataUri"
+                                                    type="button"
+                                                    onClick={this.handlePickIcon}
+                                                >
+                                                    Choose Image
+                                                </button>
+                                                {form.iconDataUri ? (
+                                                    <button
+                                                        className={styles.button}
+                                                        data-field="connectionIconDataUri"
+                                                        title="Auto-scale from Board Icon (max 108x87)"
+                                                        type="button"
+                                                        onClick={this.handleCopyBoardIcon}
+                                                    >
+                                                        From Board Icon
+                                                    </button>
+                                                ) : null}
+                                                {form.connectionIconDataUri ? (
+                                                    <button
+                                                        className={styles.button}
+                                                        data-field="connectionIconDataUri"
+                                                        type="button"
+                                                        onClick={this.handleClearIcon}
+                                                    >
+                                                        Clear
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        </div>
+                                        <div className={styles.field}>
+                                            <label className={styles.label}>Upload / Small Icon (40×40)</label>
+                                            <div className={styles.iconPickerRow}>
+                                                {form.connectionSmallIconDataUri ? (
+                                                    <img
+                                                        alt="Small icon preview"
+                                                        className={styles.iconPreview}
+                                                        src={form.connectionSmallIconDataUri}
+                                                    />
+                                                ) : (
+                                                    <div className={styles.iconPlaceholder}>Default</div>
+                                                )}
+                                                <button
+                                                    className={styles.button}
+                                                    data-field="connectionSmallIconDataUri"
+                                                    type="button"
+                                                    onClick={this.handlePickIcon}
+                                                >
+                                                    Choose Image
+                                                </button>
+                                                {form.iconDataUri ? (
+                                                    <button
+                                                        className={styles.button}
+                                                        data-field="connectionSmallIconDataUri"
+                                                        title="Auto-scale from Board Icon (max 40x40)"
+                                                        type="button"
+                                                        onClick={this.handleCopyBoardIcon}
+                                                    >
+                                                        From Board Icon
+                                                    </button>
+                                                ) : null}
+                                                {form.connectionSmallIconDataUri ? (
+                                                    <button
+                                                        className={styles.button}
+                                                        data-field="connectionSmallIconDataUri"
+                                                        type="button"
+                                                        onClick={this.handleClearIcon}
+                                                    >
+                                                        Clear
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
                             {form.baseBoard === 'arduinoEsp32S3' ? (
@@ -852,7 +1044,7 @@ class CustomBoardModal extends React.Component {
                                             type="button"
                                             onClick={this.handleExportSavedBoard}
                                         >
-                                            Export JSON
+                                            Export (.zip)
                                         </button>
                                     </div>
                                 </div>
@@ -883,7 +1075,7 @@ class CustomBoardModal extends React.Component {
                                             type="button"
                                             onClick={this.handleExportSavedBoard}
                                         >
-                                            Export JSON
+                                            Export (.zip)
                                         </button>
                                         <button
                                             className={`${styles.button} ${styles.buttonDanger} ${styles.buttonSmall}`}

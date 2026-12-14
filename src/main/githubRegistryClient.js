@@ -2,8 +2,12 @@ import http from 'http';
 import https from 'https';
 import {URL} from 'url';
 
-const DEFAULT_REGISTRY_REPO = 'Khuuxuanngoc/OpenBlock_Mangager';
-const DEFAULT_REGISTRY_NAME = 'Khuuxuanngoc / OpenBlock_Mangager';
+const DEFAULT_REGISTRY_REPO = 'makereduvn/mkeblock-extensions';
+const DEFAULT_REGISTRY_NAME = 'MakerEDU Extensions';
+const DEFAULT_BOARDS_REPO = 'khuuxuanngoc/myBlockBoard';
+const DEFAULT_BOARDS_NAME = 'MKEBlock Board Config';
+const STORE_SCHEMA_VERSION = 1;
+const LEGACY_DEV_REGISTRY_PATTERN = /https:\/\/raw\.githubusercontent\.com\/Khuuxuanngoc\/OpenBlock_Mangager\//i;
 
 const REQUEST_TIMEOUT_MS = 20000;
 const MAX_REDIRECTS = 8;
@@ -541,9 +545,59 @@ const buildUpdatedCatalogCache = (storage, storeKey, keys, snapshot) => {
     return nextMap;
 };
 
+/**
+ * Resolve stored registry entries while migrating legacy schema v0 dev defaults cleanly.
+ * @param {?object} saved - raw object from ElectronStore for a manager store key.
+ * @param {string} defaultUrl - canonical default registry JSON URL.
+ * @param {string} defaultName - human-friendly default registry label.
+ * @returns {{registries: Array.<object>, activeRegistryUrl: string, migrated: boolean}} normalized state.
+ */
+const resolveStoredRegistries = (saved, defaultUrl, defaultName) => {
+    const savedList = Array.isArray(saved && saved.registries) ? saved.registries : [];
+    const currentSchema = Number(saved && saved.schemaVersion) || 0;
+    const needsMigration = Boolean(saved && currentSchema < STORE_SCHEMA_VERSION);
+
+    const registryMap = new Map();
+    registryMap.set(defaultUrl, {
+        name: defaultName,
+        url: defaultUrl,
+        isDefault: true
+    });
+
+    savedList.forEach(item => {
+        if (!item || typeof item.url !== 'string' || !item.url.trim()) {
+            return;
+        }
+        const cleanUrl = item.url.trim();
+        if (needsMigration && LEGACY_DEV_REGISTRY_PATTERN.test(cleanUrl)) {
+            return;
+        }
+        if (!registryMap.has(cleanUrl)) {
+            registryMap.set(cleanUrl, {
+                name: String(item.name || cleanUrl),
+                url: cleanUrl,
+                isDefault: cleanUrl === defaultUrl
+            });
+        }
+    });
+
+    const registries = Array.from(registryMap.values());
+    const rawActive = (saved && typeof saved.activeRegistryUrl === 'string') ? saved.activeRegistryUrl.trim() : '';
+    const activeRegistryUrl = (rawActive && registryMap.has(rawActive)) ? rawActive : defaultUrl;
+
+    return {
+        registries,
+        activeRegistryUrl,
+        migrated: needsMigration
+    };
+};
+
 export {
+    DEFAULT_BOARDS_NAME,
+    DEFAULT_BOARDS_REPO,
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
+    STORE_SCHEMA_VERSION,
     buildUpdatedCatalogCache,
     cacheImageFields,
     compareVersions,
@@ -555,5 +609,6 @@ export {
     requestBuffer,
     requestFreshBuffer,
     resolveGitHubCandidateBranches,
+    resolveStoredRegistries,
     resolveUrlRelative
 };

@@ -140,7 +140,7 @@ class OnlineExtensionManagerModal extends React.Component {
             this.setState({
                 notice: {
                     type: 'error',
-                    text: 'Please enter a GitHub repo (e.g. Khuuxuanngoc/OpenBlock_Mangager), ' +
+                    text: 'Please enter a GitHub repo (e.g. makereduvn/mkeblock-extensions), ' +
                         '.mext / .zip URL, or registry.json URL.'
                 }
             });
@@ -570,7 +570,7 @@ class OnlineExtensionManagerModal extends React.Component {
                         >
                             <input
                                 className={styles.urlInput}
-                                placeholder={'GitHub repo (Khuuxuanngoc/OpenBlock_Mangager), ' +
+                                placeholder={'GitHub repo (makereduvn/mkeblock-extensions), ' +
                                     '.mext / .zip URL, or registry.json'}
                                 type="text"
                                 value={urlInput}

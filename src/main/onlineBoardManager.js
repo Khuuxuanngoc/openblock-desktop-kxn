@@ -11,8 +11,9 @@ import {
     saveCustomBoard
 } from './customBoardsStore';
 import {
-    DEFAULT_REGISTRY_NAME,
-    DEFAULT_REGISTRY_REPO,
+    DEFAULT_BOARDS_NAME,
+    DEFAULT_BOARDS_REPO,
+    STORE_SCHEMA_VERSION,
     buildUpdatedCatalogCache,
     cacheImageFields,
     compareVersions,
@@ -21,11 +22,12 @@ import {
     readCachedCatalog,
     requestFreshBuffer,
     resolveGitHubCandidateBranches,
+    resolveStoredRegistries,
     resolveUrlRelative
 } from './githubRegistryClient';
 
 const DEFAULT_BOARDS_URL =
-    `https://raw.githubusercontent.com/${DEFAULT_REGISTRY_REPO}/main/boards.json`;
+    `https://raw.githubusercontent.com/${DEFAULT_BOARDS_REPO}/main/boards.json`;
 
 const STORE_KEY = 'onlineBoards';
 const BOARD_IMAGE_FIELDS = ['iconURL', 'connectionIconURL', 'connectionSmallIconURL'];
@@ -185,33 +187,19 @@ const normalizeBoardPolicy = (parsed, baseUrl = DEFAULT_BOARDS_URL) => {
  */
 const getOnlineBoardConfig = storage => {
     const saved = storage ? storage.get(STORE_KEY) : null;
-    const savedList = Array.isArray(saved && saved.registries) ? saved.registries : [];
+    const {registries, activeRegistryUrl, migrated} = resolveStoredRegistries(
+        saved,
+        DEFAULT_BOARDS_URL,
+        DEFAULT_BOARDS_NAME
+    );
 
-    const registryMap = new Map();
-    registryMap.set(DEFAULT_BOARDS_URL, {
-        name: DEFAULT_REGISTRY_NAME,
-        url: DEFAULT_BOARDS_URL,
-        isDefault: true
-    });
-
-    savedList.forEach(item => {
-        if (!item || typeof item.url !== 'string' || !item.url.trim()) {
-            return;
-        }
-        const cleanUrl = item.url.trim();
-        if (!registryMap.has(cleanUrl)) {
-            registryMap.set(cleanUrl, {
-                name: String(item.name || cleanUrl),
-                url: cleanUrl,
-                isDefault: cleanUrl === DEFAULT_BOARDS_URL
-            });
-        }
-    });
-
-    const registries = Array.from(registryMap.values());
-    const active = (saved && typeof saved.activeRegistryUrl === 'string' && registryMap.has(saved.activeRegistryUrl)) ?
-        saved.activeRegistryUrl :
-        DEFAULT_BOARDS_URL;
+    if (migrated && storage) {
+        storage.set(STORE_KEY, Object.assign({}, saved, {
+            schemaVersion: STORE_SCHEMA_VERSION,
+            registries,
+            activeRegistryUrl
+        }));
+    }
 
     const cachedPolicy = (saved && saved.cachedPolicy && typeof saved.cachedPolicy === 'object') ?
         saved.cachedPolicy :
@@ -219,7 +207,7 @@ const getOnlineBoardConfig = storage => {
 
     return {
         registries,
-        activeRegistryUrl: active,
+        activeRegistryUrl,
         policy: {
             settings: Object.assign({}, DEFAULT_BOARD_POLICY.settings, cachedPolicy.settings || {}),
             overrides: Object.assign({}, cachedPolicy.overrides || {})
@@ -238,6 +226,7 @@ const saveOnlineBoardConfig = (storage, patch) => {
     const currentRaw = storage ? storage.get(STORE_KEY) : null;
     const current = getOnlineBoardConfig(storage);
     const merged = {
+        schemaVersion: STORE_SCHEMA_VERSION,
         registries: patch.registries || current.registries,
         activeRegistryUrl: patch.activeRegistryUrl || current.activeRegistryUrl,
         cachedPolicy: patch.policy || current.policy,

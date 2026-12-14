@@ -7,6 +7,8 @@ appId: vn.makeredu.mkeblock
 productName: "MKEBlock"
 publish:
   - provider: github
+    owner: makereduvn
+    repo: mkeblock-releases
 artifactName: "MKEBlock_v${version}_${os}_${arch}.${ext}"
 
 fileAssociations:

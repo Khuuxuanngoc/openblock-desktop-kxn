@@ -148,7 +148,7 @@ class BoardManagerModal extends React.Component {
             this.setState({
                 notice: {
                     type: 'error',
-                    text: 'Please enter a GitHub repo (e.g. Khuuxuanngoc/OpenBlock_Mangager), ' +
+                    text: 'Please enter a GitHub repo (e.g. owner/board-repo), ' +
                         'boards.json URL, or board .json / .zip URL.'
                 }
             });
@@ -585,7 +585,7 @@ class BoardManagerModal extends React.Component {
                         >
                             <input
                                 className={styles.urlInput}
-                                placeholder={'GitHub repo (Khuuxuanngoc/OpenBlock_Mangager), ' +
+                                placeholder={'GitHub repo (owner/board-repo), ' +
                                     'boards.json, or board .json/.zip URL'}
                                 type="text"
                                 value={urlInput}

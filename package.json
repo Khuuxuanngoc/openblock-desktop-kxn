@@ -2,7 +2,7 @@
   "name": "mkeblock",
   "productName": "MKEBlock",
   "description": "MKEBlock Desktop - Block programming environment for MakerEDU & ESP hardware",
-  "author": "Openblock.cc Team <contact@openblock.cc> (http://www.openblock.cc/)",
+  "author": "MakerEDU.vn <support@makeredu.vn> (https://makeredu.vn/)",
   "version": "2.6.3",
   "license": "MIT",
   "scripts": {
@@ -25,13 +25,14 @@
     "build:publish": "npm run compile && npm run doBuild -- --mode=publish",
     "doBuild": "node ./scripts/electron-builder-wrapper.js",
     "dist": "npm run clean && npm run compile && npm run fetch:all && npm run doBuild -- --mode=dist",
+    "dist:local": "rimraf ./dist && npm run compile && npm run doBuild -- --mode=dist",
     "publish": "npm run clean && npm run compile && npm run fetch:all  && npm run doBuild -- --mode=publish",
     "test": "npm run test:lint",
     "test:lint": "eslint --cache --color --ext .jsx,.js src scripts"
   },
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/openblockcc/openblock-desktop.git"
+    "url": "https://github.com/makereduvn/mkeblock-releases.git"
   },
   "dependencies": {
     "bytes": "^3.1.2",

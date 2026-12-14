@@ -8,15 +8,7 @@ import vm from 'vm';
 import log from '../common/log';
 import {sanitizeExtensionId} from '../common/customExtensions';
 import {convertMextZipToPayload, isMextArchive} from '../common/mextImporter';
-import {imageFileToDataUri} from './customBoardsStore';
-
-const EXT_BY_MIME = {
-    'image/svg+xml': '.svg',
-    'image/png': '.png',
-    'image/jpeg': '.jpg',
-    'image/gif': '.gif',
-    'image/webp': '.webp'
-};
+import {imageFileToDataUri, parseImageDataUri} from './customBoardsStore';
 
 /**
  * Get the user custom extensions directory and ensure it exists.
@@ -68,31 +60,6 @@ const evaluateExtensionModule = filePath => {
     };
     vm.runInNewContext(code, sandbox, {filename: filePath});
     return sandbox.module.exports;
-};
-
-/**
- * Parse a data URI into mime type and raw Buffer.
- * @param {string} dataUri - base64 data URI string.
- * @returns {?{mime: string, ext: string, buffer: Buffer}} decoded image info or null.
- */
-const parseImageDataUri = dataUri => {
-    if (typeof dataUri !== 'string') {
-        return null;
-    }
-    const match = /^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/.exec(dataUri.trim());
-    if (!match) {
-        return null;
-    }
-    const mime = match[1].toLowerCase();
-    const ext = EXT_BY_MIME[mime];
-    if (!ext) {
-        return null;
-    }
-    return {
-        mime,
-        ext,
-        buffer: Buffer.from(match[2], 'base64')
-    };
 };
 
 /**

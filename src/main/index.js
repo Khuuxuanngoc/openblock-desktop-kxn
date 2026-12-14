@@ -32,6 +32,13 @@ import {
     saveCustomExtension
 } from './customExtensionsStore';
 import {
+    fetchOnlineBoardsRegistry,
+    getOnlineBoardConfig,
+    installOnlineBoard,
+    installOrLoadBoardFromUrl,
+    removeBoardRegistryUrl
+} from './onlineBoardManager';
+import {
     fetchOnlineRegistry,
     getOnlineExtensionConfig,
     installOnlineExtension,
@@ -669,7 +676,9 @@ const initialProjectDataPromise = (async () => {
 
 ipcMain.handle('get-initial-project-data', () => initialProjectDataPromise);
 
-ipcMain.handle('custom-boards:list', () => listCustomBoards());
+ipcMain.handle('custom-boards:list', () => Object.assign({}, listCustomBoards(), {
+    policy: getOnlineBoardConfig(storage).policy
+}));
 
 ipcMain.handle('custom-boards:save', (event, rawConfig) => {
     try {
@@ -976,4 +985,65 @@ ipcMain.handle('online-extensions:install-url', async (event, rawUrl, locale) =>
 ipcMain.handle('online-extensions:remove-registry', (event, registryUrl) => ({
     ok: true,
     config: removeRegistryUrl(storage, registryUrl)
+}));
+
+ipcMain.handle('online-boards:get-config', () => ({
+    ok: true,
+    config: getOnlineBoardConfig(storage)
+}));
+
+ipcMain.handle('online-boards:sync-policy', async () => {
+    try {
+        const res = await fetchOnlineBoardsRegistry(null, storage, {
+            timeoutMs: 6000,
+            autoInstallDefaults: true
+        });
+        return {
+            ok: Boolean(res && res.ok),
+            policy: (res && res.policy) || getOnlineBoardConfig(storage).policy,
+            boards: listCustomBoards().boards
+        };
+    } catch (err) {
+        return {
+            ok: false,
+            policy: getOnlineBoardConfig(storage).policy,
+            boards: listCustomBoards().boards,
+            error: err.message
+        };
+    }
+});
+
+ipcMain.handle('online-boards:fetch-registry', async (event, registryUrl) => {
+    try {
+        return await fetchOnlineBoardsRegistry(registryUrl, storage, {autoInstallDefaults: false});
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            config: getOnlineBoardConfig(storage),
+            policy: getOnlineBoardConfig(storage).policy,
+            boards: []
+        };
+    }
+});
+
+ipcMain.handle('online-boards:install-entry', async (event, payload) => {
+    try {
+        return await installOnlineBoard(payload, storage);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('online-boards:install-url', async (event, rawUrl) => {
+    try {
+        return await installOrLoadBoardFromUrl(rawUrl, storage);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('online-boards:remove-registry', (event, registryUrl) => ({
+    ok: true,
+    config: removeBoardRegistryUrl(storage, registryUrl)
 }));

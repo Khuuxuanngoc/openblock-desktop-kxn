@@ -19,10 +19,23 @@ import {
 } from '../../../common/customBoards';
 import {
     BUILTIN_CUSTOM_BOARDS,
+    getCachedBoardPolicy,
     getCachedUserCustomBoardsInfo
 } from '../../customBoardsRuntime';
 
 import styles from './CustomBoardModal.css';
+
+const getAllowedBaseBoardList = policy => {
+    const allBoards = Object.values(BASE_BOARDS);
+    const allowed = policy && policy.settings && policy.settings.allowedUserBaseBoards;
+    if (Array.isArray(allowed) && allowed.length > 0) {
+        const filtered = allBoards.filter(item => allowed.includes(item.baseBoard));
+        if (filtered.length > 0) {
+            return filtered;
+        }
+    }
+    return allBoards;
+};
 
 const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
     const template = BASE_BOARDS[baseBoard] || BASE_BOARDS.arduinoUno;
@@ -71,10 +84,16 @@ class CustomBoardModal extends React.Component {
             'handleDeleteSavedBoard'
         ]);
         const cached = getCachedUserCustomBoardsInfo();
+        const policy = cached.policy || getCachedBoardPolicy();
+        const allowedBases = getAllowedBaseBoardList(policy);
+        const defaultBase = allowedBases.some(b => b.baseBoard === 'arduinoEsp32S3') ?
+            'arduinoEsp32S3' :
+            allowedBases[0].baseBoard;
         this.state = {
-            form: createInitialFormState('arduinoEsp32S3'),
+            form: createInitialFormState(defaultBase),
             userBoards: cached.boards,
             configDir: cached.configDir,
+            policy: policy,
             errorMessage: null,
             successMessage: null,
             isSaving: false
@@ -87,19 +106,28 @@ class CustomBoardModal extends React.Component {
 
     async loadUserBoards () {
         const result = await ipcRenderer.invoke('custom-boards:list');
-        this.setState({
-            userBoards: (result && result.boards) || [],
-            configDir: (result && result.configDir) || ''
+        const nextPolicy = (result && result.policy) || this.state.policy;
+        const allowedBases = getAllowedBaseBoardList(nextPolicy);
+        this.setState(prev => {
+            const currentAllowed = allowedBases.some(b => b.baseBoard === prev.form.baseBoard);
+            const nextForm = currentAllowed ? prev.form : createInitialFormState(allowedBases[0].baseBoard);
+            return {
+                userBoards: (result && result.boards) || [],
+                configDir: (result && result.configDir) || '',
+                policy: nextPolicy,
+                form: nextForm
+            };
         });
     }
 
     buildRawConfigFromForm (form) {
         const prefix = sanitizeBoardPrefix(form.id, form.name || 'customBoard');
+        const template = BASE_BOARDS[form.baseBoard] || BASE_BOARDS.arduinoUno;
         const programMode = [];
         if (form.supportUpload) {
             programMode.push('upload');
         }
-        if (form.baseBoard === 'arduinoUno' && form.supportRealtime) {
+        if (template.programMode && template.programMode.includes('realtime') && form.supportRealtime) {
             programMode.push('realtime');
         }
         if (programMode.length === 0) {
@@ -167,7 +195,14 @@ class CustomBoardModal extends React.Component {
                 uploadSpeed: form.uploadSpeed
             }).win32;
         }
-        return BASE_BOARDS.arduinoUno.fqbn;
+        const template = BASE_BOARDS[form.baseBoard] || BASE_BOARDS.arduinoUno;
+        if (!template.fqbn) {
+            return 'Built-in flasher (no FQBN needed)';
+        }
+        if (typeof template.fqbn === 'object') {
+            return template.fqbn.win32 || template.fqbn.linux || template.fqbn.darwin || '';
+        }
+        return template.fqbn;
     }
 
     handleBaseBoardChange (e) {
@@ -414,10 +449,14 @@ class CustomBoardModal extends React.Component {
     }
 
     render () {
-        const {form, userBoards, configDir, errorMessage, successMessage, isSaving} = this.state;
+        const {form, userBoards, configDir, policy, errorMessage, successMessage, isSaving} = this.state;
         const previewPrefix = sanitizeBoardPrefix(form.id, form.name || 'customBoard');
         const previewDeviceId = `${previewPrefix}_${form.baseBoard}`;
         const computedFqbn = this.getComputedFqbnPreview();
+        const allowedBaseBoards = getAllowedBaseBoardList(policy);
+        const allowUserCustom = !(policy && policy.settings && policy.settings.allowUserCustomBoards === false);
+        const activeTemplate = BASE_BOARDS[form.baseBoard] || BASE_BOARDS.arduinoUno;
+        const supportsRealtime = Boolean(activeTemplate.programMode && activeTemplate.programMode.includes('realtime'));
 
         return (
             <Modal
@@ -474,6 +513,12 @@ class CustomBoardModal extends React.Component {
                         </div>
                     ) : null}
 
+                    {allowUserCustom ? null : (
+                        <div className={styles.noticeError}>
+                            Creating/editing custom boards is currently disabled by repository policy (boards.json).
+                        </div>
+                    )}
+
                     {errorMessage ? (
                         <div className={styles.noticeError}>{errorMessage}</div>
                     ) : null}
@@ -492,8 +537,14 @@ class CustomBoardModal extends React.Component {
                                     value={form.baseBoard}
                                     onChange={this.handleBaseBoardChange}
                                 >
-                                    <option value="arduinoUno">Arduino Uno (ATmega328P)</option>
-                                    <option value="arduinoEsp32S3">ESP32-S3 (N16R8 / DevKit)</option>
+                                    {allowedBaseBoards.map(item => (
+                                        <option
+                                            key={item.baseBoard}
+                                            value={item.baseBoard}
+                                        >
+                                            {item.label}
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
 
@@ -571,7 +622,7 @@ class CustomBoardModal extends React.Component {
                                         />
                                         Upload
                                     </label>
-                                    {form.baseBoard === 'arduinoUno' ? (
+                                    {supportsRealtime ? (
                                         <label className={styles.checkboxLabel}>
                                             <input
                                                 checked={form.supportRealtime}
@@ -770,7 +821,7 @@ class CustomBoardModal extends React.Component {
                             </button>
                             <button
                                 className={`${styles.button} ${styles.buttonPrimary}`}
-                                disabled={isSaving}
+                                disabled={isSaving || !allowUserCustom}
                                 type="submit"
                             >
                                 {isSaving ? 'Saving...' : 'Save Custom Board'}

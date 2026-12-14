@@ -33,7 +33,10 @@ import {makeDeviceLibrary} from 'openblock-gui/src//lib/libraries/devices/index.
 
 import ElectronStorageHelper from '../common/ElectronStorageHelper';
 
-import {patchVmExtensionManager} from './customBoardsRuntime';
+import {
+    applyPolicyToDeviceLibraryList,
+    patchVmExtensionManager
+} from './customBoardsRuntime';
 import {patchVmCustomExtensions} from './customExtensionsRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
 import menuLogo from '../icon/MKEBlockMenuLogo.svg';
@@ -67,10 +70,10 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 }
                 // Update device list
                 await this.props.vm.extensionManager.getDeviceList().then(data => {
-                    this.props.onSetDeviceData(makeDeviceLibrary(data));
+                    this.props.onSetDeviceData(applyPolicyToDeviceLibraryList(makeDeviceLibrary(data)));
                 })
                     .catch(() => {
-                        this.props.onSetDeviceData(makeDeviceLibrary());
+                        this.props.onSetDeviceData(applyPolicyToDeviceLibraryList(makeDeviceLibrary()));
                     });
                 this.props.vm.loadProject(initialProjectData).then(
                     () => {

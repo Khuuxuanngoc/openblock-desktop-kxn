@@ -14,6 +14,12 @@ import {makeDeviceLibrary} from 'openblock-gui/src/lib/libraries/devices/index.j
 import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import deviceIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import {
+    applyPolicyToDeviceLibraryList,
+    getCachedBoardPolicy,
+    syncOnlineBoardPolicy
+} from '../../customBoardsRuntime';
+import BoardManagerModal from './BoardManagerModal.jsx';
 import CustomBoardModal from './CustomBoardModal.jsx';
 import styles from './CustomDeviceLibrary.css';
 
@@ -58,25 +64,37 @@ class DeviceLibrary extends React.PureComponent {
             'handleItemSelect',
             'handleOpenCustomBoardModal',
             'handleCloseCustomBoardModal',
+            'handleOpenBoardManagerModal',
+            'handleCloseBoardManagerModal',
             'handleImportConfig',
             'handleRefreshDeviceList',
             'requestLoadDevice'
         ]);
         this.state = {
-            customBoardModalOpen: false
+            customBoardModalOpen: false,
+            boardManagerModalOpen: false,
+            boardPolicy: getCachedBoardPolicy()
         };
     }
 
     componentDidMount () {
         this.handleRefreshDeviceList();
+        syncOnlineBoardPolicy().then(res => {
+            if (res && res.policy) {
+                this.setState({boardPolicy: res.policy});
+                this.handleRefreshDeviceList();
+            }
+        });
     }
 
     handleRefreshDeviceList () {
         return this.props.vm.extensionManager.getDeviceList().then(data => {
-            this.props.onSetDeviceData(makeDeviceLibrary(data));
+            const policy = getCachedBoardPolicy();
+            this.setState({boardPolicy: policy});
+            this.props.onSetDeviceData(applyPolicyToDeviceLibraryList(makeDeviceLibrary(data), policy));
         })
             .catch(() => {
-                this.props.onSetDeviceData(makeDeviceLibrary());
+                this.props.onSetDeviceData(applyPolicyToDeviceLibraryList(makeDeviceLibrary(), getCachedBoardPolicy()));
             });
     }
 
@@ -119,6 +137,14 @@ class DeviceLibrary extends React.PureComponent {
         this.setState({customBoardModalOpen: false});
     }
 
+    handleOpenBoardManagerModal () {
+        this.setState({boardManagerModalOpen: true});
+    }
+
+    handleCloseBoardManagerModal () {
+        this.setState({boardManagerModalOpen: false});
+    }
+
     async handleImportConfig () {
         const result = await ipcRenderer.invoke('custom-boards:import-file');
         if (result && result.ok) {
@@ -131,6 +157,8 @@ class DeviceLibrary extends React.PureComponent {
             rawURL: device.iconURL || deviceIcon,
             ...device
         }));
+        const policySettings = (this.state.boardPolicy && this.state.boardPolicy.settings) || {};
+        const allowUserCustom = policySettings.allowUserCustomBoards !== false;
 
         return (
             <React.Fragment>
@@ -146,31 +174,53 @@ class DeviceLibrary extends React.PureComponent {
                 <div className={styles.headerActions}>
                     <button
                         className={styles.actionButton}
+                        title="Browse GitHub Board Registry, Settings, or Install from URL"
                         type="button"
-                        onClick={this.handleImportConfig}
+                        onClick={this.handleOpenBoardManagerModal}
                     >
                         <FormattedMessage
-                            defaultMessage="Import Config"
-                            description="Button to import a custom board JSON config file"
-                            id="gui.deviceLibrary.importCustomBoardConfig"
+                            defaultMessage="Board Manager"
+                            description="Button to open the online board manager modal"
+                            id="gui.deviceLibrary.boardManager"
                         />
                     </button>
-                    <button
-                        className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
-                        type="button"
-                        onClick={this.handleOpenCustomBoardModal}
-                    >
-                        <FormattedMessage
-                            defaultMessage="+ Add custom board"
-                            description="Button to open the add custom board modal"
-                            id="gui.deviceLibrary.addCustomBoard"
-                        />
-                    </button>
+                    {allowUserCustom ? (
+                        <React.Fragment>
+                            <button
+                                className={styles.actionButton}
+                                type="button"
+                                onClick={this.handleImportConfig}
+                            >
+                                <FormattedMessage
+                                    defaultMessage="Import Config"
+                                    description="Button to import a custom board JSON config file"
+                                    id="gui.deviceLibrary.importCustomBoardConfig"
+                                />
+                            </button>
+                            <button
+                                className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
+                                type="button"
+                                onClick={this.handleOpenCustomBoardModal}
+                            >
+                                <FormattedMessage
+                                    defaultMessage="+ Add custom board"
+                                    description="Button to open the add custom board modal"
+                                    id="gui.deviceLibrary.addCustomBoard"
+                                />
+                            </button>
+                        </React.Fragment>
+                    ) : null}
                 </div>
                 {this.state.customBoardModalOpen ? (
                     <CustomBoardModal
                         onBoardsChanged={this.handleRefreshDeviceList}
                         onRequestClose={this.handleCloseCustomBoardModal}
+                    />
+                ) : null}
+                {this.state.boardManagerModalOpen ? (
+                    <BoardManagerModal
+                        onBoardsChanged={this.handleRefreshDeviceList}
+                        onRequestClose={this.handleCloseBoardManagerModal}
                     />
                 ) : null}
             </React.Fragment>

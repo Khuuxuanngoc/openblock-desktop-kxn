@@ -14,6 +14,96 @@ const BASE_BOARDS = {
             'USB\\VID_1A86&PID_7523'
         ]
     },
+    arduinoNano: {
+        baseBoard: 'arduinoNano',
+        label: 'Arduino Nano (ATmega328)',
+        defaultBaudRate: '57600',
+        programMode: ['realtime', 'upload'],
+        fqbn: 'arduino:avr:nano:cpu=atmega328old',
+        firmware: 'arduinoUnoUltra.hex',
+        pnpidList: [
+            'USB\\VID_1A86&PID_7523',
+            'USB\\VID_0403&PID_6001'
+        ]
+    },
+    arduinoMega2560: {
+        baseBoard: 'arduinoMega2560',
+        label: 'Arduino Mega 2560',
+        defaultBaudRate: '57600',
+        programMode: ['realtime', 'upload'],
+        fqbn: 'arduino:avr:mega:cpu=atmega2560',
+        firmware: 'arduinoMega2560.hex',
+        pnpidList: [
+            'USB\\VID_2341&PID_0010',
+            'USB\\VID_2341&PID_0042',
+            'USB\\VID_2A03&PID_0010',
+            'USB\\VID_2A03&PID_0042',
+            'USB\\VID_2341&PID_0210',
+            'USB\\VID_2341&PID_0242',
+            'USB\\VID_1A86&PID_7523'
+        ]
+    },
+    arduinoUnoR4Minima: {
+        baseBoard: 'arduinoUnoR4Minima',
+        label: 'Arduino Uno R4 Minima',
+        defaultBaudRate: '9600',
+        programMode: ['upload'],
+        fqbn: 'arduino:renesas_uno:minima',
+        pnpidList: [
+            'USB\\VID_2341&PID_0069',
+            'USB\\VID_2341&PID_0369'
+        ]
+    },
+    arduinoUnoR4Wifi: {
+        baseBoard: 'arduinoUnoR4Wifi',
+        label: 'Arduino Uno R4 WiFi',
+        defaultBaudRate: '9600',
+        programMode: ['upload'],
+        fqbn: 'arduino:renesas_uno:unor4wifi',
+        pnpidList: [
+            'USB\\VID_2341&PID_1002',
+            'USB\\VID_2341&PID_006D'
+        ]
+    },
+    arduinoEsp8266NodeMCU: {
+        baseBoard: 'arduinoEsp8266NodeMCU',
+        deviceExtensionsCompatible: 'arduinoEsp8266',
+        label: 'ESP8266 (NodeMCU / Generic)',
+        defaultBaudRate: '76800',
+        programMode: ['upload'],
+        fqbn: {
+            darwin: 'esp8266:esp8266:generic:baud=460800',
+            linux: 'esp8266:esp8266:generic:baud=460800',
+            win32: 'esp8266:esp8266:generic:baud=921600'
+        },
+        pnpidList: [
+            'USB\\VID_1A86&PID_7523',
+            'USB\\VID_10C4&PID_EA60',
+            'USB\\VID_0403&PID_6001'
+        ]
+    },
+    arduinoEsp32: {
+        baseBoard: 'arduinoEsp32',
+        label: 'ESP32 (Espressif)',
+        defaultBaudRate: '115200',
+        programMode: ['upload'],
+        fqbn: {
+            darwin: 'esp32:esp32:esp32:JTAGAdapter=default,PSRAM=disabled,PartitionScheme=default,' +
+                'CPUFreq=240,FlashMode=qio,FlashFreq=80,FlashSize=4M,UploadSpeed=460800,' +
+                'LoopCore=1,EventsCore=1,DebugLevel=none,EraseFlash=none,ZigbeeMode=default',
+            linux: 'esp32:esp32:esp32:JTAGAdapter=default,PSRAM=disabled,PartitionScheme=default,' +
+                'CPUFreq=240,FlashMode=qio,FlashFreq=80,FlashSize=4M,UploadSpeed=460800,' +
+                'LoopCore=1,EventsCore=1,DebugLevel=none,EraseFlash=none,ZigbeeMode=default',
+            win32: 'esp32:esp32:esp32:JTAGAdapter=default,PSRAM=disabled,PartitionScheme=default,' +
+                'CPUFreq=240,FlashMode=qio,FlashFreq=80,FlashSize=4M,UploadSpeed=921600,' +
+                'LoopCore=1,EventsCore=1,DebugLevel=none,EraseFlash=none,ZigbeeMode=default'
+        },
+        pnpidList: [
+            'USB\\VID_1A86&PID_7523',
+            'USB\\VID_1A86&PID_55D4',
+            'USB\\VID_10C4&PID_EA60'
+        ]
+    },
     arduinoEsp32S3: {
         baseBoard: 'arduinoEsp32S3',
         label: 'ESP32-S3 (Espressif)',
@@ -40,6 +130,124 @@ const BASE_BOARDS = {
             'USB\\VID_1A86&PID_55D4',
             'USB\\VID_10C4&PID_EA60',
             'USB\\VID_303A&PID_1001'
+        ]
+    },
+    arduinoRaspberryPiPico: {
+        baseBoard: 'arduinoRaspberryPiPico',
+        label: 'Raspberry Pi Pico (RP2040)',
+        defaultBaudRate: '9600',
+        programMode: ['upload'],
+        postUploadDelay: 3000,
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            dtr: true,
+            rts: false
+        },
+        fqbn: 'rp2040:rp2040:rpipico:flash=2097152_0,freq=133,opt=Small,profile=Disabled,' +
+            'rtti=Disabled,stackprotect=Disabled,exceptions=Disabled,dbgport=Disabled,' +
+            'dbglvl=None,usbstack=picosdk,ipbtstack=ipv4only,uploadmethod=default',
+        pnpidList: [
+            'USB\\VID_2E8A&PID_000A',
+            'USB\\VID_2E8A&PID_010A',
+            'USB\\VID_2E8A&PID_400A',
+            'USB\\VID_2E8A&PID_410A',
+            'USB\\VID_2E8A&PID_800A',
+            'USB\\VID_2E8A&PID_810A',
+            'USB\\VID_2E8A&PID_C00A',
+            'USB\\VID_2E8A&PID_C10A'
+        ]
+    },
+    arduinoRaspberryPiPicoW: {
+        baseBoard: 'arduinoRaspberryPiPicoW',
+        label: 'Raspberry Pi Pico W',
+        defaultBaudRate: '9600',
+        programMode: ['upload'],
+        postUploadDelay: 3000,
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            dtr: true,
+            rts: false
+        },
+        fqbn: 'rp2040:rp2040:rpipicow:flash=2097152_0,freq=133,opt=Small,profile=Disabled,' +
+            'rtti=Disabled,stackprotect=Disabled,exceptions=Disabled,dbgport=Disabled,' +
+            'dbglvl=None,usbstack=picosdk,wificountry=worldwide,ipbtstack=ipv4only,uploadmethod=default',
+        pnpidList: [
+            'USB\\VID_2E8A&PID_F00A',
+            'USB\\VID_2E8A&PID_F10A'
+        ]
+    },
+    arduinoRaspberryPiPico2: {
+        baseBoard: 'arduinoRaspberryPiPico2',
+        label: 'Raspberry Pi Pico 2',
+        defaultBaudRate: '9600',
+        programMode: ['upload'],
+        postUploadDelay: 3000,
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            dtr: true,
+            rts: false
+        },
+        fqbn: 'rp2040:rp2040:rpipico2:flash=4194304_0,arch=arm,freq=150,opt=Small,profile=Disabled,' +
+            'rtti=Disabled,stackprotect=Disabled,exceptions=Disabled,dbgport=Disabled,' +
+            'dbglvl=None,usbstack=picosdk,ipbtstack=ipv4only,uploadmethod=default',
+        pnpidList: [
+            'USB\\VID_2E8A&PID_000F',
+            'USB\\VID_2E8A&PID_010F',
+            'USB\\VID_2E8A&PID_400F',
+            'USB\\VID_2E8A&PID_410F',
+            'USB\\VID_2E8A&PID_800F',
+            'USB\\VID_2E8A&PID_810F',
+            'USB\\VID_2E8A&PID_C00F',
+            'USB\\VID_2E8A&PID_C10F'
+        ]
+    },
+    arduinoRaspberryPiPico2W: {
+        baseBoard: 'arduinoRaspberryPiPico2W',
+        label: 'Raspberry Pi Pico 2 W',
+        defaultBaudRate: '9600',
+        programMode: ['upload'],
+        postUploadDelay: 3000,
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            dtr: true,
+            rts: false
+        },
+        fqbn: 'rp2040:rp2040:rpipico2w:flash=4194304_0,arch=arm,freq=150,opt=Small,profile=Disabled,' +
+            'rtti=Disabled,stackprotect=Disabled,exceptions=Disabled,dbgport=Disabled,' +
+            'dbglvl=None,usbstack=picosdk,ipbtstack=ipv4only,uploadmethod=default',
+        pnpidList: [
+            'USB\\VID_2E8A&PID_F00F',
+            'USB\\VID_2E8A&PID_F10F'
+        ]
+    },
+    microbit: {
+        baseBoard: 'microbit',
+        label: 'BBC micro:bit',
+        defaultBaudRate: '115200',
+        programMode: ['upload'],
+        programLanguage: ['block', 'microPython'],
+        tags: ['microPython'],
+        pnpidList: [
+            'USB\\VID_0D28&PID_0204'
+        ]
+    },
+    microbitV2: {
+        baseBoard: 'microbitV2',
+        label: 'BBC micro:bit V2',
+        defaultBaudRate: '115200',
+        programMode: ['upload'],
+        programLanguage: ['block', 'microPython'],
+        tags: ['microPython'],
+        pnpidList: [
+            'USB\\VID_0D28&PID_0204'
         ]
     }
 };
@@ -219,7 +427,7 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
 
     const tags = Array.isArray(rawConfig.tags) && rawConfig.tags.length > 0 ?
         rawConfig.tags.slice() :
-        ['arduino'];
+        (Array.isArray(baseTemplate.tags) ? baseTemplate.tags.slice() : ['arduino']);
     if (!tags.includes('custom')) {
         tags.push('custom');
     }
@@ -231,8 +439,11 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
         id: prefix,
         deviceId: deviceId,
         baseBoard: baseBoard,
-        deviceExtensionsCompatible: rawConfig.deviceExtensionsCompatible || baseBoard,
+        deviceExtensionsCompatible: rawConfig.deviceExtensionsCompatible ||
+            baseTemplate.deviceExtensionsCompatible ||
+            baseBoard,
         name: name,
+        version: rawConfig.version ? String(rawConfig.version).trim() : '1.0.0',
         manufactor: rawConfig.manufactor ? String(rawConfig.manufactor).trim() : 'Custom',
         description: rawConfig.description ?
             String(rawConfig.description).trim() :
@@ -248,7 +459,7 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     };
 
     if (fqbn) {
-        normalized.fqbn = fqbn;
+        normalized.fqbn = typeof fqbn === 'object' ? Object.assign({}, fqbn) : fqbn;
     }
     if (esp32S3Options) {
         normalized.esp32S3Options = esp32S3Options;
@@ -256,11 +467,17 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     if (rawConfig.firmware || baseTemplate.firmware) {
         normalized.firmware = rawConfig.firmware || baseTemplate.firmware;
     }
-    if (rawConfig.postUploadDelay) {
-        normalized.postUploadDelay = rawConfig.postUploadDelay;
+    if (rawConfig.postUploadDelay || baseTemplate.postUploadDelay) {
+        normalized.postUploadDelay = rawConfig.postUploadDelay || baseTemplate.postUploadDelay;
     }
-    if (rawConfig.serialConfig) {
-        normalized.serialConfig = rawConfig.serialConfig;
+    if (rawConfig.serialConfig || baseTemplate.serialConfig) {
+        normalized.serialConfig = Object.assign({}, baseTemplate.serialConfig || {}, rawConfig.serialConfig || {});
+    }
+    if (Array.isArray(rawConfig.programLanguage) || Array.isArray(baseTemplate.programLanguage)) {
+        normalized.programLanguage = (rawConfig.programLanguage || baseTemplate.programLanguage).slice();
+    }
+    if (Array.isArray(rawConfig.deviceExtensions)) {
+        normalized.deviceExtensions = rawConfig.deviceExtensions.map(item => String(item).trim()).filter(Boolean);
     }
     if (rawConfig.learnMore) {
         normalized.learnMore = String(rawConfig.learnMore).trim();
@@ -288,6 +505,7 @@ const toSerializableBoardConfig = board => {
     const out = {
         id: normalized.id,
         name: normalized.name,
+        version: normalized.version || '1.0.0',
         baseBoard: normalized.baseBoard,
         manufactor: normalized.manufactor,
         description: normalized.description,
@@ -296,6 +514,9 @@ const toSerializableBoardConfig = board => {
         pnpidList: normalized.pnpidList
     };
 
+    if (normalized.deviceExtensionsCompatible && normalized.deviceExtensionsCompatible !== normalized.baseBoard) {
+        out.deviceExtensionsCompatible = normalized.deviceExtensionsCompatible;
+    }
     if (normalized.esp32S3Options) {
         out.esp32S3Options = normalized.esp32S3Options;
     }
@@ -311,6 +532,15 @@ const toSerializableBoardConfig = board => {
     if (normalized.serialConfig) {
         out.serialConfig = normalized.serialConfig;
     }
+    if (normalized.programLanguage) {
+        out.programLanguage = normalized.programLanguage;
+    }
+    if (normalized.deviceExtensions) {
+        out.deviceExtensions = normalized.deviceExtensions;
+    }
+    if (normalized.tags) {
+        out.tags = normalized.tags;
+    }
     if (normalized.learnMore) {
         out.learnMore = normalized.learnMore;
     }
@@ -319,9 +549,43 @@ const toSerializableBoardConfig = board => {
     }
     if (normalized.iconURL && normalized.iconURL.startsWith('data:')) {
         out.icon = normalized.iconURL;
+    } else if (normalized.iconURL && /^https?:\/\//i.test(normalized.iconURL)) {
+        out.iconURL = normalized.iconURL;
     }
 
     return out;
+};
+
+/**
+ * Apply remote override fields onto an existing device descriptor cleanly.
+ * @param {object} board - target board object.
+ * @param {object} override - override fields from `boards.json`.
+ * @returns {object} merged board descriptor.
+ */
+const applyBoardOverride = (board, override) => {
+    if (!board || !override || typeof override !== 'object') {
+        return board;
+    }
+    const merged = Object.assign({}, board, override);
+    if (override.esp32S3Options && typeof override.esp32S3Options === 'object') {
+        merged.esp32S3Options = Object.assign({}, board.esp32S3Options || {}, override.esp32S3Options);
+        if (!override.fqbn) {
+            merged.fqbn = buildEsp32S3Fqbn(merged.esp32S3Options);
+        }
+    }
+    if (override.serialConfig && typeof override.serialConfig === 'object') {
+        merged.serialConfig = Object.assign({}, board.serialConfig || {}, override.serialConfig);
+    }
+    if (Array.isArray(override.pnpidList)) {
+        merged.pnpidList = override.pnpidList.map(item => String(item).trim()).filter(Boolean);
+    }
+    if (Array.isArray(override.deviceExtensions)) {
+        merged.deviceExtensions = override.deviceExtensions.map(item => String(item).trim()).filter(Boolean);
+    }
+    if (override.iconURL) {
+        merged.iconURL = override.iconURL;
+    }
+    return merged;
 };
 
 module.exports = {
@@ -331,6 +595,7 @@ module.exports = {
     ESP32_S3_PARTITION_SCHEMES,
     ESP32_S3_USB_MODES,
     ESP32_S3_CDC_ON_BOOT,
+    applyBoardOverride,
     buildEsp32S3Fqbn,
     normalizeCustomBoardConfig,
     sanitizeBoardPrefix,

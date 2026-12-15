@@ -1,5 +1,7 @@
 const ArgumentType = require('openblock-vm/src/extension-support/argument-type');
 const BlockType = require('openblock-vm/src/extension-support/block-type');
+const Thread = require('openblock-vm/src/engine/thread');
+const execute = require('openblock-vm/src/engine/execute');
 
 const UPLOAD_BROADCAST_EXTENSION_ID = 'uploadModeBroadcast';
 const UMB_PREFIX = '@UMB:';
@@ -90,6 +92,25 @@ const getLocalizedCopy = locale => {
     };
 };
 
+const getStaticHatMessage = (blocksContainer, topBlockId) => {
+    if (!blocksContainer || typeof blocksContainer.getBlock !== 'function') {
+        return null;
+    }
+    const hatBlock = blocksContainer.getBlock(topBlockId);
+    const inputs = hatBlock && hatBlock.inputs;
+    const msgInput = inputs && inputs.MESSAGE;
+    if (!msgInput || !msgInput.block) {
+        return null;
+    }
+    const inputBlock = blocksContainer.getBlock(msgInput.block);
+    const textField = inputBlock && inputBlock.fields && inputBlock.fields.TEXT;
+    if (textField && inputBlock.opcode === 'text') {
+        return String(textField.value === null || typeof textField.value === 'undefined' ? '' : textField.value)
+            .trim();
+    }
+    return null;
+};
+
 /**
  * Scratch/Sprite VM runtime extension for Upload Mode Broadcast (works live without Firmata).
  */
@@ -161,17 +182,75 @@ class UploadModeBroadcastExtension {
             this._lineBuffer = this._lineBuffer.slice(newlineIdx + 1);
             const parsed = parseUmbLine(line);
             if (parsed && parsed.message) {
-                this._activeMessage = parsed.message;
-                this._activeValue = parsed.value;
-                this._lastValue = parsed.value;
-                this._valuesByMessage.set(parsed.message, parsed.value);
-                this.runtime.startHats(`${UPLOAD_BROADCAST_EXTENSION_ID}_whenReceiveMessage`);
+                this._dispatchUmbMessage(parsed.message, parsed.value);
             }
             newlineIdx = this._lineBuffer.indexOf('\n');
         }
         if (this._lineBuffer.length > 4096) {
             this._lineBuffer = this._lineBuffer.slice(-1024);
         }
+    }
+
+    /**
+     * Trigger only `whenReceiveMessage` hats matching `message` so back-to-back broadcasts
+     * for different keys (`message` vs `message2`) never kill or overwrite each other's threads.
+     * @param {string} message - incoming message key.
+     * @param {string} value - incoming message value.
+     */
+    _dispatchUmbMessage (message, value) {
+        this._activeMessage = message;
+        this._activeValue = value;
+        this._lastValue = value;
+        this._valuesByMessage.set(message, value);
+
+        const hatOpcode = `${UPLOAD_BROADCAST_EXTENSION_ID}_whenReceiveMessage`;
+        if (typeof this.runtime.allScriptsByOpcodeDo !== 'function' || !this.runtime.sequencer) {
+            this.runtime.startHats(hatOpcode);
+            return;
+        }
+
+        const matches = [];
+        this.runtime.allScriptsByOpcodeDo(hatOpcode, (script, target) => {
+            const topBlockId = script.blockId;
+            const staticExpected = getStaticHatMessage(target && target.blocks, topBlockId);
+            if (staticExpected !== null && staticExpected !== message) {
+                return;
+            }
+            matches.push({
+                topBlockId,
+                target,
+                isStaticMatch: staticExpected === message
+            });
+        });
+
+        matches.forEach(({topBlockId, target, isStaticMatch}) => {
+            const existing = this.runtime.threads.find(thread =>
+                thread.target === target &&
+                thread.topBlock === topBlockId &&
+                !thread.stackClick &&
+                thread.status !== Thread.STATUS_DONE
+            );
+
+            if (isStaticMatch) {
+                const thread = existing ?
+                    this.runtime._restartThread(existing) :
+                    this.runtime._pushThread(topBlockId, target);
+                this._threadValues.set(thread, value);
+                execute(this.runtime.sequencer, thread);
+                thread.goToNextBlock();
+                return;
+            }
+
+            const probe = this.runtime._pushThread(topBlockId, target);
+            execute(this.runtime.sequencer, probe);
+            if (probe.status !== Thread.STATUS_DONE) {
+                this._threadValues.set(probe, value);
+                if (existing) {
+                    this.runtime.sequencer.retireThread(existing);
+                }
+                probe.goToNextBlock();
+            }
+        });
     }
 
     /**

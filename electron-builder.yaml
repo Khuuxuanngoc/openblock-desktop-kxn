@@ -29,7 +29,7 @@ mac:
         This app requires microphone access when recording sounds or detecting loudness.
   gatekeeperAssess: true
   hardenedRuntime: true
-  icon: buildResources/MKEBlock.png
+  icon: buildResources/MKEBlock.icns
   provisioningProfile: embedded.provisionprofile
   target:
     - dmg

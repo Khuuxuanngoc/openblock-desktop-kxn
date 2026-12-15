@@ -1,0 +1,693 @@
+const ArgumentType = require('openblock-vm/src/extension-support/argument-type');
+const BlockType = require('openblock-vm/src/extension-support/block-type');
+
+const UPLOAD_BROADCAST_EXTENSION_ID = 'uploadModeBroadcast';
+const UMB_PREFIX = '@UMB:';
+
+// 24x24 broadcast-to-hardware SVG icon encoded cleanly for cards & block icons
+const UPLOAD_BROADCAST_ICON_SVG = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">',
+    '<rect width="64" height="64" rx="12" fill="#4C97FF"/>',
+    '<path d="M18 43a20 20 0 0 1 0-22" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>',
+    '<path d="M46 21a20 20 0 0 1 0 22" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>',
+    '<path d="M24 38a12 12 0 0 1 0-12" fill="none" stroke="#FFE066" stroke-width="4" stroke-linecap="round"/>',
+    '<path d="M40 26a12 12 0 0 1 0 12" fill="none" stroke="#FFE066" stroke-width="4" stroke-linecap="round"/>',
+    '<circle cx="32" cy="34" r="5" fill="#FFFFFF"/>',
+    '<path d="M32 14v12M27 19l5-5 5 5" fill="none" stroke="#FFE066" stroke-width="4" ',
+    'stroke-linecap="round" stroke-linejoin="round"/>',
+    '</svg>'
+].join('');
+
+const UPLOAD_BROADCAST_ICON_URI =
+    `data:image/svg+xml;base64,${Buffer.from(UPLOAD_BROADCAST_ICON_SVG, 'utf8').toString('base64')}`;
+
+/**
+ * Sanitize and encode an Upload Mode Broadcast message line ending with `\n`.
+ * @param {string} message - message key.
+ * @param {*} [value] - optional message value.
+ * @param {boolean} [hasValue] - whether a value is included.
+ * @returns {string} formatted `@UMB:...` line.
+ */
+const encodeUmbLine = (message, value = '', hasValue = false) => {
+    const cleanKey = String(message === null || typeof message === 'undefined' ? '' : message)
+        .replace(/[\r\n]/g, '')
+        .replace(/[=]/g, '_')
+        .trim();
+    if (!hasValue) {
+        return `${UMB_PREFIX}${cleanKey}\n`;
+    }
+    const cleanVal = String(value === null || typeof value === 'undefined' ? '' : value)
+        .replace(/[\r\n]/g, '');
+    return `${UMB_PREFIX}${cleanKey}=${cleanVal}\n`;
+};
+
+/**
+ * Parse a single incoming Serial line (`@UMB:<key>` or `@UMB:<key>=<value>`).
+ * @param {string} rawLine - raw line without trailing newline.
+ * @returns {?{message: string, value: string, hasValue: boolean}} parsed broadcast or null.
+ */
+const parseUmbLine = rawLine => {
+    const cleanLine = String(rawLine || '').replace(/\r$/, '');
+    if (!cleanLine.startsWith(UMB_PREFIX)) {
+        return null;
+    }
+    const body = cleanLine.slice(UMB_PREFIX.length);
+    const eqIndex = body.indexOf('=');
+    if (eqIndex === -1) {
+        return {
+            message: body.trim(),
+            value: '',
+            hasValue: false
+        };
+    }
+    return {
+        message: body.slice(0, eqIndex).trim(),
+        value: body.slice(eqIndex + 1),
+        hasValue: true
+    };
+};
+
+const getLocalizedCopy = locale => {
+    const isVi = String(locale || '').toLowerCase()
+        .startsWith('vi');
+    if (isVi) {
+        return {
+            name: 'Phát sóng Chế độ Nạp',
+            description: 'Giao tiếp hai chiều dạng key-value giữa mạch phần cứng (Upload Mode) và Sprite qua Serial.',
+            sendText: 'gửi tin nhắn chế độ nạp [MESSAGE]',
+            sendWithValueText: 'gửi tin nhắn chế độ nạp [MESSAGE] với giá trị [VALUE]',
+            whenReceiveText: 'khi nhận tin nhắn chế độ nạp [MESSAGE]',
+            valueText: 'giá trị tin nhắn chế độ nạp'
+        };
+    }
+    return {
+        name: 'Upload Mode Broadcast',
+        description: 'Bidirectional key-value Serial communication between Upload-mode hardware and Sprites.',
+        sendText: 'send upload mode message [MESSAGE]',
+        sendWithValueText: 'send upload mode message [MESSAGE] with value [VALUE]',
+        whenReceiveText: 'when receiving upload mode message [MESSAGE]',
+        valueText: 'upload mode message value'
+    };
+};
+
+/**
+ * Scratch/Sprite VM runtime extension for Upload Mode Broadcast (works live without Firmata).
+ */
+class UploadModeBroadcastExtension {
+    /**
+     * Construct the Sprite-side Upload Mode Broadcast extension.
+     * @param {object} runtime - OpenBlock VM Runtime instance.
+     * @param {Function} [getLocale] - optional locale getter.
+     */
+    constructor (runtime, getLocale = () => 'en') {
+        this.runtime = runtime;
+        this._getLocale = getLocale;
+        this._activeMessage = '';
+        this._activeValue = '';
+        this._lastValue = '';
+        this._valuesByMessage = new Map();
+        this._threadValues = new WeakMap();
+        this._decoder = typeof TextDecoder === 'undefined' ? null : new TextDecoder('utf-8');
+        this._lineBuffer = '';
+
+        this._handlePeripheralData = this._handlePeripheralData.bind(this);
+        this._resetSerialBuffer = this._resetSerialBuffer.bind(this);
+        this.runtime.on('PERIPHERAL_RECIVE_DATA', this._handlePeripheralData);
+        this.runtime.on('PERIPHERAL_DISCONNECTED', this._resetSerialBuffer);
+    }
+
+    /**
+     * Extension ID required by `ExtensionManager._registerInternalExtension`.
+     * @returns {string} extension ID.
+     */
+    get EXTENSION_ID () {
+        return UPLOAD_BROADCAST_EXTENSION_ID;
+    }
+
+    /**
+     * Reset partial serial line buffer on disconnect.
+     */
+    _resetSerialBuffer () {
+        this._lineBuffer = '';
+        if (typeof TextDecoder !== 'undefined') {
+            this._decoder = new TextDecoder('utf-8');
+        }
+    }
+
+    /**
+     * Decode incoming serial bytes and dispatch matching Sprite hat blocks for `@UMB:...` lines.
+     * @param {Uint8Array|Buffer|string} chunk - incoming serial chunk.
+     */
+    _handlePeripheralData (chunk) {
+        if (!this.runtime || !this.runtime.getLoadedScratchExtension().includes(UPLOAD_BROADCAST_EXTENSION_ID)) {
+            return;
+        }
+        let text = '';
+        if (typeof chunk === 'string') {
+            text = chunk;
+        } else if (this._decoder) {
+            text = this._decoder.decode(chunk, {stream: true});
+        } else if (chunk && typeof chunk.toString === 'function') {
+            text = chunk.toString('utf8');
+        }
+        if (!text) {
+            return;
+        }
+
+        this._lineBuffer += text;
+        let newlineIdx = this._lineBuffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+            const line = this._lineBuffer.slice(0, newlineIdx);
+            this._lineBuffer = this._lineBuffer.slice(newlineIdx + 1);
+            const parsed = parseUmbLine(line);
+            if (parsed && parsed.message) {
+                this._activeMessage = parsed.message;
+                this._activeValue = parsed.value;
+                this._lastValue = parsed.value;
+                this._valuesByMessage.set(parsed.message, parsed.value);
+                this.runtime.startHats(`${UPLOAD_BROADCAST_EXTENSION_ID}_whenReceiveMessage`);
+            }
+            newlineIdx = this._lineBuffer.indexOf('\n');
+        }
+        if (this._lineBuffer.length > 4096) {
+            this._lineBuffer = this._lineBuffer.slice(-1024);
+        }
+    }
+
+    /**
+     * Write a formatted broadcast line to the currently connected device over Serial.
+     * @param {string} line - encoded `@UMB:...` line.
+     */
+    _writeUmbLine (line) {
+        const device = this.runtime && this.runtime.getDevice ? this.runtime.getDevice() : null;
+        if (!device || !device.deviceId) {
+            return;
+        }
+        if (this.runtime.getPeripheralIsConnected(device.deviceId)) {
+            this.runtime.writeToPeripheral(device.deviceId, line);
+        }
+    }
+
+    /**
+     * Return Scratch extension block metadata array expected by OpenBlock VM.
+     * @returns {Array.<object>} VM extension info descriptor list.
+     */
+    getInfo () {
+        const copy = getLocalizedCopy(this._getLocale());
+        return [{
+            id: UPLOAD_BROADCAST_EXTENSION_ID,
+            name: copy.name,
+            blockIconURI: UPLOAD_BROADCAST_ICON_URI,
+            color1: '#4C97FF',
+            color2: '#3373CC',
+            color3: '#2E5EA8',
+            blocks: [
+                {
+                    opcode: 'sendMessage',
+                    blockType: BlockType.COMMAND,
+                    text: copy.sendText,
+                    arguments: {
+                        MESSAGE: {
+                            type: ArgumentType.STRING,
+                            defaultValue: 'message'
+                        }
+                    }
+                },
+                {
+                    opcode: 'sendMessageWithValue',
+                    blockType: BlockType.COMMAND,
+                    text: copy.sendWithValueText,
+                    arguments: {
+                        MESSAGE: {
+                            type: ArgumentType.STRING,
+                            defaultValue: 'message'
+                        },
+                        VALUE: {
+                            type: ArgumentType.STRING,
+                            defaultValue: '1'
+                        }
+                    }
+                },
+                {
+                    opcode: 'whenReceiveMessage',
+                    blockType: BlockType.HAT,
+                    isEdgeActivated: false,
+                    shouldRestartExistingThreads: true,
+                    text: copy.whenReceiveText,
+                    arguments: {
+                        MESSAGE: {
+                            type: ArgumentType.STRING,
+                            defaultValue: 'message'
+                        }
+                    }
+                },
+                {
+                    opcode: 'getMessageValue',
+                    blockType: BlockType.REPORTER,
+                    text: copy.valueText
+                }
+            ]
+        }];
+    }
+
+    /**
+     * Send an Upload Mode Broadcast message key without value from Sprite to Device.
+     * @param {object} args - block arguments `{MESSAGE}`.
+     */
+    sendMessage (args) {
+        this._writeUmbLine(encodeUmbLine(args.MESSAGE, '', false));
+    }
+
+    /**
+     * Send an Upload Mode Broadcast key-value message from Sprite to Device.
+     * @param {object} args - block arguments `{MESSAGE, VALUE}`.
+     */
+    sendMessageWithValue (args) {
+        this._writeUmbLine(encodeUmbLine(args.MESSAGE, args.VALUE, true));
+    }
+
+    /**
+     * Hat predicate evaluated when an `@UMB:` packet arrives from Serial.
+     * @param {object} args - block arguments `{MESSAGE}`.
+     * @param {object} util - block utility containing active `thread`.
+     * @returns {boolean} true if incoming key matches `[MESSAGE]`.
+     */
+    whenReceiveMessage (args, util) {
+        const expected = String(args.MESSAGE === null || typeof args.MESSAGE === 'undefined' ? '' : args.MESSAGE)
+            .trim();
+        if (!expected || expected !== this._activeMessage) {
+            return false;
+        }
+        if (util && util.thread) {
+            this._threadValues.set(util.thread, this._activeValue);
+        }
+        return true;
+    }
+
+    /**
+     * Report the value received with the current or latest Upload Mode Broadcast message.
+     * @param {object} args - unused.
+     * @param {object} util - block utility.
+     * @returns {string} received message value.
+     */
+    getMessageValue (args, util) {
+        if (util && util.thread && this._threadValues.has(util.thread)) {
+            return this._threadValues.get(util.thread);
+        }
+        return this._lastValue;
+    }
+}
+
+const ARDUINO_UMB_RUNTIME_CPP = [
+    'String _mkeUmbMsg = "";',
+    'String _mkeUmbVal = "";',
+    'String _mkeUmbBuf = "";',
+    '',
+    'void mkeUmbSend(const String& msg) {',
+    '  String k = msg;',
+    '  k.replace("\\r", "");',
+    '  k.replace("\\n", "");',
+    '  k.replace("=", "_");',
+    '  Serial.print("@UMB:");',
+    '  Serial.print(k);',
+    '  Serial.print(\'\\n\');',
+    '}',
+    '',
+    'void mkeUmbSend(const String& msg, const String& val) {',
+    '  String k = msg;',
+    '  k.replace("\\r", "");',
+    '  k.replace("\\n", "");',
+    '  k.replace("=", "_");',
+    '  String v = val;',
+    '  v.replace("\\r", "");',
+    '  v.replace("\\n", "");',
+    '  Serial.print("@UMB:");',
+    '  Serial.print(k);',
+    '  Serial.print(\'=\');',
+    '  Serial.print(v);',
+    '  Serial.print(\'\\n\');',
+    '}',
+    '',
+    'void mkeUmbDispatch(const String& msg, const String& val);',
+    '',
+    'void mkeUmbPoll() {',
+    '  while (Serial.available() > 0) {',
+    '    char c = (char)Serial.read();',
+    '    if (c == \'\\r\') continue;',
+    '    if (c == \'\\n\') {',
+    '      if (_mkeUmbBuf.startsWith("@UMB:")) {',
+    '        String body = _mkeUmbBuf.substring(5);',
+    '        int eqIdx = body.indexOf(\'=\');',
+    '        if (eqIdx >= 0) {',
+    '          _mkeUmbMsg = body.substring(0, eqIdx);',
+    '          _mkeUmbVal = body.substring(eqIdx + 1);',
+    '        } else {',
+    '          _mkeUmbMsg = body;',
+    '          _mkeUmbVal = "";',
+    '        }',
+    '        mkeUmbDispatch(_mkeUmbMsg, _mkeUmbVal);',
+    '      }',
+    '      _mkeUmbBuf = "";',
+    '    } else if (_mkeUmbBuf.length() < 256) {',
+    '      _mkeUmbBuf += c;',
+    '    }',
+    '  }',
+    '}'
+].join('\n');
+
+const NUMERIC_PARENT_TYPES = new Set([
+    'operator_gt',
+    'operator_lt',
+    'operator_add',
+    'operator_subtract',
+    'operator_multiply',
+    'operator_divide',
+    'operator_mod',
+    'operator_round',
+    'operator_mathop',
+    'control_wait',
+    'control_repeat',
+    'arduino_pin_setPwmOutput',
+    'arduino_pin_setServoOutput',
+    'arduino_esp32_setPwmOutput',
+    'arduino_esp8266_setPwmOutput'
+]);
+
+/**
+ * Determine whether `uploadModeBroadcast_value` sits inside a numeric C++ expression.
+ * @param {object} block - Blockly block instance.
+ * @returns {boolean} true if `_mkeUmbVal.toFloat()` should be emitted.
+ */
+const isNumericCppContext = block => {
+    const parent = block && typeof block.getParent === 'function' ? block.getParent() : null;
+    if (!parent) {
+        return false;
+    }
+    if (NUMERIC_PARENT_TYPES.has(parent.type)) {
+        return true;
+    }
+    if (parent.type === 'operator_equals') {
+        const op1 = parent.getInputTargetBlock && parent.getInputTargetBlock('OPERAND1');
+        const op2 = parent.getInputTargetBlock && parent.getInputTargetBlock('OPERAND2');
+        const sibling = op1 === block ? op2 : op1;
+        if (!sibling) {
+            return true;
+        }
+        if (sibling.type === 'data_variable') {
+            return true;
+        }
+        if (sibling.type === 'text' || sibling.type === 'math_number') {
+            const rawText = sibling.getFieldValue ? String(sibling.getFieldValue('TEXT') ||
+                sibling.getFieldValue('NUM') || '').trim() : '';
+            if (rawText === '' || (Number.isFinite(Number(rawText)) && !Number.isNaN(parseFloat(rawText)))) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+let activeDefaultBaudGetter = () => 115200;
+
+const getDefaultSerialBaud = workspace => {
+    try {
+        const blocks = workspace && typeof workspace.getAllBlocks === 'function' ? workspace.getAllBlocks() : [];
+        const hasExplicitBegin = blocks.some(b => b.type === 'arduino_serial_serialBegin');
+        if (hasExplicitBegin) {
+            return null;
+        }
+    } catch (_) {
+        // Ignore workspace inspection issues
+    }
+    const val = Number(activeDefaultBaudGetter());
+    return Number.isFinite(val) && val > 0 ? val : 115200;
+};
+
+const ensureArduinoUmbRuntime = (Blockly, block) => {
+    Blockly.Arduino.includes_.arduino = '#include <Arduino.h>';
+    if (!Blockly.Arduino.definitions_.umb_runtime) {
+        Blockly.Arduino.definitions_.umb_runtime = ARDUINO_UMB_RUNTIME_CPP;
+        Blockly.Arduino._umbHandlers = [];
+        Blockly.Arduino.customFunctions_.umb_dispatch =
+            'void mkeUmbDispatch(const String& msg, const String& val) {\n  (void)msg;\n  (void)val;\n}\n';
+    }
+    if (!Blockly.Arduino.setups_.umb_serial && block) {
+        const autoBaud = getDefaultSerialBaud(block.workspace);
+        if (autoBaud) {
+            Blockly.Arduino.setups_.umb_serial = `Serial.begin(${autoBaud});`;
+        }
+    }
+};
+
+const getDeviceToolboxXML = () => `
+<category
+    name="%{BKY_UPLOAD_MODE_BROADCAST_CATEGORY}"
+    id="uploadModeBroadcast"
+    colour="#4C97FF"
+    secondaryColour="#3373CC">
+    <block type="uploadModeBroadcast_send" id="uploadModeBroadcast_send">
+        <value name="MESSAGE">
+            <shadow type="text">
+                <field name="TEXT">message</field>
+            </shadow>
+        </value>
+    </block>
+    <block type="uploadModeBroadcast_sendWithValue" id="uploadModeBroadcast_sendWithValue">
+        <value name="MESSAGE">
+            <shadow type="text">
+                <field name="TEXT">message</field>
+            </shadow>
+        </value>
+        <value name="VALUE">
+            <shadow type="text">
+                <field name="TEXT">1</field>
+            </shadow>
+        </value>
+    </block>
+    <block type="uploadModeBroadcast_whenReceived" id="uploadModeBroadcast_whenReceived">
+        <value name="MESSAGE">
+            <shadow type="text">
+                <field name="TEXT">message</field>
+            </shadow>
+        </value>
+    </block>
+    <block type="uploadModeBroadcast_value" id="uploadModeBroadcast_value"></block>
+</category>`;
+
+const DEVICE_EXTENSION_REGISTER = {
+    defineMessages: Blockly => {
+        Object.assign(Blockly.ScratchMsgs.locales.en, {
+            UPLOAD_MODE_BROADCAST_CATEGORY: 'Upload Mode Broadcast',
+            UPLOAD_MODE_BROADCAST_SEND: 'send upload mode message %1',
+            UPLOAD_MODE_BROADCAST_SEND_WITH_VALUE: 'send upload mode message %1 with value %2',
+            UPLOAD_MODE_BROADCAST_WHEN_RECEIVED: 'when receiving upload mode message %1',
+            UPLOAD_MODE_BROADCAST_VALUE: 'upload mode message value'
+        });
+        Object.assign(Blockly.ScratchMsgs.locales.vi || (Blockly.ScratchMsgs.locales.vi = {}), {
+            UPLOAD_MODE_BROADCAST_CATEGORY: 'Phát sóng Chế độ Nạp',
+            UPLOAD_MODE_BROADCAST_SEND: 'gửi tin nhắn chế độ nạp %1',
+            UPLOAD_MODE_BROADCAST_SEND_WITH_VALUE: 'gửi tin nhắn chế độ nạp %1 với giá trị %2',
+            UPLOAD_MODE_BROADCAST_WHEN_RECEIVED: 'khi nhận tin nhắn chế độ nạp %1',
+            UPLOAD_MODE_BROADCAST_VALUE: 'giá trị tin nhắn chế độ nạp'
+        });
+        return Blockly;
+    },
+    defineBlocks: Blockly => {
+        Blockly.Blocks.uploadModeBroadcast_send = {
+            init: function () {
+                this.jsonInit({
+                    message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_SEND,
+                    args0: [{type: 'input_value', name: 'MESSAGE'}],
+                    colour: '#4C97FF',
+                    colourSecondary: '#3373CC',
+                    colourTertiary: '#2E5EA8',
+                    extensions: ['shape_statement']
+                });
+            }
+        };
+        Blockly.Blocks.uploadModeBroadcast_sendWithValue = {
+            init: function () {
+                this.jsonInit({
+                    message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_SEND_WITH_VALUE,
+                    args0: [
+                        {type: 'input_value', name: 'MESSAGE'},
+                        {type: 'input_value', name: 'VALUE'}
+                    ],
+                    colour: '#4C97FF',
+                    colourSecondary: '#3373CC',
+                    colourTertiary: '#2E5EA8',
+                    extensions: ['shape_statement']
+                });
+            }
+        };
+        Blockly.Blocks.uploadModeBroadcast_whenReceived = {
+            init: function () {
+                this.jsonInit({
+                    message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_WHEN_RECEIVED,
+                    args0: [{type: 'input_value', name: 'MESSAGE'}],
+                    colour: '#4C97FF',
+                    colourSecondary: '#3373CC',
+                    colourTertiary: '#2E5EA8',
+                    extensions: ['shape_hat']
+                });
+            }
+        };
+        Blockly.Blocks.uploadModeBroadcast_value = {
+            init: function () {
+                this.jsonInit({
+                    message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_VALUE,
+                    colour: '#4C97FF',
+                    colourSecondary: '#3373CC',
+                    colourTertiary: '#2E5EA8',
+                    extensions: ['output_string']
+                });
+            }
+        };
+        return Blockly;
+    },
+    defineGenerators: Blockly => {
+        Blockly.Arduino.uploadModeBroadcast_send = block => {
+            ensureArduinoUmbRuntime(Blockly, block);
+            const msg = Blockly.Arduino.valueToCode(block, 'MESSAGE', Blockly.Arduino.ORDER_NONE) || '""';
+            return `mkeUmbSend(String(${msg}));\n`;
+        };
+        Blockly.Arduino.uploadModeBroadcast_sendWithValue = block => {
+            ensureArduinoUmbRuntime(Blockly, block);
+            const msg = Blockly.Arduino.valueToCode(block, 'MESSAGE', Blockly.Arduino.ORDER_NONE) || '""';
+            const val = Blockly.Arduino.valueToCode(block, 'VALUE', Blockly.Arduino.ORDER_NONE) || '""';
+            return `mkeUmbSend(String(${msg}), String(${val}));\n`;
+        };
+        Blockly.Arduino.uploadModeBroadcast_whenReceived = block => {
+            ensureArduinoUmbRuntime(Blockly, block);
+            const msgExpr = Blockly.Arduino.valueToCode(block, 'MESSAGE', Blockly.Arduino.ORDER_NONE) || '""';
+            const nextBlock = block.nextConnection && block.nextConnection.targetBlock();
+            const rawBranch = nextBlock ? Blockly.Arduino.blockToCode(nextBlock) : '';
+            const branch = Blockly.Arduino.prefixLines(rawBranch, Blockly.Arduino.INDENT);
+            const handlers = Blockly.Arduino._umbHandlers || [];
+            const fnName = `mkeUmbHandler_${handlers.length}`;
+            Blockly.Arduino.customFunctions_[fnName] = `void ${fnName}() {\n${branch}}\n`;
+            handlers.push({msgExpr, fnName});
+            Blockly.Arduino._umbHandlers = handlers;
+            const dispatchBody = handlers
+                .map(entry => `  if (msg == String(${entry.msgExpr})) { ${entry.fnName}(); }`)
+                .join('\n');
+            Blockly.Arduino.customFunctions_.umb_dispatch =
+                `void mkeUmbDispatch(const String& msg, const String& val) {\n  (void)val;\n${dispatchBody}\n}\n`;
+            Blockly.Arduino.loops_.umb_poll = 'mkeUmbPoll();';
+            return null;
+        };
+        Blockly.Arduino.uploadModeBroadcast_value = block => {
+            ensureArduinoUmbRuntime(Blockly, block);
+            if (isNumericCppContext(block)) {
+                return ['_mkeUmbVal.toFloat()', Blockly.Arduino.ORDER_UNARY_POSTFIX];
+            }
+            return ['_mkeUmbVal', Blockly.Arduino.ORDER_ATOMIC];
+        };
+
+        if (Blockly.Python) {
+            Blockly.Python.uploadModeBroadcast_send = block => {
+                const msg = Blockly.Python.valueToCode(block, 'MESSAGE', Blockly.Python.ORDER_NONE) || '""';
+                return `print("@UMB:" + str(${msg}).replace("=", "_"))\n`;
+            };
+            Blockly.Python.uploadModeBroadcast_sendWithValue = block => {
+                const msg = Blockly.Python.valueToCode(block, 'MESSAGE', Blockly.Python.ORDER_NONE) || '""';
+                const val = Blockly.Python.valueToCode(block, 'VALUE', Blockly.Python.ORDER_NONE) || '""';
+                return `print("@UMB:" + str(${msg}).replace("=", "_") + "=" + str(${val}))\n`;
+            };
+            Blockly.Python.uploadModeBroadcast_whenReceived = () => '# Upload Mode Broadcast receive requires C++\n';
+            Blockly.Python.uploadModeBroadcast_value = () => ['""', Blockly.Python.ORDER_ATOMIC];
+        }
+        return Blockly;
+    }
+};
+
+/**
+ * Patch `vm.extensionManager` to expose the built-in Upload Mode Broadcast extension on BOTH
+ * Device (C++/Python Upload) and Sprite (Scratch JS) extension libraries.
+ * @param {object} vm - OpenBlock VM instance.
+ * @param {Function} [getLocale] - active locale getter.
+ * @param {Function} [getDefaultBaud] - optional default Serial baudrate getter for auto `Serial.begin`.
+ */
+const patchVmUploadModeBroadcast = (vm, getLocale = () => 'en', getDefaultBaud = () => 115200) => {
+    activeDefaultBaudGetter = typeof getDefaultBaud === 'function' ? getDefaultBaud : () => 115200;
+    if (!vm || !vm.extensionManager || vm.extensionManager.__uploadBroadcastPatched) {
+        return;
+    }
+    const extManager = vm.extensionManager;
+    extManager.__uploadBroadcastPatched = true;
+
+    const origGetExtensionsList = extManager.getExtensionsList.bind(extManager);
+    extManager.getExtensionsList = function (extensions = []) {
+        const copy = getLocalizedCopy(getLocale());
+        const baseList = Array.isArray(extensions) ? extensions.slice() : [];
+        const withoutDup = baseList.filter(ext => ext && ext.extensionId !== UPLOAD_BROADCAST_EXTENSION_ID);
+        withoutDup.unshift({
+            name: copy.name,
+            extensionId: UPLOAD_BROADCAST_EXTENSION_ID,
+            iconURL: UPLOAD_BROADCAST_ICON_URI,
+            insetIconURL: UPLOAD_BROADCAST_ICON_URI,
+            description: copy.description,
+            featured: true
+        });
+        return origGetExtensionsList(withoutDup);
+    };
+
+    const origLoadExtensionURL = extManager.loadExtensionURL.bind(extManager);
+    extManager.loadExtensionURL = function (extensionURL) {
+        if (extensionURL === UPLOAD_BROADCAST_EXTENSION_ID) {
+            if (extManager.isExtensionLoaded(UPLOAD_BROADCAST_EXTENSION_ID)) {
+                return Promise.resolve();
+            }
+            const instance = new UploadModeBroadcastExtension(vm.runtime, getLocale);
+            const serviceName = extManager._registerInternalExtension(instance);
+            extManager._loadedExtensions.set(UPLOAD_BROADCAST_EXTENSION_ID, serviceName);
+            vm.runtime.addScratchExtension(UPLOAD_BROADCAST_EXTENSION_ID);
+            return Promise.resolve();
+        }
+        return origLoadExtensionURL(extensionURL);
+    };
+
+    const origGetDeviceExtensionsList = extManager.getDeviceExtensionsList.bind(extManager);
+    extManager.getDeviceExtensionsList = function () {
+        return origGetDeviceExtensionsList().then(list => {
+            const copy = getLocalizedCopy(getLocale());
+            const items = Array.isArray(list) ? list.slice() : [];
+            const isLoaded = vm.runtime.isDeviceExtensionLoaded(UPLOAD_BROADCAST_EXTENSION_ID);
+            const meta = {
+                name: copy.name,
+                extensionId: UPLOAD_BROADCAST_EXTENSION_ID,
+                author: 'MakerEduVN',
+                version: '1.0.0',
+                iconURL: UPLOAD_BROADCAST_ICON_URI,
+                description: copy.description,
+                featured: true,
+                tags: ['communication'],
+                supportDevice: ['*'],
+                isLoaded
+            };
+            const filtered = items.filter(item => item && item.extensionId !== UPLOAD_BROADCAST_EXTENSION_ID);
+            filtered.unshift(meta);
+            extManager._deviceExtensionsList = filtered;
+            return filtered;
+        });
+    };
+
+    const origLoadDeviceExtension = extManager.loadDeviceExtension.bind(extManager);
+    extManager.loadDeviceExtension = function (deviceExtensionId) {
+        if (deviceExtensionId === UPLOAD_BROADCAST_EXTENSION_ID) {
+            vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, getDeviceToolboxXML(), []);
+            vm.runtime.emit(vm.runtime.constructor.DEVICE_EXTENSION_ADDED, DEVICE_EXTENSION_REGISTER);
+            return Promise.resolve();
+        }
+        return origLoadDeviceExtension(deviceExtensionId);
+    };
+};
+
+export {
+    UPLOAD_BROADCAST_EXTENSION_ID,
+    UPLOAD_BROADCAST_ICON_URI,
+    UploadModeBroadcastExtension,
+    encodeUmbLine,
+    parseUmbLine,
+    patchVmUploadModeBroadcast
+};

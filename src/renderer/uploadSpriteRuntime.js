@@ -1,0 +1,416 @@
+import {emptySprite} from 'openblock-gui/src/lib/empty-assets';
+
+const DEVICE_TARGET_NAME = '__mkeblock_device__';
+
+const state = {
+    workspaceScope: 'stage',
+    lastStageTargetId: null,
+    activeDeviceBaudRate: 115200,
+    pendingDeviceTargetPromise: null,
+    listeners: new Set()
+};
+
+const notifyListeners = () => {
+    state.listeners.forEach(listener => {
+        try {
+            listener(state.workspaceScope);
+        } catch (_) {
+            // Keep subscriber errors isolated
+        }
+    });
+};
+
+/**
+ * Subscribe to workspaceScope changes (`'device'` or `'stage'`).
+ * @param {Function} listener - callback invoked when workspaceScope changes.
+ * @returns {Function} unsubscribe function.
+ */
+const subscribeWorkspaceScope = listener => {
+    if (typeof listener !== 'function') {
+        return () => {};
+    }
+    state.listeners.add(listener);
+    return () => {
+        state.listeners.delete(listener);
+    };
+};
+
+/**
+ * Get the current workspace scope (`'device'` or `'stage'`).
+ * @returns {'device'|'stage'} active workspace scope.
+ */
+const getWorkspaceScope = () => state.workspaceScope;
+
+/**
+ * Get the active device's default baudrate for C++ code generation fallback.
+ * @returns {number} baudrate integer.
+ */
+const getActiveDeviceDefaultBaud = () => state.activeDeviceBaudRate || 115200;
+
+/**
+ * Check whether a runtime target or target metadata object is the hidden device target.
+ * @param {object} target - RenderedTarget or serialized target metadata.
+ * @returns {boolean} true if it represents the hidden device workspace target.
+ */
+const isDeviceTarget = target => {
+    if (!target || target.isStage) {
+        return false;
+    }
+    const name = (target.sprite && target.sprite.name) || target.name;
+    return name === DEVICE_TARGET_NAME;
+};
+
+/**
+ * Find the hidden device workspace target in `vm.runtime.targets`.
+ * @param {object} vm - OpenBlock VM instance.
+ * @returns {?object} device target or null.
+ */
+const findDeviceTarget = vm => {
+    if (!vm || !vm.runtime || !Array.isArray(vm.runtime.targets)) {
+        return null;
+    }
+    return vm.runtime.targets.find(target => isDeviceTarget(target)) || null;
+};
+
+/**
+ * Find a visible Sprite or Stage target (never returning `__mkeblock_device__`).
+ * @param {object} vm - OpenBlock VM instance.
+ * @param {?string} [preferredId] - optional preferred target ID.
+ * @returns {?object} visible sprite or stage target.
+ */
+const findStageOrSpriteTarget = (vm, preferredId = state.lastStageTargetId) => {
+    if (!vm || !vm.runtime || !Array.isArray(vm.runtime.targets)) {
+        return null;
+    }
+    const visibleTargets = vm.runtime.targets.filter(target => !isDeviceTarget(target));
+    if (preferredId) {
+        const preferred = visibleTargets.find(target => target.id === preferredId);
+        if (preferred) {
+            return preferred;
+        }
+    }
+    const firstSprite = visibleTargets.find(target => !target.isStage);
+    if (firstSprite) {
+        return firstSprite;
+    }
+    return visibleTargets.find(target => target.isStage) || null;
+};
+
+const DEVICE_OPCODE_PREFIXES = [
+    'arduino_',
+    'esp32_',
+    'esp8266_',
+    'k210_',
+    'microbit_',
+    'raspberryPiPico_',
+    'event_whenarduinobegin',
+    'event_whenmicrobitbegin',
+    'event_whenesp32begin',
+    'uploadModeBroadcast_send',
+    'uploadModeBroadcast_whenReceived',
+    'uploadModeBroadcast_value'
+];
+
+const targetHasDeviceBlocks = target => {
+    const blocksMap = (target && target.blocks && target.blocks._blocks) || {};
+    return Object.values(blocksMap).some(block => {
+        const opcode = String((block && block.opcode) || '');
+        return DEVICE_OPCODE_PREFIXES.some(prefix => opcode.startsWith(prefix));
+    });
+};
+
+const targetHasAnyBlocks = target => {
+    const blocksMap = (target && target.blocks && target.blocks._blocks) || {};
+    return Object.keys(blocksMap).length > 0;
+};
+
+/**
+ * Ensure a hidden device target (`__mkeblock_device__`) exists for Upload-mode device blocks
+ * while keeping Sprites and Stage cleanly separated for `.ob` save/load.
+ * @param {object} vm - OpenBlock VM instance.
+ * @returns {Promise<?object>} resolved device target.
+ */
+const ensureDeviceTarget = vm => {
+    if (!vm || !vm.runtime) {
+        return Promise.resolve(null);
+    }
+    const existing = findDeviceTarget(vm);
+    if (existing) {
+        if (existing.visible) {
+            existing.setVisible(false);
+        }
+        return Promise.resolve(existing);
+    }
+
+    // Backwards-compatibility: migrate a legacy single-sprite Upload `.ob` project cleanly
+    const visibleSprites = vm.runtime.targets.filter(target => !target.isStage && !isDeviceTarget(target));
+    if (visibleSprites.length === 1 && targetHasDeviceBlocks(visibleSprites[0])) {
+        const legacyTarget = visibleSprites[0];
+        if (legacyTarget.sprite) {
+            legacyTarget.sprite.name = DEVICE_TARGET_NAME;
+        }
+        legacyTarget.setVisible(false);
+        vm.emitTargetsUpdate(false);
+        return Promise.resolve(legacyTarget);
+    }
+
+    if (state.pendingDeviceTargetPromise) {
+        return state.pendingDeviceTargetPromise;
+    }
+
+    const prevEditingId = vm.editingTarget ? vm.editingTarget.id : null;
+    const prevWasVisibleTarget = vm.editingTarget && !isDeviceTarget(vm.editingTarget);
+    const prevTargetHasBlocks = prevWasVisibleTarget && targetHasAnyBlocks(vm.editingTarget);
+
+    const hiddenSpriteJson = Object.assign({}, emptySprite(DEVICE_TARGET_NAME, 'pop', 'costume1'), {
+        visible: false,
+        scratchX: 0,
+        scratchY: 0
+    });
+
+    state.pendingDeviceTargetPromise = vm.addSprite(JSON.stringify(hiddenSpriteJson))
+        .then(() => {
+            const created = findDeviceTarget(vm);
+            if (created) {
+                created.setVisible(false);
+                if (state.workspaceScope === 'device') {
+                    vm.setEditingTarget(created.id);
+                    setTimeout(() => {
+                        if (vm.runtime && typeof vm.runtime.requestCodeUpdate === 'function') {
+                            vm.runtime.requestCodeUpdate();
+                        }
+                    }, 30);
+                } else if (prevWasVisibleTarget && prevTargetHasBlocks && prevEditingId) {
+                    vm.setEditingTarget(prevEditingId);
+                }
+            }
+            vm.emitTargetsUpdate(false);
+            return created;
+        })
+        .catch(() => null)
+        .finally(() => {
+            state.pendingDeviceTargetPromise = null;
+        });
+
+    return state.pendingDeviceTargetPromise;
+};
+
+/**
+ * Create a visible default `Sprite1` when switching to Stage/Sprites in a migrated project with 0 sprites.
+ * @param {object} vm - OpenBlock VM instance.
+ * @returns {Promise<?object>} created sprite target or null.
+ */
+const ensureVisibleSpriteIfEmpty = vm => {
+    if (!vm || !vm.runtime) {
+        return Promise.resolve(null);
+    }
+    const visibleSprites = vm.runtime.targets.filter(target => !target.isStage && !isDeviceTarget(target));
+    if (visibleSprites.length > 0) {
+        return Promise.resolve(visibleSprites[0]);
+    }
+    const defaultSpriteJson = emptySprite('Sprite1', 'pop', 'costume1');
+    return vm.addSprite(JSON.stringify(defaultSpriteJson))
+        .then(() => findStageOrSpriteTarget(vm))
+        .catch(() => null);
+};
+
+/**
+ * Switch the active workspace scope (`'device'` or `'stage'`) in Upload mode without toggling Firmata.
+ * @param {'device'|'stage'} nextScope - target workspace scope.
+ * @param {object} vm - OpenBlock VM instance.
+ */
+const setWorkspaceScope = (nextScope, vm) => {
+    const cleanScope = nextScope === 'device' ? 'device' : 'stage';
+    const hasChanged = state.workspaceScope !== cleanScope;
+    state.workspaceScope = cleanScope;
+
+    if (vm && vm.runtime) {
+        if (cleanScope === 'device') {
+            if (vm.editingTarget && !isDeviceTarget(vm.editingTarget)) {
+                state.lastStageTargetId = vm.editingTarget.id;
+            }
+            ensureDeviceTarget(vm).then(deviceTarget => {
+                if (deviceTarget && state.workspaceScope === 'device') {
+                    if (!vm.editingTarget || vm.editingTarget.id !== deviceTarget.id) {
+                        vm.setEditingTarget(deviceTarget.id);
+                    }
+                    setTimeout(() => {
+                        if (vm.runtime && typeof vm.runtime.requestCodeUpdate === 'function') {
+                            vm.runtime.requestCodeUpdate();
+                        }
+                    }, 30);
+                }
+            });
+        } else {
+            const visibleTarget = findStageOrSpriteTarget(vm);
+            if (visibleTarget && (!visibleTarget.isStage ||
+                vm.runtime.targets.some(t => !t.isStage && !isDeviceTarget(t)))) {
+                if (!vm.editingTarget || isDeviceTarget(vm.editingTarget) ||
+                    vm.editingTarget.id !== visibleTarget.id) {
+                    vm.setEditingTarget(visibleTarget.id);
+                }
+            } else {
+                ensureVisibleSpriteIfEmpty(vm).then(createdSprite => {
+                    if (createdSprite && state.workspaceScope === 'stage') {
+                        vm.setEditingTarget(createdSprite.id);
+                    }
+                });
+            }
+        }
+    }
+
+    if (hasChanged) {
+        notifyListeners();
+    }
+};
+
+/**
+ * Create a lightweight Redux store proxy that exposes `effectiveIsRealtimeMode` to GUI/Blocks
+ * containers without mutating the hardware `programMode` state seen by MenuBar and ConnectionModal.
+ * @param {object} baseStore - underlying Redux store instance.
+ * @returns {object} Redux-compatible store proxy.
+ */
+const createEffectiveRealtimeStore = baseStore => {
+    let lastBaseState = null;
+    let lastScope = null;
+    let lastProxiedState = null;
+
+    const proxy = {
+        dispatch: baseStore.dispatch.bind(baseStore),
+        getState: () => {
+            const rawState = baseStore.getState();
+            const scope = getWorkspaceScope();
+            if (rawState === lastBaseState && scope === lastScope && lastProxiedState) {
+                return lastProxiedState;
+            }
+            lastBaseState = rawState;
+            lastScope = scope;
+
+            const progMode = rawState && rawState.scratchGui && rawState.scratchGui.programMode;
+            const deviceId = rawState && rawState.scratchGui && rawState.scratchGui.device &&
+                rawState.scratchGui.device.deviceId;
+            const effectiveRealtime = Boolean(
+                (progMode && progMode.isRealtimeMode) ||
+                !deviceId ||
+                scope === 'stage'
+            );
+
+            if (!progMode || progMode.isRealtimeMode === effectiveRealtime) {
+                lastProxiedState = rawState;
+                return lastProxiedState;
+            }
+
+            lastProxiedState = Object.assign({}, rawState, {
+                scratchGui: Object.assign({}, rawState.scratchGui, {
+                    programMode: Object.assign({}, progMode, {
+                        isRealtimeMode: effectiveRealtime
+                    })
+                })
+            });
+            return lastProxiedState;
+        },
+        subscribe: listener => {
+            const unsubStore = baseStore.subscribe(listener);
+            const unsubScope = subscribeWorkspaceScope(listener);
+            return () => {
+                unsubStore();
+                unsubScope();
+            };
+        }
+    };
+    if (typeof baseStore.replaceReducer === 'function') {
+        proxy.replaceReducer = baseStore.replaceReducer.bind(baseStore);
+    }
+    return proxy;
+};
+
+/**
+ * Patch the OpenBlock VM runtime so Sprites and Stage execute cleanly alongside Upload-mode hardware.
+ * @param {object} vm - OpenBlock VM instance.
+ */
+const patchVmUploadSpriteRuntime = vm => {
+    if (!vm || !vm.runtime || vm.runtime.__uploadSpritePatched) {
+        return;
+    }
+    const runtime = vm.runtime;
+    runtime.__uploadSpritePatched = true;
+
+    const origGetBlocksXML = runtime.getBlocksXML.bind(runtime);
+    runtime.getBlocksXML = function (target) {
+        if (this._device && this._device.deviceId && !this.isRealtimeMode() &&
+            state.workspaceScope === 'stage' && !isDeviceTarget(target)) {
+            return this.generateXMLfromBlockInfo(target, this._blockInfo);
+        }
+        return origGetBlocksXML(target);
+    };
+
+    const stageTarget = runtime.getTargetForStage();
+    const BlocksProto = stageTarget && stageTarget.blocks ? Object.getPrototypeOf(stageTarget.blocks) : null;
+    if (BlocksProto && typeof BlocksProto.blocklyListen === 'function' && !BlocksProto.__uploadStackClickPatched) {
+        BlocksProto.__uploadStackClickPatched = true;
+        const origBlocklyListen = BlocksProto.blocklyListen;
+        BlocksProto.blocklyListen = function (e) {
+            if (e && typeof e === 'object' && e.element === 'stackclick' &&
+                !this.runtime.isRealtimeMode() && state.workspaceScope === 'stage') {
+                this.runtime.toggleScript(e.blockId, {stackClick: true});
+                return;
+            }
+            return origBlocklyListen.call(this, e);
+        };
+    }
+
+    if (vm.extensionManager && typeof vm.extensionManager.loadDeviceURL === 'function' &&
+        !vm.extensionManager.__uploadBaudTracked) {
+        vm.extensionManager.__uploadBaudTracked = true;
+        const origLoadDeviceURL = vm.extensionManager.loadDeviceURL.bind(vm.extensionManager);
+        vm.extensionManager.loadDeviceURL = function (device) {
+            if (device && device.defaultBaudRate) {
+                const parsed = parseInt(device.defaultBaudRate, 10);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                    state.activeDeviceBaudRate = parsed;
+                }
+            }
+            return origLoadDeviceURL(device);
+        };
+    }
+
+    runtime.on('PROGRAM_MODE_UPDATE', data => {
+        const hasDevice = Boolean(runtime.getDevice && runtime.getDevice().deviceId);
+        if (data && data.isRealtimeMode === false && hasDevice) {
+            setWorkspaceScope('device', vm);
+        } else {
+            setWorkspaceScope('stage', vm);
+        }
+    });
+
+    runtime.on('SCRATCH_EXTENSION_REMOVED', extensionInfo => {
+        if (extensionInfo && extensionInfo.deviceId) {
+            setWorkspaceScope('stage', vm);
+        }
+    });
+
+    vm.on('targetsUpdate', ({editingTarget}) => {
+        const editingObj = editingTarget ? runtime.getTargetById(editingTarget) : null;
+        if (editingObj && !isDeviceTarget(editingObj)) {
+            state.lastStageTargetId = editingObj.id;
+        }
+        if (state.workspaceScope === 'stage' && editingObj && isDeviceTarget(editingObj)) {
+            const visibleTarget = findStageOrSpriteTarget(vm);
+            if (visibleTarget) {
+                vm.setEditingTarget(visibleTarget.id);
+            }
+        }
+    });
+};
+
+export {
+    DEVICE_TARGET_NAME,
+    createEffectiveRealtimeStore,
+    ensureDeviceTarget,
+    getActiveDeviceDefaultBaud,
+    getWorkspaceScope,
+    isDeviceTarget,
+    patchVmUploadSpriteRuntime,
+    setWorkspaceScope,
+    subscribeWorkspaceScope
+};

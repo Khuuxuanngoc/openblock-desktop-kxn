@@ -39,7 +39,8 @@ import {
     getOnlineBoardConfig,
     installOnlineBoard,
     installOrLoadBoardFromUrl,
-    removeBoardRegistryUrl
+    removeBoardRegistryUrl,
+    seedBundledDefaultBoards
 } from './onlineBoardManager';
 import {
     fetchOnlineRegistry,
@@ -565,6 +566,7 @@ if (process.platform === 'win32') {
 
 // create main BrowserWindow when electron is ready
 app.on('ready', () => {
+    seedBundledDefaultBoards(storage);
     if (isDevelopment) {
         import('electron-devtools-installer').then(importedModule => {
             const {default: installExtension, ...devToolsExtensions} = importedModule;
@@ -711,6 +713,7 @@ const sanitizeExtensionBuyUrls = extensions => {
 };
 
 ipcMain.handle('custom-boards:list', () => {
+    seedBundledDefaultBoards(storage);
     const res = listCustomBoards();
     return Object.assign({}, res, {
         boards: sanitizeBoardBuyUrls(res.boards),

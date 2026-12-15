@@ -13,6 +13,10 @@ import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
 import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
+import {
+    getWorkspaceScope,
+    subscribeWorkspaceScope
+} from '../../uploadSpriteRuntime';
 import CustomExtensionModal from './CustomExtensionModal.jsx';
 import OnlineExtensionManagerModal from './OnlineExtensionManagerModal.jsx';
 import styles from './CustomExtensionLibrary.css';
@@ -87,23 +91,51 @@ class ExtensionLibrary extends React.PureComponent {
             'handleOpenOnlineModal',
             'handleCloseOnlineModal',
             'handleBeforeDeleteExtension',
-            'handleDismissNotice'
+            'handleDismissNotice',
+            'handleScopeChange',
+            'isShowingScratchExtensions'
         ]);
         this.state = {
             scratchExtensions: [],
             deviceExtensions: [],
             createModalOpen: false,
             onlineModalOpen: false,
-            statusNotice: null
+            statusNotice: null,
+            workspaceScope: getWorkspaceScope()
         };
     }
 
     componentDidMount () {
-        if (this.props.isRealtimeMode) {
+        this._unsubscribeScope = subscribeWorkspaceScope(this.handleScopeChange);
+        if (this.isShowingScratchExtensions()) {
             this.handleUpdateScratchExtensions();
         } else {
             this.handleUpdateDeviceExtensions();
         }
+    }
+
+    componentWillUnmount () {
+        if (this._unsubscribeScope) {
+            this._unsubscribeScope();
+        }
+    }
+
+    handleScopeChange (workspaceScope) {
+        this.setState({workspaceScope}, () => {
+            if (this.isShowingScratchExtensions()) {
+                this.handleUpdateScratchExtensions();
+            } else {
+                this.handleUpdateDeviceExtensions();
+            }
+        });
+    }
+
+    isShowingScratchExtensions () {
+        return Boolean(
+            this.props.isRealtimeMode ||
+            !this.props.deviceId ||
+            this.state.workspaceScope === 'stage'
+        );
     }
 
     handleUpdateScratchExtensions () {
@@ -137,7 +169,7 @@ class ExtensionLibrary extends React.PureComponent {
     handleItemSelect (item) {
         const id = item.extensionId;
 
-        if (this.props.isRealtimeMode) {
+        if (this.isShowingScratchExtensions()) {
             let url = item.extensionURL ? item.extensionURL : id;
             if (!item.disabled && !id) {
                 // eslint-disable-next-line no-alert
@@ -213,8 +245,9 @@ class ExtensionLibrary extends React.PureComponent {
         const imported = Array.isArray(result.imported) ? result.imported : [];
         const names = imported.map(ext => `${ext.name} (${ext.extensionId})`).join(', ');
         let detail = '';
-        if (this.props.isRealtimeMode) {
-            detail = ' Switch to Upload mode and select a supported device to use this device extension.';
+        if (this.isShowingScratchExtensions()) {
+            detail = ' Switch to the Device tab in Upload mode and select a supported board ' +
+                'to use this device extension.';
         } else if (imported.length > 0 && !imported.some(ext => this.isExtensionCompatibleWithCurrentDevice(ext))) {
             const supported = Array.from(new Set(
                 imported.reduce((acc, ext) => acc.concat(ext.supportDevice || []), [])
@@ -277,7 +310,8 @@ class ExtensionLibrary extends React.PureComponent {
                 return 1;
             });
 
-        if (this.props.isRealtimeMode) {
+        const showingScratch = this.isShowingScratchExtensions();
+        if (showingScratch) {
             extensionLibraryThumbnailData = filterAndSort(this.state.scratchExtensions);
         } else {
             extensionLibraryThumbnailData = filterAndSort(this.state.deviceExtensions);
@@ -294,7 +328,7 @@ class ExtensionLibrary extends React.PureComponent {
                     filterable
                     id="extensionLibrary"
                     isUnloadble
-                    tags={this.props.isRealtimeMode ? [] : tagListPrefix}
+                    tags={showingScratch ? [] : tagListPrefix}
                     title={this.props.intl.formatMessage(messages.extensionTitle)}
                     visible={this.props.visible}
                     onItemSelected={this.handleItemSelect}

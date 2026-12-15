@@ -38,6 +38,11 @@ import {
     patchVmExtensionManager
 } from './customBoardsRuntime';
 import {patchVmCustomExtensions} from './customExtensionsRuntime';
+import {patchVmUploadModeBroadcast} from './uploadModeBroadcast';
+import {
+    getActiveDeviceDefaultBaud,
+    patchVmUploadSpriteRuntime
+} from './uploadSpriteRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
 import menuLogo from '../icon/MKEBlockMenuLogo.svg';
 
@@ -59,6 +64,8 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             ]);
             patchVmExtensionManager(this.props.vm);
             patchVmCustomExtensions(this.props.vm, () => this.props.locale);
+            patchVmUploadModeBroadcast(this.props.vm, () => this.props.locale, getActiveDeviceDefaultBaud);
+            patchVmUploadSpriteRuntime(this.props.vm);
             this.props.onLoadingStarted();
             ipcRenderer.invoke('get-initial-project-data').then(async initialProjectData => {
                 const hasInitialProject = initialProjectData && (initialProjectData.length > 0);

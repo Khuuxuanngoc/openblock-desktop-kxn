@@ -132,6 +132,68 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /targets(\.js)?$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isOpenblockGui = /[\\/]openblock-gui[\\/]src([\\/]|$)/.test(ctx);
+                        const isOpenblockGuiReducers = /[\\/]openblock-gui[\\/]src[\\/]reducers$/.test(ctx);
+                        if ((resource.request === '../reducers/targets' && isOpenblockGui) ||
+                            (resource.request === './targets' && isOpenblockGuiReducers)) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'reducers',
+                                'customTargetsReducer.js'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /gui\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        const isGuiIndex = /[\\/]openblock-gui[\\/]src$/.test(ctx);
+                        if (resource.request === '../components/gui/gui.jsx' && isGuiContainers) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'upload-sprite',
+                                'UploadSpriteGUI.jsx'
+                            );
+                        } else if (resource.request === './containers/gui.jsx' && isGuiIndex) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'upload-sprite',
+                                'UploadSpriteGUIContainer.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /blocks\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiComponents = /[\\/]openblock-gui[\\/]src[\\/]components[\\/]gui$/.test(ctx);
+                        if (resource.request === '../../containers/blocks.jsx' && isGuiComponents) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'upload-sprite',
+                                'UploadSpriteBlocks.jsx'
+                            );
+                        }
+                    }
                 )
             ]
         }

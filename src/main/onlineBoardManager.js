@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import path from 'path';
 import {URL} from 'url';
 
+import defaultBoardsSnapshot from './defaultBoardsSnapshot.json';
 import {normalizeCustomBoardConfig} from '../common/customBoards';
 import {
     importCustomBoardFromFile,
@@ -64,6 +65,38 @@ const DEFAULT_BOARD_POLICY = {
         allowedUserBaseBoards: null
     },
     overrides: {}
+};
+
+/**
+ * Return the bundled `myBlockBoard` snapshot shipped inside the installer when available.
+ * @returns {?object} bundled board snapshot or null when empty.
+ */
+const getBundledBoardsSnapshot = () => {
+    if (!defaultBoardsSnapshot || typeof defaultBoardsSnapshot !== 'object') {
+        return null;
+    }
+    const hasPolicy = Boolean(defaultBoardsSnapshot.policy && defaultBoardsSnapshot.policy.settings);
+    const hasItems = Array.isArray(defaultBoardsSnapshot.catalogItems) &&
+        defaultBoardsSnapshot.catalogItems.length > 0;
+    const hasDefaults = Array.isArray(defaultBoardsSnapshot.defaultInstalledConfigs) &&
+        defaultBoardsSnapshot.defaultInstalledConfigs.length > 0;
+    if (!hasPolicy && !hasItems && !hasDefaults) {
+        return null;
+    }
+    return defaultBoardsSnapshot;
+};
+
+/**
+ * Return the fallback board policy for fresh offline installs (using the bundled snapshot when present).
+ * @returns {{settings: object, overrides: object}} fallback policy.
+ */
+const getDefaultBoardPolicyFallback = () => {
+    const bundled = getBundledBoardsSnapshot();
+    const policy = (bundled && bundled.policy && typeof bundled.policy === 'object') ? bundled.policy : {};
+    return {
+        settings: Object.assign({}, DEFAULT_BOARD_POLICY.settings, policy.settings || {}),
+        overrides: Object.assign({}, DEFAULT_BOARD_POLICY.overrides, policy.overrides || {})
+    };
 };
 
 const SAMPLE_BOARDS_JSON = JSON.stringify({
@@ -210,15 +243,16 @@ const getOnlineBoardConfig = storage => {
         }));
     }
 
+    const fallbackPolicy = getDefaultBoardPolicyFallback();
     const cachedPolicy = (saved && saved.cachedPolicy && typeof saved.cachedPolicy === 'object') ?
         saved.cachedPolicy :
-        DEFAULT_BOARD_POLICY;
+        fallbackPolicy;
 
     return {
         registries,
         activeRegistryUrl,
         policy: {
-            settings: Object.assign({}, DEFAULT_BOARD_POLICY.settings, cachedPolicy.settings || {}),
+            settings: Object.assign({}, fallbackPolicy.settings, cachedPolicy.settings || {}),
             overrides: Object.assign({}, cachedPolicy.overrides || {})
         },
         autoInstalledIds: Array.isArray(saved && saved.autoInstalledIds) ? saved.autoInstalledIds.slice() : []
@@ -728,14 +762,14 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
     if (fetchError || !fetched || !fetched.ok) {
         const isNotInit = Boolean(fetched && fetched.notInitialized);
         if (!isNotInit) {
+            const offlineReason = fetchError ?
+                fetchError.message :
+                ((fetched && fetched.error) || 'Network unavailable');
             const cached = readCachedCatalog(storage, STORE_KEY, [
                 targetUrl,
                 fetched && fetched.registryUrl
             ]);
             if (cached) {
-                const offlineReason = fetchError ?
-                    fetchError.message :
-                    ((fetched && fetched.error) || 'Network unavailable');
                 const cachedUrl = cached.registryUrl || targetUrl;
                 return {
                     ok: true,
@@ -746,6 +780,22 @@ const fetchOnlineBoardsRegistry = async (registryUrl, storage, options = {}) => 
                     registryUrl: cachedUrl,
                     registryName: cached.registryName || targetUrl,
                     boards: normalizeBoardRegistryItems(cached.items || [], cachedUrl),
+                    policy: config.policy,
+                    sampleBoardsJson: SAMPLE_BOARDS_JSON,
+                    config
+                };
+            }
+            const bundled = targetUrl === DEFAULT_BOARDS_URL ? getBundledBoardsSnapshot() : null;
+            if (bundled && Array.isArray(bundled.catalogItems) && bundled.catalogItems.length > 0) {
+                return {
+                    ok: true,
+                    offline: true,
+                    offlineReason,
+                    cachedAt: bundled.generatedAt || null,
+                    isOfficialRegistry: true,
+                    registryUrl: DEFAULT_BOARDS_URL,
+                    registryName: bundled.registryName || DEFAULT_BOARDS_NAME,
+                    boards: normalizeBoardRegistryItems(bundled.catalogItems, DEFAULT_BOARDS_URL),
                     policy: config.policy,
                     sampleBoardsJson: SAMPLE_BOARDS_JSON,
                     config
@@ -934,8 +984,66 @@ const getOfficialBoardBuyUrls = storage => {
                 buyMap[item.deviceId] = item.buyUrl;
             }
         });
+    } else {
+        const bundled = getBundledBoardsSnapshot();
+        const bundledBuyUrls = (bundled && bundled.officialBuyUrls) || {};
+        Object.keys(bundledBuyUrls).forEach(deviceId => {
+            const rawBuy = bundledBuyUrls[deviceId];
+            if (typeof rawBuy === 'string' && /^https?:\/\//i.test(rawBuy) && !buyMap[deviceId]) {
+                buyMap[deviceId] = rawBuy;
+            }
+        });
     }
     return buyMap;
+};
+
+/**
+ * Seed `defaultInstalled` boards from the bundled `myBlockBoard` snapshot once on fresh installs.
+ * Respects `autoInstalledIds` so boards deleted later by the user are not forced back on every boot.
+ * @param {object} storage - ElectronStore instance.
+ * @returns {{seeded: Array.<string>}} newly seeded deviceIds.
+ */
+const seedBundledDefaultBoards = storage => {
+    const bundled = getBundledBoardsSnapshot();
+    const defaults = (bundled && Array.isArray(bundled.defaultInstalledConfigs)) ?
+        bundled.defaultInstalledConfigs :
+        [];
+    if (defaults.length === 0) {
+        return {seeded: []};
+    }
+
+    const config = getOnlineBoardConfig(storage);
+    const seenAuto = new Set(config.autoInstalledIds || []);
+    const installedIds = new Set(listCustomBoards().boards.map(item => item.deviceId));
+    const seeded = [];
+
+    defaults.forEach(rawConfig => {
+        if (!rawConfig || typeof rawConfig !== 'object') {
+            return;
+        }
+        try {
+            const normalized = normalizeCustomBoardConfig(rawConfig);
+            if (!normalized.deviceId || seenAuto.has(normalized.deviceId)) {
+                return;
+            }
+            if (!installedIds.has(normalized.deviceId)) {
+                saveCustomBoard(rawConfig);
+                installedIds.add(normalized.deviceId);
+                seeded.push(normalized.deviceId);
+            }
+            seenAuto.add(normalized.deviceId);
+        } catch (_) {
+            // Skip invalid bundled default board entry cleanly
+        }
+    });
+
+    if (storage && (seeded.length > 0 || seenAuto.size !== (config.autoInstalledIds || []).length)) {
+        saveOnlineBoardConfig(storage, {
+            autoInstalledIds: Array.from(seenAuto)
+        });
+    }
+
+    return {seeded};
 };
 
 export {
@@ -948,5 +1056,6 @@ export {
     installOnlineBoard,
     installOrLoadBoardFromUrl,
     normalizeBoardPolicy,
-    removeBoardRegistryUrl
+    removeBoardRegistryUrl,
+    seedBundledDefaultBoards
 };

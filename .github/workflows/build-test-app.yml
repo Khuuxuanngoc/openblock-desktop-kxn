@@ -25,9 +25,13 @@ jobs:
         run: |
           npm ci
 
+      - name: Patch GitHub API token for fetch scripts
+        run: node ./scripts/patch-ci-github-token.js
+
       - name: Build Dist
         env:
           GA_ID: ${{ secrets.GA_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_ENV: production
           NODE_OPTIONS: --max_old_space_size=4096
         run: npm run dist
@@ -61,9 +65,13 @@ jobs:
       - name: Npm Install
         run: npm ci
 
+      - name: Patch GitHub API token for fetch scripts
+        run: node ./scripts/patch-ci-github-token.js
+
       - name: Build Dist
         env:
           GA_ID: ${{ secrets.GA_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_ENV: production
           NODE_OPTIONS: --max_old_space_size=8192
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -91,6 +99,9 @@ jobs:
       - name: Npm Install
         run: npm ci
 
+      - name: Patch GitHub API token for fetch scripts
+        run: node ./scripts/patch-ci-github-token.js
+
       - name: Fix chrome-sandbox permissions
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
@@ -111,6 +122,7 @@ jobs:
       - name: Build Dist
         env:
           GA_ID: ${{ secrets.GA_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_ENV: production
           NODE_OPTIONS: --max_old_space_size=8192
           CSC_IDENTITY_AUTO_DISCOVERY: false

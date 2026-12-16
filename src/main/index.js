@@ -50,6 +50,25 @@ import {
     installOrLoadFromUrl,
     removeRegistryUrl
 } from './onlineExtensionManager';
+import {
+    fetchOnlineTutorialsRegistry,
+    getOnlineTutorialConfig,
+    importLocalTutorialsManifest,
+    loadTutorialSampleProject,
+    removeTutorialRegistryUrl
+} from './onlineTutorialManager';
+import {
+    checkAddonUpdates,
+    clearAddonBundle,
+    confirmAddonBootHealthy,
+    getAddonStatus,
+    getBootRendererAddonPayload,
+    importLocalAddonFile,
+    installAddonUpdate,
+    removeAddonRegistryUrl,
+    rollbackAddonBundle,
+    setAddonsEnabled
+} from './addonManager';
 import log from '../common/log.js';
 import {productName, version} from '../../package.json';
 
@@ -1123,4 +1142,162 @@ ipcMain.handle('online-boards:install-url', async (event, rawUrl) => {
 ipcMain.handle('online-boards:remove-registry', (event, registryUrl) => ({
     ok: true,
     config: removeBoardRegistryUrl(storage, registryUrl)
+}));
+
+ipcMain.handle('online-tutorials:get-config', () => ({
+    ok: true,
+    config: getOnlineTutorialConfig(storage)
+}));
+
+ipcMain.handle('online-tutorials:fetch-registry', async (event, registryUrl) => {
+    try {
+        return await fetchOnlineTutorialsRegistry(registryUrl, storage);
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            config: getOnlineTutorialConfig(storage),
+            tutorials: []
+        };
+    }
+});
+
+ipcMain.handle('online-tutorials:remove-registry', (event, registryUrl) => ({
+    ok: true,
+    config: removeTutorialRegistryUrl(storage, registryUrl)
+}));
+
+ipcMain.handle('online-tutorials:load-project', async (event, projectUrl, tutorialId) => {
+    try {
+        return await loadTutorialSampleProject(projectUrl, tutorialId);
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message
+        };
+    }
+});
+
+ipcMain.handle('online-tutorials:import-local', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: 'Select tutorials.json to Test Locally',
+            filters: [{name: 'Tutorial Manifest (tutorials.json)', extensions: ['json']}],
+            properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        return await importLocalTutorialsManifest(picked.filePaths[0]);
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            tutorials: []
+        };
+    }
+});
+
+ipcMain.handle('block-export:save-file', async (event, payload) => {
+    try {
+        const opts = payload || {};
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const result = await dialog.showSaveDialog(parentWindow, {
+            defaultPath: opts.defaultName || 'blocks.svg',
+            filters: Array.isArray(opts.filters) ? opts.filters : [{name: 'All Files', extensions: ['*']}]
+        });
+        if (result.canceled || !result.filePath) {
+            return {ok: false, canceled: true};
+        }
+        const encoding = opts.encoding === 'base64' ? 'base64' : 'utf8';
+        if (encoding === 'base64') {
+            await fs.writeFile(result.filePath, Buffer.from(String(opts.data || ''), 'base64'));
+        } else {
+            await fs.writeFile(result.filePath, String(opts.data || ''), 'utf8');
+        }
+        return {ok: true, filePath: result.filePath};
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:get-status', async () => {
+    try {
+        return await getAddonStatus(storage, version);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:get-boot-payload', async () => {
+    try {
+        return await getBootRendererAddonPayload(storage, version);
+    } catch (err) {
+        return {active: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:confirm-healthy', () => ({
+    ok: true,
+    config: confirmAddonBootHealthy(storage)
+}));
+
+ipcMain.handle('addons:check-updates', async (event, registryUrl) => {
+    try {
+        return await checkAddonUpdates(registryUrl, storage, version);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:install-update', async (event, registryUrl) => {
+    try {
+        return await installAddonUpdate(registryUrl, storage, version);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:import-local', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: 'Select addon-manifest.json or addon bundle (.js)',
+            filters: [{name: 'Addon Manifest / Bundle', extensions: ['json', 'js']}],
+            properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        return await importLocalAddonFile(picked.filePaths[0], storage, version);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:rollback', async (event, reason) => {
+    try {
+        return await rollbackAddonBundle(storage, reason || 'User requested rollback');
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:clear', async () => {
+    try {
+        return await clearAddonBundle(storage);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('addons:set-enabled', (event, enabled) => ({
+    ok: true,
+    config: setAddonsEnabled(storage, enabled)
+}));
+
+ipcMain.handle('addons:remove-registry', (event, registryUrl) => ({
+    ok: true,
+    config: removeAddonRegistryUrl(storage, registryUrl)
 }));

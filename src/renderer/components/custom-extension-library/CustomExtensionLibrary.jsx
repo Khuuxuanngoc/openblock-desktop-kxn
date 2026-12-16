@@ -12,6 +12,7 @@ import extensionLibraryContent from 'openblock-gui/src/lib/libraries/extensions/
 import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import {createAddonSlotComponent} from '../../addonRuntime';
 import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
 import {
     getWorkspaceScope,
@@ -427,9 +428,9 @@ const mapStateToProps = state => ({
     locale: state.locales.locale
 });
 
-export default compose(
+export default createAddonSlotComponent('ExtensionLibrary', compose(
     injectIntl,
     connect(
         mapStateToProps
     )
-)(ExtensionLibrary);
+)(ExtensionLibrary));

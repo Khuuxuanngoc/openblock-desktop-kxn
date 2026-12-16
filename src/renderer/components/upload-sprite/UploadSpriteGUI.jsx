@@ -1,21 +1,31 @@
+import {ipcRenderer} from 'electron';
 import bindAll from 'lodash.bindall';
 import classNames from 'classnames';
 import PropTypes from 'prop-types';
 import React from 'react';
 import VM from 'openblock-vm';
 import {connect} from 'react-redux';
-import {FormattedMessage} from 'react-intl';
+import {defineMessages, FormattedMessage} from 'react-intl';
 
 import OriginalGUIComponent from 'openblock-gui/src/components/gui/gui.jsx';
 import {STAGE_SIZE_MODES} from 'openblock-gui/src/lib/layout-constants';
 import {setStageSize} from 'openblock-gui/src/reducers/stage-size';
 
 import {
+    createAddonSlotComponent,
+    initAddonHost
+} from '../../addonRuntime';
+import {
     getWorkspaceScope,
     setWorkspaceScope,
     subscribeWorkspaceScope
 } from '../../uploadSpriteRuntime';
+import AddonManagerModal from '../addon-manager-modal/AddonManagerModal.jsx';
+import BlockExportModal from '../block-export-modal/BlockExportModal.jsx';
 import styles from './UploadSpriteGUI.css';
+
+const EmptyOverlay = () => null;
+const WorkspaceOverlaySlot = createAddonSlotComponent('WorkspaceOverlay', EmptyOverlay);
 
 class UploadSpriteGUI extends React.Component {
     constructor (props) {
@@ -23,21 +33,48 @@ class UploadSpriteGUI extends React.Component {
         bindAll(this, [
             'handleScopeChange',
             'handleSelectDeviceScope',
-            'handleSelectStageScope'
+            'handleSelectStageScope',
+            'handleKeyDown',
+            'handleCloseAddonManager'
         ]);
         this.state = {
-            workspaceScope: getWorkspaceScope()
+            workspaceScope: getWorkspaceScope(),
+            addonManagerOpen: false
         };
     }
 
     componentDidMount () {
         this._unsubscribeScope = subscribeWorkspaceScope(this.handleScopeChange);
+        window.addEventListener('keydown', this.handleKeyDown);
+        initAddonHost({
+            React,
+            PropTypes,
+            connect,
+            VM,
+            ipcRenderer,
+            FormattedMessage,
+            defineMessages
+        });
     }
 
     componentWillUnmount () {
+        window.removeEventListener('keydown', this.handleKeyDown);
         if (this._unsubscribeScope) {
             this._unsubscribeScope();
         }
+    }
+
+    handleKeyDown (event) {
+        const isModifierMatch = (event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey;
+        if (isModifierMatch && event.code === 'KeyA') {
+            event.preventDefault();
+            event.stopPropagation();
+            this.setState(prev => ({addonManagerOpen: !prev.addonManagerOpen}));
+        }
+    }
+
+    handleCloseAddonManager () {
+        this.setState({addonManagerOpen: false});
     }
 
     handleScopeChange (workspaceScope) {
@@ -118,6 +155,12 @@ class UploadSpriteGUI extends React.Component {
                         </button>
                     </div>
                 ) : null}
+                <BlockExportModal />
+                <WorkspaceOverlaySlot vm={this.props.vm} />
+                <AddonManagerModal
+                    visible={this.state.addonManagerOpen}
+                    onClose={this.handleCloseAddonManager}
+                />
             </div>
         );
     }

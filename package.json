@@ -23,6 +23,7 @@
     "build:dir": "npm run compile && npm run doBuild -- --mode=dir",
     "build:dist": "npm run compile && npm run doBuild -- --mode=dist",
     "build:publish": "npm run compile && npm run doBuild -- --mode=publish",
+    "build:addon": "node ./scripts/build-addon-bundle.js",
     "doBuild": "node ./scripts/electron-builder-wrapper.js",
     "dist": "npm run clean && npm run compile && npm run fetch:all && npm run doBuild -- --mode=dist",
     "dist:local": "rimraf ./dist && npm run compile && npm run doBuild -- --mode=dist",

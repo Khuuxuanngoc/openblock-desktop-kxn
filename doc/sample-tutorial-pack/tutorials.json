@@ -1,0 +1,80 @@
+{
+  "name": "MKEBlock Tutorials (Sample)",
+  "tutorials": [
+    {
+      "id": "mke-blink-led",
+      "name": {
+        "vi": "Bài 1: Nháy đèn LED tích hợp",
+        "en": "Lesson 1: Blink Built-in LED"
+      },
+      "description": {
+        "vi": "Hướng dẫn làm quen mạch Arduino Uno và nạp chương trình nhấp nháy LED đầu tiên.",
+        "en": "Getting started with Arduino Uno and running your first blink example."
+      },
+      "author": "MakerEDU",
+      "tags": [
+        "arduino",
+        "basic"
+      ],
+      "deviceId": "arduinoUno",
+      "image": "images/blink-cover.svg",
+      "sampleProjectUrl": "projects/lesson1-blink.ob",
+      "steps": [
+        {
+          "title": {
+            "vi": "Bước 1: Chọn Board và kết nối USB",
+            "en": "Step 1: Select Board & Connect USB"
+          },
+          "description": {
+            "vi": "Chọn đúng board trong mục Devices và kết nối cáp USB vào máy tính. Bạn có thể bấm nút Load Sample (.ob) màu xanh lá ở góc trên thẻ này để mở ngay code mẫu.",
+            "en": "Select Arduino Uno in Devices and connect USB. Click the green Load Sample (.ob) button above to load the sample project."
+          },
+          "image": "images/blink-step1.svg"
+        },
+        {
+          "title": {
+            "vi": "Bước 2: Cấu hình chân 13 và vòng lặp",
+            "en": "Step 2: Set Pin 13 & Forever Loop"
+          },
+          "description": {
+            "vi": "Đặt chân 13 ở chế độ OUTPUT rồi cho bật HIGH 1 giây, tắt LOW 1 giây liên tục trong khối Forever.",
+            "en": "Configure pin 13 as OUTPUT, then toggle HIGH and LOW with 1-second delays inside Forever."
+          },
+          "image": "images/blink-step2.svg",
+          "code": "void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(13, HIGH); delay(1000);\n  digitalWrite(13, LOW);  delay(1000);\n}"
+        }
+      ]
+    },
+    {
+      "id": "mke-sprite-hello",
+      "name": {
+        "vi": "Bài 2: Làm quen nhân vật chuyển động",
+        "en": "Lesson 2: Moving Sprite Demo"
+      },
+      "description": {
+        "vi": "Bài học mẫu chạy ngay trên máy tính không cần bo mạch, giúp giáo viên test nhanh Load .ob và thẻ Kiểu A.",
+        "en": "Ready-to-run Sprite tutorial that works without hardware connected."
+      },
+      "author": "MakerEDU",
+      "tags": [
+        "sprite",
+        "beginner"
+      ],
+      "image": "images/sprite-cover.svg",
+      "sampleProjectUrl": "projects/lesson2-sprite-hello.ob",
+      "steps": [
+        {
+          "title": {
+            "vi": "Bước 1: Mở code mẫu & bấm Cờ xanh",
+            "en": "Step 1: Load Sample & Click Green Flag"
+          },
+          "description": {
+            "vi": "Nhấn Load Sample (.ob) màu xanh ở thanh tiêu đề thẻ để tải ngay khối lệnh xoay + nói \"Xin chao MKEBlock!\" vào workspace.",
+            "en": "Click Load Sample (.ob) in the card header, then press the Green Flag to see the Sprite animate."
+          },
+          "image": "images/sprite-step1.svg"
+        }
+      ]
+    }
+  ]
+}

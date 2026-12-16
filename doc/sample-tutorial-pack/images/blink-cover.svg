@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="380" viewBox="0 0 640 380">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient>
+  </defs>
+  <rect width="640" height="380" rx="18" fill="url(#g)"/>
+  <rect x="24" y="22" width="170" height="32" rx="16" fill="rgba(255,255,255,0.22)"/>
+  <text x="109" y="43" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#ffffff">ARDUINO UNO</text>
+  <text x="32" y="96" font-family="Arial,sans-serif" font-size="26" font-weight="800" fill="#ffffff">Bai 1: Nhay LED Pin 13</text>
+  <text x="32" y="128" font-family="Arial,sans-serif" font-size="15" fill="rgba(255,255,255,0.9)">Arduino Uno / MKE UnoPlus - Load .ob de chay ngay</text>
+  <rect x="32" y="156" width="576" height="190" rx="14" fill="rgba(15,23,42,0.78)" stroke="rgba(255,255,255,0.25)"/>
+  <text x="54" y="198" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#fbbf24">[When Arduino begin]</text>
+  <text x="54" y="232" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#60a5fa">  set pin [13] mode [OUTPUT]</text>
+  <text x="54" y="266" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#fb923c">  forever:</text>
+  <text x="54" y="300" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#4ade80">    set pin [13] HIGH -> wait 1s -> LOW -> wait 1s</text>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="380" viewBox="0 0 640 380">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ea580c"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
+  </defs>
+  <rect width="640" height="380" rx="18" fill="url(#g)"/>
+  <rect x="24" y="22" width="170" height="32" rx="16" fill="rgba(255,255,255,0.22)"/>
+  <text x="109" y="43" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#ffffff">STEP 1 / RUN</text>
+  <text x="32" y="96" font-family="Arial,sans-serif" font-size="26" font-weight="800" fill="#ffffff">Buoc 1: Nhan Co Xanh de chay thu</text>
+  <text x="32" y="128" font-family="Arial,sans-serif" font-size="15" fill="rgba(255,255,255,0.9)">Bam "Load Sample (.ob)" roi nhan bieu tuong Co Xanh</text>
+  <rect x="32" y="156" width="576" height="190" rx="14" fill="rgba(15,23,42,0.78)" stroke="rgba(255,255,255,0.25)"/>
+  <text x="54" y="198" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#4ade80">1. Bam nut "Load Sample (.ob)" o thanh tren the nay</text>
+  <text x="54" y="232" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#e2e8f0">2. Quan sat cac khoi lenh da tu dong hien tren Workspace</text>
+  <text x="54" y="266" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#fbbf24">3. Bam bieu tuong Co Xanh ben san khau de xem hieu ung</text>
+</svg>

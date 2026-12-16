@@ -14,6 +14,7 @@ import {makeDeviceLibrary} from 'openblock-gui/src/lib/libraries/devices/index.j
 import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import deviceIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import {createAddonSlotComponent} from '../../addonRuntime';
 import {
     applyPolicyToDeviceLibraryList,
     getCachedBoardPolicy,
@@ -252,10 +253,10 @@ const mapDispatchToProps = dispatch => ({
     onSetDeviceData: data => dispatch(setDeviceData(data))
 });
 
-export default compose(
+export default createAddonSlotComponent('DeviceLibrary', compose(
     injectIntl,
     connect(
         mapStateToProps,
         mapDispatchToProps
     )
-)(DeviceLibrary);
+)(DeviceLibrary));

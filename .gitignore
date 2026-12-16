@@ -16,6 +16,7 @@ npm-*
 # Build
 /build
 /dist
+/dist-addon
 /.opt-in
 /*.provisionprofile
 

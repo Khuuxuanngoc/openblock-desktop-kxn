@@ -1,0 +1,327 @@
+.cardContainerOverlay {
+    position: fixed;
+    top: 48px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 4950;
+}
+
+.cardContainer {
+    pointer-events: auto;
+    display: inline-block;
+    width: 496px;
+    max-width: calc(100vw - 24px);
+}
+
+.card {
+    background: #ffffff;
+    border: 2px solid rgba(0, 0, 0, 0.14);
+    border-radius: 12px;
+    box-shadow: 0 12px 34px rgba(15, 23, 42, 0.25);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #1e293b;
+}
+
+.headerBar {
+    background: #ffab19;
+    color: #ffffff;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: grab;
+    user-select: none;
+}
+
+.headerBar:active {
+    cursor: grabbing;
+}
+
+.headerLeft {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.allBtn {
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.allBtn:hover {
+    background: rgba(255, 255, 255, 0.34);
+}
+
+.stepCounter {
+    font-size: 0.76rem;
+    font-weight: 700;
+    white-space: nowrap;
+    background: rgba(15, 23, 42, 0.16);
+    padding: 3px 8px;
+    border-radius: 999px;
+}
+
+.headerActions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.sampleActionBtn {
+    border: none;
+    background: #16a34a;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.sampleActionBtn:hover {
+    background: #15803d;
+}
+
+.sampleActionBtn:disabled {
+    opacity: 0.7;
+    cursor: default;
+}
+
+.iconBtn {
+    border: none;
+    background: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.iconBtn:hover {
+    background: rgba(255, 255, 255, 0.38);
+}
+
+.stepBody {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 62vh;
+    overflow-y: auto;
+    background: #ffffff;
+}
+
+.hidden {
+    display: none;
+}
+
+.deckSubHeader {
+    font-size: 0.73rem;
+    font-weight: 700;
+    color: #4c97ff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.stepTitle {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.3;
+}
+
+.stepDescription {
+    font-size: 0.83rem;
+    line-height: 1.48;
+    color: #334155;
+    white-space: pre-wrap;
+}
+
+.stepImageContainer {
+    width: 100%;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-height: 250px;
+}
+
+.stepImage {
+    max-width: 100%;
+    max-height: 246px;
+    object-fit: contain;
+    display: block;
+}
+
+.codeBlockWrap {
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0f172a;
+}
+
+.codeBlockHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    background: #1e293b;
+    color: #cbd5e1;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.copyCodeBtn {
+    border: 1px solid #475569;
+    background: #334155;
+    color: #ffffff;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.copyCodeBtn:hover {
+    background: #475569;
+}
+
+.codePre {
+    margin: 0;
+    padding: 9px 11px;
+    color: #e2e8f0;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    overflow-x: auto;
+}
+
+.sampleBanner {
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.sampleBannerOk {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+}
+
+.sampleBannerErr {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+}
+
+.previewsRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.previewCard {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: pointer;
+    background: #f8fafc;
+}
+
+.previewCard:hover {
+    border-color: #4c97ff;
+}
+
+.previewCard img {
+    width: 100%;
+    height: 110px;
+    object-fit: cover;
+    display: block;
+}
+
+.previewCardTitle {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #1e293b;
+}
+
+.footerNav {
+    padding: 8px 14px 10px;
+    border-top: 1px solid #e2e8f0;
+    background: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.navBtn {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.navBtn:hover {
+    background: #e2e8f0;
+}
+
+.navBtnPrimary {
+    border-color: #4c97ff;
+    background: #4c97ff;
+    color: #ffffff;
+}
+
+.navBtnPrimary:hover {
+    background: #3b82f6;
+}
+
+.stepDots {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.stepDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #cbd5e1;
+}
+
+.stepDotActive {
+    background: #ffab19;
+    transform: scale(1.25);
+}

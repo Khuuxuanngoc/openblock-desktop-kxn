@@ -6,6 +6,10 @@ const DEFAULT_REGISTRY_REPO = 'makereduvn/mkeblock-extensions';
 const DEFAULT_REGISTRY_NAME = 'MakerEDU Extensions';
 const DEFAULT_BOARDS_REPO = 'khuuxuanngoc/myBlockBoard';
 const DEFAULT_BOARDS_NAME = 'MKEBlock Board Config';
+const DEFAULT_TUTORIALS_REPO = 'Khuuxuanngoc/myBlockTutorial';
+const DEFAULT_TUTORIALS_NAME = 'MKEBlock Tutorials';
+const DEFAULT_ADDONS_REPO = 'Khuuxuanngoc/myBlockAddon';
+const DEFAULT_ADDONS_NAME = 'myBlock Addons';
 const STORE_SCHEMA_VERSION = 1;
 const LEGACY_DEV_REGISTRY_PATTERN = /https:\/\/raw\.githubusercontent\.com\/Khuuxuanngoc\/OpenBlock_Mangager\//i;
 
@@ -593,10 +597,14 @@ const resolveStoredRegistries = (saved, defaultUrl, defaultName) => {
 };
 
 export {
+    DEFAULT_ADDONS_NAME,
+    DEFAULT_ADDONS_REPO,
     DEFAULT_BOARDS_NAME,
     DEFAULT_BOARDS_REPO,
     DEFAULT_REGISTRY_NAME,
     DEFAULT_REGISTRY_REPO,
+    DEFAULT_TUTORIALS_NAME,
+    DEFAULT_TUTORIALS_REPO,
     STORE_SCHEMA_VERSION,
     buildUpdatedCatalogCache,
     cacheImageFields,

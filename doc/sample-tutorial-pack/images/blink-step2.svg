@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="380" viewBox="0 0 640 380">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient>
+  </defs>
+  <rect width="640" height="380" rx="18" fill="url(#g)"/>
+  <rect x="24" y="22" width="170" height="32" rx="16" fill="rgba(255,255,255,0.22)"/>
+  <text x="109" y="43" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="700" fill="#ffffff">STEP 2 / CODE</text>
+  <text x="32" y="96" font-family="Arial,sans-serif" font-size="26" font-weight="800" fill="#ffffff">Buoc 2: Lap khoi nhap nhay LED</text>
+  <text x="32" y="128" font-family="Arial,sans-serif" font-size="15" fill="rgba(255,255,255,0.9)">Pin 13 la LED tich hop san tren bo mach Arduino Uno</text>
+  <rect x="32" y="156" width="576" height="190" rx="14" fill="rgba(15,23,42,0.78)" stroke="rgba(255,255,255,0.25)"/>
+  <text x="54" y="198" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#fbbf24">when Arduino begin -> set pin 13 OUTPUT</text>
+  <text x="54" y="232" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#60a5fa">forever -> set digital pin 13 out HIGH</text>
+  <text x="54" y="266" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#fb923c">        -> wait 1 seconds</text>
+  <text x="54" y="300" font-family="Consolas,monospace" font-size="16" font-weight="700" fill="#60a5fa">        -> set digital pin 13 out LOW -> wait 1s</text>
+</svg>

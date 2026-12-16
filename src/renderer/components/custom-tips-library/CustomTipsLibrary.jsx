@@ -1,0 +1,700 @@
+import {ipcRenderer} from 'electron';
+import bindAll from 'lodash.bindall';
+import classNames from 'classnames';
+import PropTypes from 'prop-types';
+import React from 'react';
+import VM from 'openblock-vm';
+import {connect} from 'react-redux';
+import {FormattedMessage, injectIntl, intlShape} from 'react-intl';
+
+import analytics from 'openblock-gui/src/lib/analytics';
+import decksLibraryContent from 'openblock-gui/src/lib/libraries/decks/index.jsx';
+import {notScratchDesktop} from 'openblock-gui/src/lib/isScratchDesktop';
+import {activateDeck} from 'openblock-gui/src/reducers/cards';
+import {closeTipsLibrary} from 'openblock-gui/src/reducers/modals';
+import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
+
+import {createAddonSlotComponent} from '../../addonRuntime';
+import {
+    loadSampleProjectIntoVm,
+    pickLocalizedField,
+    registerOnlineTutorials,
+    subscribeSampleProjectStatus
+} from '../../onlineTutorialsRuntime';
+import styles from './CustomTipsLibrary.css';
+
+const FILTER_ALL = 'all';
+const FILTER_ONLINE = 'online';
+const FILTER_SCRATCH = 'scratch';
+
+class CustomTipsLibrary extends React.PureComponent {
+    constructor (props) {
+        super(props);
+        bindAll(this, [
+            'handleRefresh',
+            'handleRepoSubmit',
+            'handleFilterChange',
+            'handleSearchChange',
+            'handleRepoInputChange',
+            'handleToggleRepoInput',
+            'handleToggleGuide',
+            'handleImportLocal',
+            'handleToggleTemplate',
+            'handleCopyTemplate',
+            'handleOpenDeck',
+            'handleLoadSample',
+            'handleFilterClick',
+            'handleCardClick',
+            'handleOpenCardClick',
+            'handleLoadSampleClick'
+        ]);
+        this.state = {
+            loading: false,
+            onlineTutorials: [],
+            activeRegistryUrl: '',
+            repoInput: 'Khuuxuanngoc/myBlockTutorial',
+            showRepoInput: false,
+            showGuide: false,
+            showTemplate: false,
+            copiedTemplate: false,
+            offlineFallback: false,
+            notInitialized: false,
+            sampleManifest: '',
+            error: '',
+            filter: FILTER_ALL,
+            searchQuery: '',
+            sampleStatus: {
+                loadingTutorialId: null,
+                lastLoadedTutorialId: null,
+                error: ''
+            }
+        };
+    }
+
+    componentDidMount () {
+        this._unsubscribeSample = subscribeSampleProjectStatus(sampleStatus => {
+            this.setState({sampleStatus});
+        });
+        if (this.props.visible) {
+            this.loadTutorials(null);
+        }
+    }
+
+    componentDidUpdate (prevProps) {
+        if (!prevProps.visible && this.props.visible) {
+            this.loadTutorials(null);
+        }
+    }
+
+    componentWillUnmount () {
+        if (this._unsubscribeSample) {
+            this._unsubscribeSample();
+        }
+    }
+
+    async loadTutorials (registryUrl) {
+        this.setState({loading: true, error: ''});
+        try {
+            const res = await ipcRenderer.invoke('online-tutorials:fetch-registry', registryUrl);
+            const tutorials = Array.isArray(res && res.tutorials) ? res.tutorials : [];
+            if (tutorials.length > 0) {
+                registerOnlineTutorials(tutorials);
+            }
+            this.setState({
+                loading: false,
+                onlineTutorials: tutorials,
+                activeRegistryUrl: (res && res.registryUrl) || '',
+                repoInput: (res && res.registryUrl) || this.state.repoInput,
+                offlineFallback: Boolean(res && res.offlineFallback),
+                notInitialized: Boolean(res && res.notInitialized),
+                sampleManifest: (res && res.sampleManifest) || '',
+                error: (res && !res.ok && !res.notInitialized) ? (res.error || 'Failed to load tutorials.') : ''
+            });
+        } catch (err) {
+            this.setState({
+                loading: false,
+                error: err.message || 'Unable to load tutorials.'
+            });
+        }
+    }
+
+    handleRefresh () {
+        this.loadTutorials(this.state.activeRegistryUrl || null);
+    }
+
+    handleRepoSubmit (e) {
+        e.preventDefault();
+        const url = String(this.state.repoInput || '').trim();
+        if (!url) {
+            return;
+        }
+        this.loadTutorials(url);
+    }
+
+    handleFilterChange (filter) {
+        this.setState({filter});
+    }
+
+    handleFilterClick (e) {
+        const filter = e && e.currentTarget ? e.currentTarget.getAttribute('data-filter') : FILTER_ALL;
+        this.handleFilterChange(filter || FILTER_ALL);
+    }
+
+    findRenderedItemById (id) {
+        if (!id) {
+            return null;
+        }
+        return this.getCombinedItems().find(entry => entry.id === id) || null;
+    }
+
+    handleCardClick (e) {
+        const id = e && e.currentTarget ? e.currentTarget.getAttribute('data-id') : '';
+        const item = this.findRenderedItemById(id);
+        if (item) {
+            this.handleOpenDeck(item);
+        }
+    }
+
+    handleOpenCardClick (e) {
+        if (e && typeof e.stopPropagation === 'function') {
+            e.stopPropagation();
+        }
+        const id = e && e.currentTarget ? e.currentTarget.getAttribute('data-id') : '';
+        const item = this.findRenderedItemById(id);
+        if (item) {
+            this.handleOpenDeck(item);
+        }
+    }
+
+    handleLoadSampleClick (e) {
+        const id = e && e.currentTarget ? e.currentTarget.getAttribute('data-id') : '';
+        const item = this.findRenderedItemById(id);
+        if (item) {
+            this.handleLoadSample(e, item);
+        }
+    }
+
+    handleSearchChange (e) {
+        this.setState({searchQuery: e.target.value});
+    }
+
+    handleRepoInputChange (e) {
+        this.setState({repoInput: e.target.value});
+    }
+
+    handleToggleRepoInput () {
+        this.setState(prev => ({showRepoInput: !prev.showRepoInput}));
+    }
+
+    handleToggleGuide () {
+        this.setState(prev => ({showGuide: !prev.showGuide}));
+    }
+
+    async handleImportLocal () {
+        this.setState({loading: true, error: ''});
+        try {
+            const res = await ipcRenderer.invoke('online-tutorials:import-local');
+            if (res && res.canceled) {
+                this.setState({loading: false});
+                return;
+            }
+            const tutorials = Array.isArray(res && res.tutorials) ? res.tutorials : [];
+            if (res && res.ok) {
+                if (tutorials.length > 0) {
+                    registerOnlineTutorials(tutorials);
+                }
+                this.setState({
+                    loading: false,
+                    onlineTutorials: tutorials,
+                    activeRegistryUrl: res.registryUrl || '',
+                    offlineFallback: false,
+                    notInitialized: false,
+                    filter: FILTER_ONLINE,
+                    error: ''
+                });
+            } else {
+                this.setState({
+                    loading: false,
+                    error: (res && res.error) || 'Failed to import local tutorials.json.'
+                });
+            }
+        } catch (err) {
+            this.setState({
+                loading: false,
+                error: err.message || 'Unable to import local tutorials.json.'
+            });
+        }
+    }
+
+    handleToggleTemplate () {
+        this.setState(prev => ({showTemplate: !prev.showTemplate}));
+    }
+
+    handleCopyTemplate () {
+        if (!this.state.sampleManifest) {
+            return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(this.state.sampleManifest);
+        }
+        this.setState({copiedTemplate: true});
+        setTimeout(() => {
+            this.setState({copiedTemplate: false});
+        }, 1800);
+    }
+
+    handleOpenDeck (item) {
+        analytics.event({
+            category: 'library',
+            action: 'Select How-to',
+            label: item.id
+        });
+        this.props.onActivateDeck(item.id);
+        if (this.props.onRequestClose) {
+            this.props.onRequestClose();
+        }
+    }
+
+    async handleLoadSample (e, item) {
+        if (e && typeof e.stopPropagation === 'function') {
+            e.stopPropagation();
+        }
+        const projectUrl = item.sampleProjectUrl ||
+            (Array.isArray(item.steps) && item.steps.find(s => s.sampleProjectUrl) ?
+                item.steps.find(s => s.sampleProjectUrl).sampleProjectUrl :
+                '');
+        if (!projectUrl) {
+            return;
+        }
+        const title = pickLocalizedField(item.name, this.props.locale) || item.id;
+        const res = await loadSampleProjectIntoVm({
+            vm: this.props.vm,
+            projectUrl,
+            tutorialId: item.id,
+            tutorialName: title,
+            onSetProjectTitle: this.props.onSetProjectTitle
+        });
+        if (res && res.ok) {
+            this.props.onActivateDeck(item.id);
+            if (this.props.onRequestClose) {
+                this.props.onRequestClose();
+            }
+        }
+    }
+
+    buildScratchItems () {
+        return Object.keys(decksLibraryContent)
+            .filter(id => {
+                if (notScratchDesktop()) {
+                    return true;
+                }
+                const deck = decksLibraryContent[id];
+                if (Object.prototype.hasOwnProperty.call(deck, 'requiredProjectId')) {
+                    return false;
+                }
+                if (deck.steps.filter(s => s.title).length === 0) {
+                    return false;
+                }
+                return !deck.hidden;
+            })
+            .map(id => {
+                const deck = decksLibraryContent[id];
+                const titleNode = deck.name;
+                let textLabel = id;
+                if (typeof titleNode === 'string') {
+                    textLabel = titleNode;
+                } else if (titleNode && titleNode.props && titleNode.props.defaultMessage) {
+                    textLabel = this.props.intl.formatMessage(titleNode.props);
+                }
+                return {
+                    id,
+                    name: titleNode,
+                    searchLabel: textLabel,
+                    description: '',
+                    img: deck.img,
+                    tags: Array.isArray(deck.tags) ? deck.tags : [],
+                    steps: Array.isArray(deck.steps) ? deck.steps : [],
+                    source: FILTER_SCRATCH,
+                    sampleProjectUrl: ''
+                };
+            });
+    }
+
+    getCombinedItems () {
+        const locale = this.props.locale;
+        const onlineItems = this.state.onlineTutorials.map(t => Object.assign({}, t, {
+            searchLabel: `${pickLocalizedField(t.name, locale)} ${pickLocalizedField(t.description, locale)}`,
+            source: FILTER_ONLINE
+        }));
+        const scratchItems = this.buildScratchItems();
+
+        let items;
+        if (this.state.filter === FILTER_ONLINE) {
+            items = onlineItems;
+        } else if (this.state.filter === FILTER_SCRATCH) {
+            items = scratchItems;
+        } else {
+            items = onlineItems.concat(scratchItems);
+        }
+
+        const q = String(this.state.searchQuery || '')
+            .trim()
+            .toLowerCase();
+        if (!q) {
+            return items;
+        }
+        return items.filter(item => {
+            const label = String(item.searchLabel || '').toLowerCase();
+            const tags = Array.isArray(item.tags) ? item.tags.join(' ').toLowerCase() : '';
+            const device = String(item.deviceId || '').toLowerCase();
+            return label.includes(q) || tags.includes(q) || device.includes(q);
+        });
+    }
+
+    render () {
+        if (!this.props.visible) {
+            return null;
+        }
+
+        const locale = this.props.locale;
+        const items = this.getCombinedItems();
+        const scratchCount = this.buildScratchItems().length;
+        const allCount = this.state.onlineTutorials.length + scratchCount;
+        const {
+            loading,
+            showRepoInput,
+            showGuide,
+            showTemplate,
+            copiedTemplate,
+            offlineFallback,
+            notInitialized,
+            sampleManifest,
+            error,
+            sampleStatus
+        } = this.state;
+
+        return (
+            <div className={styles.modalOverlay}>
+                <div className={styles.modalContainer}>
+                    <div className={styles.header}>
+                        <div className={styles.headerLeft}>
+                            <h2 className={styles.headerTitle}>
+                                <FormattedMessage
+                                    defaultMessage="Tutorials & Sample Projects"
+                                    description="Heading for Tutorials library modal"
+                                    id="gui.tipsLibrary.tutorials"
+                                />
+                            </h2>
+                            <span className={styles.repoBadge}>
+                                myBlockTutorial
+                            </span>
+                        </div>
+                        <div className={styles.headerActions}>
+                            <button
+                                className={styles.headerButton}
+                                type="button"
+                                onClick={this.handleToggleGuide}
+                            >
+                                {showGuide ? 'Hide Guide' : 'Create Guide'}
+                            </button>
+                            <button
+                                className={styles.headerButton}
+                                disabled={loading}
+                                type="button"
+                                onClick={this.handleImportLocal}
+                            >
+                                Test Local (.json)
+                            </button>
+                            <button
+                                className={styles.headerButton}
+                                type="button"
+                                onClick={this.handleToggleRepoInput}
+                            >
+                                Repo URL
+                            </button>
+                            <button
+                                className={styles.headerButton}
+                                disabled={loading}
+                                type="button"
+                                onClick={this.handleRefresh}
+                            >
+                                {loading ? 'Refreshing...' : 'Refresh'}
+                            </button>
+                            <button
+                                aria-label="Close"
+                                className={styles.closeButton}
+                                type="button"
+                                onClick={this.props.onRequestClose}
+                            >
+                                x
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className={styles.toolbar}>
+                        <div className={styles.toolbarRow}>
+                            <input
+                                className={styles.searchInput}
+                                placeholder="Search tutorial, board, tag..."
+                                type="text"
+                                value={this.state.searchQuery}
+                                onChange={this.handleSearchChange}
+                            />
+                            <div className={styles.filterGroup}>
+                                <button
+                                    className={classNames(
+                                        styles.filterPill,
+                                        this.state.filter === FILTER_ALL ? styles.filterPillActive : null
+                                    )}
+                                    data-filter={FILTER_ALL}
+                                    type="button"
+                                    onClick={this.handleFilterClick}
+                                >
+                                    All ({allCount})
+                                </button>
+                                <button
+                                    className={classNames(
+                                        styles.filterPill,
+                                        this.state.filter === FILTER_ONLINE ? styles.filterPillActive : null
+                                    )}
+                                    data-filter={FILTER_ONLINE}
+                                    type="button"
+                                    onClick={this.handleFilterClick}
+                                >
+                                    MakerEDU Online ({this.state.onlineTutorials.length})
+                                </button>
+                                <button
+                                    className={classNames(
+                                        styles.filterPill,
+                                        this.state.filter === FILTER_SCRATCH ? styles.filterPillActive : null
+                                    )}
+                                    data-filter={FILTER_SCRATCH}
+                                    type="button"
+                                    onClick={this.handleFilterClick}
+                                >
+                                    Scratch Built-in
+                                </button>
+                            </div>
+                        </div>
+
+                        {showRepoInput ? (
+                            <form
+                                className={styles.repoInputRow}
+                                onSubmit={this.handleRepoSubmit}
+                            >
+                                <input
+                                    className={styles.repoInput}
+                                    placeholder="Khuuxuanngoc/myBlockTutorial or raw tutorials.json URL"
+                                    type="text"
+                                    value={this.state.repoInput}
+                                    onChange={this.handleRepoInputChange}
+                                />
+                                <button
+                                    className={styles.smallButton}
+                                    disabled={loading}
+                                    type="submit"
+                                >
+                                    Load Repo
+                                </button>
+                            </form>
+                        ) : null}
+                    </div>
+
+                    {showGuide ? (
+                        <div className={classNames(styles.noticeBanner, styles.noticeInfo)}>
+                            <div>
+                                <strong>Hướng dẫn Giáo viên / Cộng đồng tạo &amp; chia sẻ Tutorial:</strong>
+                            </div>
+                            <div>
+                                1. Tạo thư mục gồm <code>tutorials.json</code>, thư mục <code>images/</code>{' '}
+                                (ảnh chụp khối bằng nút Camera -&gt; PNG/SVG) và thư mục <code>projects/*.ob</code>{' '}
+                                (File -&gt; Save to your computer).
+                            </div>
+                            <div>
+                                2. Bấm <strong>Test Local (.json)</strong> ở góc trên để chạy thử ngay từ máy
+                                tính trước khi đăng lên mạng.
+                            </div>
+                            <div>
+                                3. <strong>Chia sẻ cho lớp học:</strong> Push lên một GitHub repo public bất kỳ
+                                (VD: <code>ten-giao-vien/bai-hoc-mke</code>). Học sinh chỉ cần mở{' '}
+                                <strong>Repo URL</strong> và dán <code>ten-giao-vien/bai-hoc-mke</code> là dùng được.
+                            </div>
+                            <div>
+                                4. <strong>Đóng góp cho cộng đồng:</strong> Fork{' '}
+                                <code>Khuuxuanngoc/myBlockTutorial</code>, thêm bài vào <code>tutorials.json</code>{' '}
+                                rồi tạo <strong>Pull Request</strong> để bài hiển thị mặc định cho mọi người dùng
+                                MKEBlock.
+                            </div>
+                        </div>
+                    ) : null}
+
+                    {offlineFallback ? (
+                        <div className={classNames(styles.noticeBanner, styles.noticeInfo)}>
+                            Offline mode: displaying cached tutorials &amp; offline `.ob` samples.
+                        </div>
+                    ) : null}
+
+                    {notInitialized ? (
+                        <div className={classNames(styles.noticeBanner, styles.noticeWarn)}>
+                            <div>
+                                Repository <strong>Khuuxuanngoc/myBlockTutorial</strong> does not have{' '}
+                                <code>tutorials.json</code> yet. Push <code>tutorials.json</code> to your repo
+                                and click Refresh to load tutorials and 1-click <code>.ob</code> samples.
+                            </div>
+                            <div className={styles.toolbarRow}>
+                                <button
+                                    className={styles.secondaryButton}
+                                    type="button"
+                                    onClick={this.handleToggleTemplate}
+                                >
+                                    {showTemplate ? 'Hide tutorials.json Template' : 'Show tutorials.json Template'}
+                                </button>
+                                {sampleManifest ? (
+                                    <button
+                                        className={styles.secondaryButton}
+                                        type="button"
+                                        onClick={this.handleCopyTemplate}
+                                    >
+                                        {copiedTemplate ? 'Copied!' : 'Copy Template'}
+                                    </button>
+                                ) : null}
+                            </div>
+                            {showTemplate && sampleManifest ? (
+                                <pre className={styles.templatePre}>{sampleManifest}</pre>
+                            ) : null}
+                        </div>
+                    ) : null}
+
+                    {error ? (
+                        <div className={classNames(styles.noticeBanner, styles.noticeError)}>
+                            {error}
+                        </div>
+                    ) : null}
+
+                    {sampleStatus.error ? (
+                        <div className={classNames(styles.noticeBanner, styles.noticeError)}>
+                            Sample `.ob` error: {sampleStatus.error}
+                        </div>
+                    ) : null}
+
+                    <div className={styles.body}>
+                        {items.length === 0 ? (
+                            <div className={styles.emptyState}>
+                                No matching tutorials found.
+                            </div>
+                        ) : (
+                            <div className={styles.grid}>
+                                {items.map(item => {
+                                    const isOnline = item.source === FILTER_ONLINE;
+                                    const titleText = isOnline ?
+                                        pickLocalizedField(item.name, locale) :
+                                        item.name;
+                                    const descText = isOnline ?
+                                        pickLocalizedField(item.description, locale) :
+                                        '';
+                                    const hasSample = Boolean(
+                                        item.sampleProjectUrl ||
+                                        (Array.isArray(item.steps) && item.steps.some(s => s.sampleProjectUrl))
+                                    );
+                                    const isSampleLoading = sampleStatus.loadingTutorialId === item.id;
+
+                                    return (
+                                        <div
+                                            className={styles.card}
+                                            data-id={item.id}
+                                            key={item.id}
+                                            onClick={this.handleCardClick}
+                                        >
+                                            <div className={styles.cardImageWrap}>
+                                                {item.img ? (
+                                                    <img
+                                                        alt={typeof titleText === 'string' ? titleText : item.id}
+                                                        className={styles.cardImage}
+                                                        src={item.img}
+                                                    />
+                                                ) : (
+                                                    <span className={styles.cardPlaceholder}>MKE</span>
+                                                )}
+                                                <span className={styles.sourceTag}>
+                                                    {isOnline ? 'MakerEDU' : 'Scratch'}
+                                                </span>
+                                                <span className={styles.stepsTag}>
+                                                    {item.steps.length} steps
+                                                </span>
+                                            </div>
+                                            <div className={styles.cardBody}>
+                                                <div className={styles.cardTitle}>
+                                                    {titleText}
+                                                </div>
+                                                {descText ? (
+                                                    <div className={styles.cardDescription}>
+                                                        {descText}
+                                                    </div>
+                                                ) : null}
+                                                {item.deviceId ? (
+                                                    <div className={styles.cardMetaRow}>
+                                                        <span className={styles.metaBadge}>
+                                                            {item.deviceId}
+                                                        </span>
+                                                    </div>
+                                                ) : null}
+                                                <div className={styles.cardFooter}>
+                                                    <button
+                                                        className={styles.openGuideBtn}
+                                                        data-id={item.id}
+                                                        type="button"
+                                                        onClick={this.handleOpenCardClick}
+                                                    >
+                                                        Open Card
+                                                    </button>
+                                                    {hasSample ? (
+                                                        <button
+                                                            className={styles.loadSampleBtn}
+                                                            data-id={item.id}
+                                                            disabled={isSampleLoading}
+                                                            type="button"
+                                                            onClick={this.handleLoadSampleClick}
+                                                        >
+                                                            {isSampleLoading ? 'Loading...' : 'Load .ob'}
+                                                        </button>
+                                                    ) : null}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        );
+    }
+}
+
+CustomTipsLibrary.propTypes = {
+    intl: intlShape.isRequired,
+    locale: PropTypes.string.isRequired,
+    onActivateDeck: PropTypes.func.isRequired,
+    onRequestClose: PropTypes.func,
+    onSetProjectTitle: PropTypes.func.isRequired,
+    visible: PropTypes.bool,
+    vm: PropTypes.instanceOf(VM)
+};
+
+const mapStateToProps = state => ({
+    visible: state.scratchGui.modals.tipsLibrary,
+    locale: state.locales.locale,
+    vm: state.scratchGui.vm
+});
+
+const mapDispatchToProps = dispatch => ({
+    onActivateDeck: id => dispatch(activateDeck(id)),
+    onRequestClose: () => dispatch(closeTipsLibrary()),
+    onSetProjectTitle: title => dispatch(setProjectTitle(title))
+});
+
+export default createAddonSlotComponent('TipsLibrary', injectIntl(connect(
+    mapStateToProps,
+    mapDispatchToProps
+)(CustomTipsLibrary)));

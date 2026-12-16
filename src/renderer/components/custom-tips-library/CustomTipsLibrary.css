@@ -1,0 +1,405 @@
+.modalOverlay {
+    position: fixed;
+    inset: 0;
+    z-index: 5100;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.modalContainer {
+    width: 100%;
+    max-width: 1080px;
+    height: 88vh;
+    background: #ffffff;
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+    color: #1f2937;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+.header {
+    background: #4c97ff;
+    color: #ffffff;
+    padding: 12px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.headerLeft {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.headerTitle {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.repoBadge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.headerActions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.headerButton {
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.headerButton:hover {
+    background: rgba(255, 255, 255, 0.28);
+}
+
+.closeButton {
+    border: none;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    font-size: 1.1rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.closeButton:hover {
+    background: rgba(255, 255, 255, 0.35);
+}
+
+.toolbar {
+    padding: 12px 18px;
+    background: #f3f7fc;
+    border-bottom: 1px solid #dbe4f0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.toolbarRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.searchInput {
+    flex: 1 1 220px;
+    min-width: 180px;
+    padding: 7px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    outline: none;
+    background: #ffffff;
+}
+
+.searchInput:focus {
+    border-color: #4c97ff;
+    box-shadow: 0 0 0 2px rgba(76, 151, 255, 0.2);
+}
+
+.filterGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.filterPill {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.filterPillActive {
+    background: #ffab19;
+    border-color: #e69500;
+    color: #ffffff;
+}
+
+.repoInputRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.repoInput {
+    flex: 1 1 280px;
+    padding: 6px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    font-family: monospace;
+    background: #ffffff;
+}
+
+.smallButton {
+    border: 1px solid #3b82f6;
+    background: #3b82f6;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.smallButton:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.secondaryButton {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    border-radius: 6px;
+    padding: 6px 11px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.secondaryButton:hover {
+    background: #f1f5f9;
+}
+
+.noticeBanner {
+    margin: 12px 18px 0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.noticeInfo {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1e3a8a;
+}
+
+.noticeWarn {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+}
+
+.noticeError {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #991b1b;
+}
+
+.templatePre {
+    margin: 4px 0 0;
+    padding: 10px;
+    max-height: 180px;
+    overflow: auto;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    line-height: 1.4;
+}
+
+.body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px 18px 22px;
+    background: #f8fafc;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+    gap: 14px;
+}
+
+.card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.card:hover {
+    transform: translateY(-2px);
+    border-color: #4c97ff;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.1);
+}
+
+.cardImageWrap {
+    position: relative;
+    height: 145px;
+    background: linear-gradient(135deg, #e0f2fe 0%, #f1f5f9 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.cardImage {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.cardPlaceholder {
+    font-size: 1.8rem;
+    font-weight: 800;
+    color: #4c97ff;
+}
+
+.sourceTag {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: rgba(15, 23, 42, 0.72);
+    color: #ffffff;
+}
+
+.stepsTag {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: #ffab19;
+    color: #ffffff;
+}
+
+.cardBody {
+    padding: 11px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    gap: 6px;
+}
+
+.cardTitle {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.3;
+}
+
+.cardDescription {
+    font-size: 0.78rem;
+    color: #475569;
+    line-height: 1.4;
+    flex: 1 1 auto;
+}
+
+.cardMetaRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+}
+
+.metaBadge {
+    font-size: 0.68rem;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.cardFooter {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid #f1f5f9;
+}
+
+.openGuideBtn {
+    flex: 1 1 auto;
+    border: 1px solid #4c97ff;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.openGuideBtn:hover {
+    background: #dbeafe;
+}
+
+.loadSampleBtn {
+    border: 1px solid #16a34a;
+    background: #16a34a;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 6px 9px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.loadSampleBtn:hover {
+    background: #15803d;
+}
+
+.loadSampleBtn:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+
+.emptyState {
+    text-align: center;
+    padding: 40px 20px;
+    color: #64748b;
+    font-size: 0.92rem;
+}

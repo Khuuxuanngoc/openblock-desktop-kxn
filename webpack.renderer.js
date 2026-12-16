@@ -28,6 +28,7 @@ module.exports = defaultConfig =>
             useReact: true,
             disableDefaultRulesForExtensions: ['js', 'jsx', 'css', 'svg', 'png', 'wav', 'gif', 'jpg', 'ttf'],
             babelPaths: [
+                path.resolve(__dirname, 'src', 'common'),
                 path.resolve(__dirname, 'src', 'renderer'),
                 /node_modules[\\/]+scratch-[^\\/]+[\\/]+src/,
                 /node_modules[\\/]+openblock-[^\\/]+[\\/]+src/,
@@ -191,6 +192,57 @@ module.exports = defaultConfig =>
                                 'components',
                                 'upload-sprite',
                                 'UploadSpriteBlocks.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /tips-library\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiComponents = /[\\/]openblock-gui[\\/]src[\\/]components[\\/]gui$/.test(ctx);
+                        if (resource.request === '../../containers/tips-library.jsx' && isGuiComponents) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-tips-library',
+                                'CustomTipsLibrary.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /cards\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiComponents = /[\\/]openblock-gui[\\/]src[\\/]components[\\/]gui$/.test(ctx);
+                        if (resource.request === '../../containers/cards.jsx' && isGuiComponents) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-cards',
+                                'CustomCards.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /^openblock-save-svg-as-png$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isMenuBar = /[\\/]openblock-gui[\\/]src[\\/]components[\\/]menu-bar$/.test(ctx);
+                        if (isMenuBar) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'block-export-modal',
+                                'saveSvgAsPngHook.js'
                             );
                         }
                     }

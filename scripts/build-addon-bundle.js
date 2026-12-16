@@ -55,6 +55,7 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
             'react': {window: ['MKEBlockAddonHost', 'libs', 'React']},
             'prop-types': {window: ['MKEBlockAddonHost', 'libs', 'PropTypes']},
             'react-redux': {window: ['MKEBlockAddonHost', 'libs', 'reactReduxCompat']},
+            'react-intl': {window: ['MKEBlockAddonHost', 'libs', 'reactIntlCompat']},
             'openblock-vm': {window: ['MKEBlockAddonHost', 'libs', 'VM']},
             'electron': {window: ['MKEBlockAddonHost', 'libs', 'electronCompat']}
         },

@@ -1,42 +1,54 @@
-/**
- * Starter MKEBlock Addon bundle for `Khuuxuanngoc/myBlockAddon`.
- * Edit and compile this file using `npm run build:addon`, then push `dist-addon/`
- * (`addon-manifest.json` + `mkeblock-addons-renderer.js`) to your GitHub repo.
- *
- * @param {object} host - `window.MKEBlockAddonHost` provided by MKEBlock Desktop.
- */
-export const register = host => {
-    if (!host || !host.libs || !host.libs.React) {
-        return;
-    }
+import React, {useState} from 'react';
 
-    const {React} = host.libs;
+const QuickWorkspaceBar = ({vm}) => {
+    const [blockCount, setBlockCount] = useState(0);
 
-    /**
-     * Example lightweight badge rendered cleanly inside `WorkspaceOverlay` slot.
-     * @returns {React.Element} badge node.
-     */
-    const SampleAddonBadge = () => React.createElement(
-        'div',
-        {
-            style: {
+    const handleCountBlocks = () => {
+        const target = vm && vm.editingTarget;
+        const blocks = (target && target.blocks && target.blocks._blocks) || {};
+        setBlockCount(Object.keys(blocks).length);
+    };
+
+    return (
+        <div
+            style={{
                 position: 'fixed',
                 right: '14px',
-                bottom: '10px',
+                bottom: '12px',
                 zIndex: 4800,
-                background: 'rgba(15, 23, 42, 0.85)',
-                color: '#e2e8f0',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                fontSize: '11px',
-                fontWeight: 600,
-                pointerEvents: 'none'
-            }
-        },
-        'MKE Addon Live v1.0.1'
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                background: '#0f172a',
+                color: '#ffffff',
+                padding: '6px 12px',
+                borderRadius: '10px',
+                fontSize: '12px',
+                boxShadow: '0 6px 20px rgba(0,0,0,0.25)'
+            }}
+        >
+            <span>MKE Tools (v1.1.0)</span>
+            <button
+                style={{
+                    border: 0,
+                    background: '#22c55e',
+                    color: '#fff',
+                    borderRadius: '6px',
+                    padding: '4px 9px',
+                    cursor: 'pointer',
+                    fontWeight: 700
+                }}
+                type="button"
+                onClick={handleCountBlocks}
+            >
+                Dem khoi: {blockCount}
+            </button>
+        </div>
     );
+};
 
-    host.registerSlot('WorkspaceOverlay', SampleAddonBadge);
+export const register = host => {
+    host.registerSlot('WorkspaceOverlay', QuickWorkspaceBar);
 };
 
 export default register;

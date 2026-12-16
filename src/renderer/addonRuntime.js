@@ -169,13 +169,20 @@ const executeAddonBundleCode = async (code, manifest = null) => {
  */
 const initAddonHost = async (libs = {}) => {
     if (typeof window !== 'undefined') {
+        const mergedLibs = Object.assign({
+            React,
+            PropTypes,
+            ipcRenderer
+        }, libs);
+        mergedLibs.electronCompat = {ipcRenderer: mergedLibs.ipcRenderer};
+        mergedLibs.reactReduxCompat = {connect: mergedLibs.connect};
+        mergedLibs.reactIntlCompat = {
+            FormattedMessage: mergedLibs.FormattedMessage,
+            defineMessages: mergedLibs.defineMessages
+        };
         window.MKEBlockAddonHost = {
             apiVersion: 1,
-            libs: Object.assign({
-                React,
-                PropTypes,
-                ipcRenderer
-            }, libs),
+            libs: mergedLibs,
             slotNames: ADDON_SLOT_NAMES.slice(),
             registerSlot: registerSlotOverride,
             unregisterSlot: unregisterSlotOverride,

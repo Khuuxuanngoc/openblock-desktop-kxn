@@ -69,6 +69,17 @@ import {
     rollbackAddonBundle,
     setAddonsEnabled
 } from './addonManager';
+import {
+    addBoardManagerUrl,
+    getArduinoCoreStatus,
+    getBoardDetails,
+    installCore,
+    listCoreBoards,
+    removeBoardManagerUrl,
+    searchCores,
+    uninstallCore,
+    updateCoreIndex
+} from './arduinoCoreManager';
 import log from '../common/log.js';
 import {productName, version} from '../../package.json';
 
@@ -1301,3 +1312,94 @@ ipcMain.handle('addons:remove-registry', (event, registryUrl) => ({
     ok: true,
     config: removeAddonRegistryUrl(storage, registryUrl)
 }));
+
+const sendArduinoCoreProgress = (sender, action, payload) => {
+    try {
+        if (sender && !sender.isDestroyed()) {
+            sender.send('arduino-core:progress', Object.assign({action}, payload));
+        }
+    } catch (err) {
+        // Ignore progress emission if window already closed.
+    }
+};
+
+ipcMain.handle('arduino-core:get-status', async () => {
+    try {
+        return await getArduinoCoreStatus(storage);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:add-url', async (event, rawUrl) => {
+    try {
+        return await addBoardManagerUrl(storage, rawUrl);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:remove-url', async (event, rawUrl) => {
+    try {
+        return await removeBoardManagerUrl(storage, rawUrl);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:update-index', async event => {
+    try {
+        return await updateCoreIndex(storage, {
+            onOutput: chunk => sendArduinoCoreProgress(event.sender, 'update-index', chunk)
+        });
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:search', async (event, query, autoUpdateIndex = false) => {
+    try {
+        return await searchCores(storage, query, {
+            autoUpdateIndex: Boolean(autoUpdateIndex),
+            onOutput: chunk => sendArduinoCoreProgress(event.sender, 'search', chunk)
+        });
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:list-boards', async (event, filter) => {
+    try {
+        return await listCoreBoards(storage, filter);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:board-details', async (event, fqbn) => {
+    try {
+        return await getBoardDetails(storage, fqbn);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:install', async (event, coreId) => {
+    try {
+        return await installCore(storage, coreId, {
+            onOutput: chunk => sendArduinoCoreProgress(event.sender, 'install', chunk)
+        });
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:uninstall', async (event, coreId) => {
+    try {
+        return await uninstallCore(storage, coreId, {
+            onOutput: chunk => sendArduinoCoreProgress(event.sender, 'uninstall', chunk)
+        });
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});

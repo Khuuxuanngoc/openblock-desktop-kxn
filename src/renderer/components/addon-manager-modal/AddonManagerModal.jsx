@@ -249,6 +249,15 @@ class AddonManagerModal extends React.Component {
                             <span className={styles.badge}>
                                 Ctrl+Shift+Alt+A
                             </span>
+                            {this.props.onOpenCoreManager ? (
+                                <button
+                                    className={styles.secondaryBtn}
+                                    type="button"
+                                    onClick={this.props.onOpenCoreManager}
+                                >
+                                    Core Manager (Ctrl+Shift+Alt+C)
+                                </button>
+                            ) : null}
                         </div>
                         <button
                             aria-label="Close addon manager"
@@ -466,6 +475,7 @@ class AddonManagerModal extends React.Component {
 
 AddonManagerModal.propTypes = {
     onClose: PropTypes.func.isRequired,
+    onOpenCoreManager: PropTypes.func,
     visible: PropTypes.bool
 };
 

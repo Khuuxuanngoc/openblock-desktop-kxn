@@ -21,6 +21,7 @@ import {
     subscribeWorkspaceScope
 } from '../../uploadSpriteRuntime';
 import AddonManagerModal from '../addon-manager-modal/AddonManagerModal.jsx';
+import ArduinoCoreModal from '../arduino-core-modal/ArduinoCoreModal.jsx';
 import BlockExportModal from '../block-export-modal/BlockExportModal.jsx';
 import styles from './UploadSpriteGUI.css';
 
@@ -112,11 +113,14 @@ class UploadSpriteGUI extends React.Component {
             'handleSelectDeviceScope',
             'handleSelectStageScope',
             'handleKeyDown',
-            'handleCloseAddonManager'
+            'handleCloseAddonManager',
+            'handleOpenCoreManager',
+            'handleCloseCoreManager'
         ]);
         this.state = {
             workspaceScope: getWorkspaceScope(),
-            addonManagerOpen: false
+            addonManagerOpen: false,
+            coreManagerOpen: false
         };
     }
 
@@ -131,7 +135,8 @@ class UploadSpriteGUI extends React.Component {
             vm: this.props.vm,
             ipcRenderer,
             FormattedMessage,
-            defineMessages
+            defineMessages,
+            openCoreManager: this.handleOpenCoreManager
         });
     }
 
@@ -148,11 +153,23 @@ class UploadSpriteGUI extends React.Component {
             event.preventDefault();
             event.stopPropagation();
             this.setState(prev => ({addonManagerOpen: !prev.addonManagerOpen}));
+        } else if (isModifierMatch && event.code === 'KeyC') {
+            event.preventDefault();
+            event.stopPropagation();
+            this.setState(prev => ({coreManagerOpen: !prev.coreManagerOpen}));
         }
     }
 
     handleCloseAddonManager () {
         this.setState({addonManagerOpen: false});
+    }
+
+    handleOpenCoreManager () {
+        this.setState({coreManagerOpen: true});
+    }
+
+    handleCloseCoreManager () {
+        this.setState({coreManagerOpen: false});
     }
 
     handleScopeChange (workspaceScope) {
@@ -206,6 +223,11 @@ class UploadSpriteGUI extends React.Component {
                 <AddonManagerModal
                     visible={this.state.addonManagerOpen}
                     onClose={this.handleCloseAddonManager}
+                    onOpenCoreManager={this.handleOpenCoreManager}
+                />
+                <ArduinoCoreModal
+                    visible={this.state.coreManagerOpen}
+                    onClose={this.handleCloseCoreManager}
                 />
             </div>
         );

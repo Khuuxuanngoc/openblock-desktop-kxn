@@ -10,6 +10,7 @@ import {productName} from '../../package.json';
 
 import OpenBlockLink from 'openblock-link';
 import OpenblockResourceServer from 'openblock-resource';
+import {resolveArduinoConfigForFqbn} from './arduinoCoreManager';
 
 /**
  * Locate a bundled subfolder library matching a slash `#include` path (e.g. `MKL-S01/UltraSonicDistanceSensor.h`).
@@ -99,7 +100,9 @@ const patchOpenBlockLinkArduinoBuild = () => {
 
     ArduinoClass.prototype.__customExtLibPatched = true;
     const origBuild = ArduinoClass.prototype.build;
-    ArduinoClass.prototype.build = function (code) {
+    const origFlash = ArduinoClass.prototype.flash;
+
+    ArduinoClass.prototype.build = async function (code) {
         const cliPath = this._arduinoCliPath;
         if (cliPath && !fs.existsSync(cliPath) && !fs.existsSync(`${cliPath}.exe`)) {
             const msg = `Missing arduino-cli at "${cliPath}". ` +
@@ -111,8 +114,36 @@ const patchOpenBlockLinkArduinoBuild = () => {
         }
         const libs = (this._config && Array.isArray(this._config.library)) ? this._config.library : [];
         const preparedCode = prepareSketchCodeAndLibs(code, this._codeFolderPath, libs);
-        return origBuild.call(this, preparedCode);
+        const prevConfig = this._configFilePath;
+        const effectiveConfig = resolveArduinoConfigForFqbn(
+            this._config && this._config.fqbn,
+            prevConfig,
+            this._arduinoPath
+        );
+        this._configFilePath = effectiveConfig;
+        try {
+            return await origBuild.call(this, preparedCode);
+        } finally {
+            this._configFilePath = prevConfig;
+        }
     };
+
+    if (typeof origFlash === 'function') {
+        ArduinoClass.prototype.flash = async function (firmwarePath = null) {
+            const prevConfig = this._configFilePath;
+            const effectiveConfig = resolveArduinoConfigForFqbn(
+                this._config && this._config.fqbn,
+                prevConfig,
+                this._arduinoPath
+            );
+            this._configFilePath = effectiveConfig;
+            try {
+                return await origFlash.call(this, firmwarePath);
+            } finally {
+                this._configFilePath = prevConfig;
+            }
+        };
+    }
 };
 
 patchOpenBlockLinkArduinoBuild();

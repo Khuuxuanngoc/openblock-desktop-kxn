@@ -280,6 +280,33 @@ const initAddonHost = async (libs = {}) => {
             getMenuBarConfig,
             getLayoutConfig,
             getLayoutAddonStats,
+            openCoreManager: () => {
+                if (typeof mergedLibs.openCoreManager === 'function') {
+                    mergedLibs.openCoreManager();
+                    return true;
+                }
+                return false;
+            },
+            arduinoCore: {
+                getStatus: () => ipcRenderer.invoke('arduino-core:get-status'),
+                addUrl: url => ipcRenderer.invoke('arduino-core:add-url', url),
+                removeUrl: url => ipcRenderer.invoke('arduino-core:remove-url', url),
+                updateIndex: () => ipcRenderer.invoke('arduino-core:update-index'),
+                search: (query, autoUpdate = false) =>
+                    ipcRenderer.invoke('arduino-core:search', query, autoUpdate),
+                listBoards: filter => ipcRenderer.invoke('arduino-core:list-boards', filter),
+                boardDetails: fqbn => ipcRenderer.invoke('arduino-core:board-details', fqbn),
+                install: coreId => ipcRenderer.invoke('arduino-core:install', coreId),
+                uninstall: coreId => ipcRenderer.invoke('arduino-core:uninstall', coreId),
+                onProgress: listener => {
+                    if (typeof listener !== 'function') {
+                        return () => {};
+                    }
+                    const handler = (event, payload) => listener(payload);
+                    ipcRenderer.on('arduino-core:progress', handler);
+                    return () => ipcRenderer.removeListener('arduino-core:progress', handler);
+                }
+            },
             getSlot: getSlotOverride,
             listCommands: () => Array.from(registeredCommands.keys())
         };

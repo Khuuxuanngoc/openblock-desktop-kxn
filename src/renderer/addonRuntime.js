@@ -242,10 +242,11 @@ const createAddonSlotComponent = (slotName, FallbackComponent) => {
 
         componentDidMount () {
             this._unsubscribe = subscribeAddonHost(() => {
-                this.setState({
-                    overrideComponent: getSlotOverride(slotName),
-                    hasOverrideError: false
-                });
+                const nextOverride = getSlotOverride(slotName);
+                this.setState(prev => ({
+                    overrideComponent: nextOverride,
+                    hasOverrideError: nextOverride === prev.overrideComponent ? prev.hasOverrideError : false
+                }));
             });
         }
 

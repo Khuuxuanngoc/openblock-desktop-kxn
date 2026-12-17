@@ -385,7 +385,7 @@ const cacheTutorialAssets = async tutorials => {
                 cloned.img = localImg;
             }
         } else {
-            await cacheImageFields(cloned, ['img'], item.registryUrl);
+            await cacheImageFields([cloned], ['img'], 8000);
         }
 
         if (Array.isArray(item.steps)) {
@@ -399,7 +399,7 @@ const cacheTutorialAssets = async tutorials => {
                             nextStep.image = localStepImg;
                         }
                     } else {
-                        const dataUri = await downloadImageAsDataUri(nextStep.image, item.registryUrl);
+                        const dataUri = await downloadImageAsDataUri(nextStep.image, {timeoutMs: 8000});
                         if (dataUri) {
                             nextStep.image = dataUri;
                         }
@@ -422,11 +422,14 @@ const cacheTutorialAssets = async tutorials => {
 const getOnlineTutorialConfig = storage => {
     const saved = storage ? storage.get(STORE_KEY) : null;
     const resolved = resolveStoredRegistries(saved, DEFAULT_TUTORIALS_URL, DEFAULT_TUTORIALS_NAME);
+    const cachedCatalogs = (saved && saved.cachedCatalogs && typeof saved.cachedCatalogs === 'object') ?
+        saved.cachedCatalogs :
+        {};
     const result = {
         schemaVersion: STORE_SCHEMA_VERSION,
         registries: resolved.registries,
         activeRegistryUrl: resolved.activeRegistryUrl,
-        cached: (saved && saved.cached && typeof saved.cached === 'object') ? saved.cached : {}
+        cachedCatalogs
     };
     if (storage && (!saved || resolved.migrated)) {
         storage.set(STORE_KEY, result);
@@ -441,10 +444,18 @@ const getOnlineTutorialConfig = storage => {
  * @returns {object} saved configuration.
  */
 const saveOnlineTutorialConfig = (storage, config) => {
+    const saved = storage ? storage.get(STORE_KEY) : null;
+    const cachedCatalogs = (config && config.cachedCatalogs) ||
+        (saved && saved.cachedCatalogs) ||
+        {};
+    const payload = Object.assign({}, config, {
+        schemaVersion: STORE_SCHEMA_VERSION,
+        cachedCatalogs
+    });
     if (storage) {
-        storage.set(STORE_KEY, Object.assign({schemaVersion: STORE_SCHEMA_VERSION}, config));
+        storage.set(STORE_KEY, payload);
     }
-    return config;
+    return payload;
 };
 
 /**
@@ -518,12 +529,14 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
             });
         }
         config.activeRegistryUrl = resolvedUrl;
-        config.cached = buildUpdatedCatalogCache(
-            config.cached,
+        config.cachedCatalogs = buildUpdatedCatalogCache(
+            storage,
+            STORE_KEY,
             [targetInput, normalizedUrl, resolvedUrl],
             {
-                name: parsedCatalog.name,
-                tutorials: cachedTutorials
+                registryUrl: resolvedUrl,
+                registryName: parsedCatalog.name,
+                items: cachedTutorials
             }
         );
         saveOnlineTutorialConfig(storage, config);
@@ -539,13 +552,13 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
         };
     }
 
-    const cachedEntry = readCachedCatalog(config.cached, [targetInput, normalizedUrl, resolvedUrl]);
-    if (cachedEntry && Array.isArray(cachedEntry.tutorials)) {
+    const cachedEntry = readCachedCatalog(storage, STORE_KEY, [targetInput, normalizedUrl, resolvedUrl]);
+    if (cachedEntry && Array.isArray(cachedEntry.items)) {
         return {
             ok: true,
-            registryUrl: resolvedUrl,
-            registryName: cachedEntry.name || DEFAULT_TUTORIALS_NAME,
-            tutorials: cachedEntry.tutorials,
+            registryUrl: cachedEntry.registryUrl || resolvedUrl,
+            registryName: cachedEntry.registryName || DEFAULT_TUTORIALS_NAME,
+            tutorials: cachedEntry.items,
             config,
             offlineFallback: true,
             notInitialized: false,

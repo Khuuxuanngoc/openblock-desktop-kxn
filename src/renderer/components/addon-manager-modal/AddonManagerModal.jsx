@@ -339,6 +339,20 @@ class AddonManagerModal extends React.Component {
                                         </span>
                                     );
                                 })}
+                                <span
+                                    className={classNames(
+                                        styles.slotChip,
+                                        runtimeState.blockStats &&
+                                        (runtimeState.blockStats.patchedCount > 0 ||
+                                        runtimeState.blockStats.packCount > 0) ?
+                                            styles.slotChipActive :
+                                            null
+                                    )}
+                                >
+                                    Blocks: {runtimeState.blockStats ? runtimeState.blockStats.patchedCount : 0} patched
+                                    {' / '}
+                                    {runtimeState.blockStats ? runtimeState.blockStats.packCount : 0} packs
+                                </span>
                             </div>
                         </div>
 

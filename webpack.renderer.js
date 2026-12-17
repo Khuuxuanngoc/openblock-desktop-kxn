@@ -246,6 +246,21 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /make-toolbox-xml(\.js)?$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'addonToolboxHook.js'
+                            );
+                        }
+                    }
                 )
             ]
         }

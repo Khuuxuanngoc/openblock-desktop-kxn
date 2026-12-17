@@ -3,6 +3,17 @@ import PropTypes from 'prop-types';
 import React from 'react';
 
 import {
+    attachVmToBlocksBridge,
+    getBlockAddonStats,
+    getScratchBlocksInstance,
+    patchBlock,
+    patchGenerator,
+    refreshBlocksAndCode,
+    registerBlockPack,
+    registerToolboxModifier,
+    resetAllBlockOverrides
+} from './addonBlocksBridge';
+import {
     configureUploadBroadcast,
     resetUploadBroadcastOverrides
 } from './uploadModeBroadcast';
@@ -24,7 +35,8 @@ const hostRuntimeState = {
     initialized: false,
     loadedManifest: null,
     lastError: '',
-    registeredSlots: []
+    registeredSlots: [],
+    blockStats: {patchedCount: 0, packCount: 0, modifierCount: 0}
 };
 
 /**
@@ -32,6 +44,7 @@ const hostRuntimeState = {
  */
 const emitHostChanged = () => {
     hostRuntimeState.registeredSlots = Array.from(slotOverrides.keys());
+    hostRuntimeState.blockStats = getBlockAddonStats();
     const snapshot = Object.assign({}, hostRuntimeState);
     hostListeners.forEach(listener => {
         try {
@@ -93,6 +106,7 @@ const clearAllSlotOverrides = () => {
     slotOverrides.clear();
     registeredCommands.clear();
     resetUploadBroadcastOverrides();
+    resetAllBlockOverrides();
     hostRuntimeState.loadedManifest = null;
     hostRuntimeState.lastError = '';
     emitHostChanged();
@@ -186,6 +200,9 @@ const initAddonHost = async (libs = {}) => {
             FormattedMessage: mergedLibs.FormattedMessage,
             defineMessages: mergedLibs.defineMessages
         };
+        if (mergedLibs.vm) {
+            attachVmToBlocksBridge(mergedLibs.vm);
+        }
         window.MKEBlockAddonHost = {
             apiVersion: 1,
             libs: mergedLibs,
@@ -195,6 +212,33 @@ const initAddonHost = async (libs = {}) => {
             registerCommand,
             configureUploadBroadcast,
             resetUploadBroadcast: resetUploadBroadcastOverrides,
+            getScratchBlocks: getScratchBlocksInstance,
+            patchBlock: (blockType, patch) => {
+                patchBlock(blockType, patch);
+                emitHostChanged();
+            },
+            patchGenerator: (targetLang, patch) => {
+                patchGenerator(targetLang, patch);
+                emitHostChanged();
+            },
+            registerBlockPack: pack => {
+                registerBlockPack(pack);
+                emitHostChanged();
+            },
+            registerToolboxModifier: fn => {
+                const unsub = registerToolboxModifier(fn);
+                emitHostChanged();
+                return () => {
+                    unsub();
+                    emitHostChanged();
+                };
+            },
+            refreshBlocksAndCode,
+            resetAllBlockOverrides: () => {
+                resetAllBlockOverrides();
+                emitHostChanged();
+            },
+            getBlockAddonStats,
             getSlot: getSlotOverride,
             listCommands: () => Array.from(registeredCommands.keys())
         };

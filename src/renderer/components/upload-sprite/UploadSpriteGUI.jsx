@@ -51,6 +51,7 @@ class UploadSpriteGUI extends React.Component {
             PropTypes,
             connect,
             VM,
+            vm: this.props.vm,
             ipcRenderer,
             FormattedMessage,
             defineMessages

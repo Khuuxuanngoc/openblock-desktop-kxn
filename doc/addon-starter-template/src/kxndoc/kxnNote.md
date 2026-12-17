@@ -206,3 +206,53 @@ export const register = host => {
 ![GD_0003_001](GD_0003_001.png)
 ![GD_0003_002](GD_0003_002.png)
 </details>
+
+---
+
+## Giai đoạn 4 (KIỂM TRA AN TOÀN): Test ErrorBoundary chống sập App khi code OTA lỗi
+
+Thử cố ý viết lỗi trong WorkspaceOverlay (const Broken = () => { throw new Error('Test crash'); };) rồi build & nạp:
+
+Kết quả: Màn hình chính vẫn chạy bình thường (không trắng trang), khi mở Ctrl+Shift+Alt+A sẽ thấy khung đỏ báo: Runtime Fallback Notice: Slot "WorkspaceOverlay" override failed: Test crash
+
+### Bước 1: Mở & sửa file code mẫu Addon
+
+Mở file `doc/addon-starter-template/src/index.js`, xóa nội dung cũ và dán toàn bộ đoạn code cố ý gây lỗi dưới đây:
+
+```
+const BrokenOverlay = () => {
+    throw new Error('Test crash');
+};
+
+export const register = host => {
+    host.registerSlot('WorkspaceOverlay', BrokenOverlay);
+};
+
+export default register;
+```
+
+### Bước 2: Build gói Addon bị lỗi (v1.4.0)
+
+Chạy lệnh sau trong terminal (tại thư mục gốc `openblock-desktop-kxn`):
+
+```
+npm run build:addon -- --version=1.4.0 --notes="Test ErrorBoundary"
+```
+
+### Bước 3: Khởi động lại App & nạp thử bản 1.4.0
+
+Nếu đang mở App từ trước, hãy tắt app (`Ctrl + C` ở terminal cũ) rồi bật lại npm start để app chạy bản sửa `AddonSlotBoundary` mới nhất.
+Nhấn `Ctrl + Shift + Alt + A` mở MKEBlock Addon Loader.
+Nhấn `Test Local (.json / .js)` -> chọn file `dist-addon\addon-manifest`.json vừa build ở Bước 2.
+
+### Bước 4: Quan sát kết quả chứng minh an toàn
+
+App KHÔNG bị trắng màn hình hay treo: Toàn bộ workspace, kéo khối, chọn Board, Tutorials vẫn dùng bình thường.
+Ngay trong cửa sổ `Ctrl + Shift + Alt + A` (hoặc bấm `Ctrl + Shift + Alt + A` mở lại lần nữa sau khi đóng), bạn sẽ thấy khung cảnh báo màu đỏ hiện lên: `Runtime Fallback Notice: Slot "WorkspaceOverlay" override failed: Test crash` (Nghĩa là React ErrorBoundary đã tóm gọn lỗi trong `WorkspaceOverlay` và tự trả slot đó về trạng thái an toàn ban đầu).
+
+### Bước 5: Dọn sạch lại sau khi test xong
+
+Sau khi xác nhận xong Giai đoạn 4:
+
+Mở `Ctrl + Shift + Alt + A` -> bấm `Rollback Previous` (quay về `v1.3.0`) hoặc `Reset Built-in Only` để xóa bản test lỗi này.
+Nhớ trả lại nội dung bình thường cho `doc/addon-starter-template/src/index.js` để không bị quên code throw new Error cho các lần build sau.

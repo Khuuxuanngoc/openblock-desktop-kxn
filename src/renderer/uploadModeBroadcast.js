@@ -23,6 +23,24 @@ const UPLOAD_BROADCAST_ICON_SVG = [
 const UPLOAD_BROADCAST_ICON_URI =
     `data:image/svg+xml;base64,${Buffer.from(UPLOAD_BROADCAST_ICON_SVG, 'utf8').toString('base64')}`;
 
+const uploadBroadcastOverrides = {
+    baudrate: null,
+    colors: null,
+    messages: null,
+    runtimeCpp: null,
+    generators: null
+};
+let activeVmForUmb = null;
+
+const getEffectiveColors = () => {
+    const custom = uploadBroadcastOverrides.colors || {};
+    return {
+        color1: custom.color1 || '#4C97FF',
+        color2: custom.color2 || '#3373CC',
+        color3: custom.color3 || '#2E5EA8'
+    };
+};
+
 /**
  * Sanitize and encode an Upload Mode Broadcast message line ending with `\n`.
  * @param {string} message - message key.
@@ -72,24 +90,27 @@ const parseUmbLine = rawLine => {
 const getLocalizedCopy = locale => {
     const isVi = String(locale || '').toLowerCase()
         .startsWith('vi');
+    const custom = uploadBroadcastOverrides.messages || {};
+    const customVi = custom.vi || {};
+    const customEn = custom.en || {};
     if (isVi) {
-        return {
+        return Object.assign({
             name: 'Phát sóng Chế độ Nạp',
             description: 'Giao tiếp hai chiều dạng key-value giữa mạch phần cứng (Upload Mode) và Sprite qua Serial.',
             sendText: 'gửi tin nhắn chế độ nạp [MESSAGE]',
             sendWithValueText: 'gửi tin nhắn chế độ nạp [MESSAGE] với giá trị [VALUE]',
             whenReceiveText: 'khi nhận tin nhắn chế độ nạp [MESSAGE]',
             valueText: 'giá trị tin nhắn chế độ nạp'
-        };
+        }, customVi);
     }
-    return {
+    return Object.assign({
         name: 'Upload Mode Broadcast',
         description: 'Bidirectional key-value Serial communication between Upload-mode hardware and Sprites.',
         sendText: 'send upload mode message [MESSAGE]',
         sendWithValueText: 'send upload mode message [MESSAGE] with value [VALUE]',
         whenReceiveText: 'when receiving upload mode message [MESSAGE]',
         valueText: 'upload mode message value'
-    };
+    }, customEn);
 };
 
 const getStaticHatMessage = (blocksContainer, topBlockId) => {
@@ -273,13 +294,14 @@ class UploadModeBroadcastExtension {
      */
     getInfo () {
         const copy = getLocalizedCopy(this._getLocale());
+        const palette = getEffectiveColors();
         return [{
             id: UPLOAD_BROADCAST_EXTENSION_ID,
             name: copy.name,
             blockIconURI: UPLOAD_BROADCAST_ICON_URI,
-            color1: '#4C97FF',
-            color2: '#3373CC',
-            color3: '#2E5EA8',
+            color1: palette.color1,
+            color2: palette.color2,
+            color3: palette.color3,
             blocks: [
                 {
                     opcode: 'sendMessage',
@@ -489,6 +511,15 @@ const isNumericCppContext = block => {
 let activeDefaultBaudGetter = () => 115200;
 
 const getDefaultSerialBaud = workspace => {
+    if (uploadBroadcastOverrides.baudrate !== null && typeof uploadBroadcastOverrides.baudrate !== 'undefined') {
+        const customRaw = typeof uploadBroadcastOverrides.baudrate === 'function' ?
+            uploadBroadcastOverrides.baudrate(workspace) :
+            uploadBroadcastOverrides.baudrate;
+        const customNum = Number(customRaw);
+        if (Number.isFinite(customNum) && customNum > 0) {
+            return customNum;
+        }
+    }
     try {
         const blocks = workspace && typeof workspace.getAllBlocks === 'function' ? workspace.getAllBlocks() : [];
         const hasExplicitBegin = blocks.some(b => b.type === 'arduino_serial_serialBegin');
@@ -505,7 +536,8 @@ const getDefaultSerialBaud = workspace => {
 const ensureArduinoUmbRuntime = (Blockly, block) => {
     Blockly.Arduino.includes_.arduino = '#include <Arduino.h>';
     if (!Blockly.Arduino.definitions_.umb_runtime) {
-        Blockly.Arduino.definitions_.umb_runtime = ARDUINO_UMB_RUNTIME_CPP;
+        Blockly.Arduino.definitions_.umb_runtime =
+            uploadBroadcastOverrides.runtimeCpp || ARDUINO_UMB_RUNTIME_CPP;
         Blockly.Arduino._umbHandlers = [];
         Blockly.Arduino.customFunctions_.umb_dispatch =
             'void mkeUmbDispatch(const String& msg, const String& val) {\n  (void)msg;\n  (void)val;\n}\n';
@@ -518,12 +550,17 @@ const ensureArduinoUmbRuntime = (Blockly, block) => {
     }
 };
 
-const getDeviceToolboxXML = () => `
+const getDeviceToolboxXML = () => {
+    const palette = getEffectiveColors();
+    return `
 <category
     name="%{BKY_UPLOAD_MODE_BROADCAST_CATEGORY}"
     id="uploadModeBroadcast"
-    colour="#4C97FF"
-    secondaryColour="#3373CC">
+    colour="${palette.color1}"
+    secondaryColour="${palette.color2}">`;
+};
+
+const DEVICE_TOOLBOX_BODY_XML = `
     <block type="uploadModeBroadcast_send" id="uploadModeBroadcast_send">
         <value name="MESSAGE">
             <shadow type="text">
@@ -553,33 +590,37 @@ const getDeviceToolboxXML = () => `
     <block type="uploadModeBroadcast_value" id="uploadModeBroadcast_value"></block>
 </category>`;
 
+const buildDeviceToolboxXML = () => `${getDeviceToolboxXML()}${DEVICE_TOOLBOX_BODY_XML}`;
+
 const DEVICE_EXTENSION_REGISTER = {
     defineMessages: Blockly => {
+        const customMsgs = uploadBroadcastOverrides.messages || {};
         Object.assign(Blockly.ScratchMsgs.locales.en, {
             UPLOAD_MODE_BROADCAST_CATEGORY: 'Upload Mode Broadcast',
             UPLOAD_MODE_BROADCAST_SEND: 'send upload mode message %1',
             UPLOAD_MODE_BROADCAST_SEND_WITH_VALUE: 'send upload mode message %1 with value %2',
             UPLOAD_MODE_BROADCAST_WHEN_RECEIVED: 'when receiving upload mode message %1',
             UPLOAD_MODE_BROADCAST_VALUE: 'upload mode message value'
-        });
+        }, customMsgs.deviceEn || {});
         Object.assign(Blockly.ScratchMsgs.locales.vi || (Blockly.ScratchMsgs.locales.vi = {}), {
             UPLOAD_MODE_BROADCAST_CATEGORY: 'Phát sóng Chế độ Nạp',
             UPLOAD_MODE_BROADCAST_SEND: 'gửi tin nhắn chế độ nạp %1',
             UPLOAD_MODE_BROADCAST_SEND_WITH_VALUE: 'gửi tin nhắn chế độ nạp %1 với giá trị %2',
             UPLOAD_MODE_BROADCAST_WHEN_RECEIVED: 'khi nhận tin nhắn chế độ nạp %1',
             UPLOAD_MODE_BROADCAST_VALUE: 'giá trị tin nhắn chế độ nạp'
-        });
+        }, customMsgs.deviceVi || {});
         return Blockly;
     },
     defineBlocks: Blockly => {
+        const palette = getEffectiveColors();
         Blockly.Blocks.uploadModeBroadcast_send = {
             init: function () {
                 this.jsonInit({
                     message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_SEND,
                     args0: [{type: 'input_value', name: 'MESSAGE'}],
-                    colour: '#4C97FF',
-                    colourSecondary: '#3373CC',
-                    colourTertiary: '#2E5EA8',
+                    colour: palette.color1,
+                    colourSecondary: palette.color2,
+                    colourTertiary: palette.color3,
                     extensions: ['shape_statement']
                 });
             }
@@ -592,9 +633,9 @@ const DEVICE_EXTENSION_REGISTER = {
                         {type: 'input_value', name: 'MESSAGE'},
                         {type: 'input_value', name: 'VALUE'}
                     ],
-                    colour: '#4C97FF',
-                    colourSecondary: '#3373CC',
-                    colourTertiary: '#2E5EA8',
+                    colour: palette.color1,
+                    colourSecondary: palette.color2,
+                    colourTertiary: palette.color3,
                     extensions: ['shape_statement']
                 });
             }
@@ -604,9 +645,9 @@ const DEVICE_EXTENSION_REGISTER = {
                 this.jsonInit({
                     message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_WHEN_RECEIVED,
                     args0: [{type: 'input_value', name: 'MESSAGE'}],
-                    colour: '#4C97FF',
-                    colourSecondary: '#3373CC',
-                    colourTertiary: '#2E5EA8',
+                    colour: palette.color1,
+                    colourSecondary: palette.color2,
+                    colourTertiary: palette.color3,
                     extensions: ['shape_hat']
                 });
             }
@@ -615,9 +656,9 @@ const DEVICE_EXTENSION_REGISTER = {
             init: function () {
                 this.jsonInit({
                     message0: Blockly.Msg.UPLOAD_MODE_BROADCAST_VALUE,
-                    colour: '#4C97FF',
-                    colourSecondary: '#3373CC',
-                    colourTertiary: '#2E5EA8',
+                    colour: palette.color1,
+                    colourSecondary: palette.color2,
+                    colourTertiary: palette.color3,
                     extensions: ['output_string']
                 });
             }
@@ -625,19 +666,32 @@ const DEVICE_EXTENSION_REGISTER = {
         return Blockly;
     },
     defineGenerators: Blockly => {
+        const gens = uploadBroadcastOverrides.generators || {};
+        const customArduino = gens.arduino || {};
+        const customPython = gens.python || {};
+
         Blockly.Arduino.uploadModeBroadcast_send = block => {
             ensureArduinoUmbRuntime(Blockly, block);
+            if (typeof customArduino.send === 'function') {
+                return customArduino.send(block, Blockly);
+            }
             const msg = Blockly.Arduino.valueToCode(block, 'MESSAGE', Blockly.Arduino.ORDER_NONE) || '""';
             return `mkeUmbSend(String(${msg}));\n`;
         };
         Blockly.Arduino.uploadModeBroadcast_sendWithValue = block => {
             ensureArduinoUmbRuntime(Blockly, block);
+            if (typeof customArduino.sendWithValue === 'function') {
+                return customArduino.sendWithValue(block, Blockly);
+            }
             const msg = Blockly.Arduino.valueToCode(block, 'MESSAGE', Blockly.Arduino.ORDER_NONE) || '""';
             const val = Blockly.Arduino.valueToCode(block, 'VALUE', Blockly.Arduino.ORDER_NONE) || '""';
             return `mkeUmbSend(String(${msg}), String(${val}));\n`;
         };
         Blockly.Arduino.uploadModeBroadcast_whenReceived = block => {
             ensureArduinoUmbRuntime(Blockly, block);
+            if (typeof customArduino.whenReceived === 'function') {
+                return customArduino.whenReceived(block, Blockly);
+            }
             const msgExpr = Blockly.Arduino.valueToCode(block, 'MESSAGE', Blockly.Arduino.ORDER_NONE) || '""';
             const nextBlock = block.nextConnection && block.nextConnection.targetBlock();
             const rawBranch = nextBlock ? Blockly.Arduino.blockToCode(nextBlock) : '';
@@ -657,6 +711,9 @@ const DEVICE_EXTENSION_REGISTER = {
         };
         Blockly.Arduino.uploadModeBroadcast_value = block => {
             ensureArduinoUmbRuntime(Blockly, block);
+            if (typeof customArduino.value === 'function') {
+                return customArduino.value(block, Blockly);
+            }
             if (isNumericCppContext(block)) {
                 return ['_mkeUmbVal.toFloat()', Blockly.Arduino.ORDER_UNARY_POSTFIX];
             }
@@ -665,19 +722,81 @@ const DEVICE_EXTENSION_REGISTER = {
 
         if (Blockly.Python) {
             Blockly.Python.uploadModeBroadcast_send = block => {
+                if (typeof customPython.send === 'function') {
+                    return customPython.send(block, Blockly);
+                }
                 const msg = Blockly.Python.valueToCode(block, 'MESSAGE', Blockly.Python.ORDER_NONE) || '""';
                 return `print("@UMB:" + str(${msg}).replace("=", "_"))\n`;
             };
             Blockly.Python.uploadModeBroadcast_sendWithValue = block => {
+                if (typeof customPython.sendWithValue === 'function') {
+                    return customPython.sendWithValue(block, Blockly);
+                }
                 const msg = Blockly.Python.valueToCode(block, 'MESSAGE', Blockly.Python.ORDER_NONE) || '""';
                 const val = Blockly.Python.valueToCode(block, 'VALUE', Blockly.Python.ORDER_NONE) || '""';
                 return `print("@UMB:" + str(${msg}).replace("=", "_") + "=" + str(${val}))\n`;
             };
-            Blockly.Python.uploadModeBroadcast_whenReceived = () => '# Upload Mode Broadcast receive requires C++\n';
-            Blockly.Python.uploadModeBroadcast_value = () => ['""', Blockly.Python.ORDER_ATOMIC];
+            Blockly.Python.uploadModeBroadcast_whenReceived = block => {
+                if (typeof customPython.whenReceived === 'function') {
+                    return customPython.whenReceived(block, Blockly);
+                }
+                return '# Upload Mode Broadcast receive requires C++\n';
+            };
+            Blockly.Python.uploadModeBroadcast_value = block => {
+                if (typeof customPython.value === 'function') {
+                    return customPython.value(block, Blockly);
+                }
+                return ['""', Blockly.Python.ORDER_ATOMIC];
+            };
         }
         return Blockly;
     }
+};
+
+const refreshLiveUploadBroadcast = () => {
+    const vm = activeVmForUmb;
+    if (!vm || !vm.runtime) {
+        return;
+    }
+    if (vm.runtime.isDeviceExtensionLoaded(UPLOAD_BROADCAST_EXTENSION_ID)) {
+        vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, buildDeviceToolboxXML(), []);
+        vm.runtime.emit(vm.runtime.constructor.DEVICE_EXTENSION_ADDED, DEVICE_EXTENSION_REGISTER);
+    }
+    if (vm.extensionManager && typeof vm.extensionManager.refreshBlocks === 'function' &&
+        vm.runtime.getLoadedScratchExtension().includes(UPLOAD_BROADCAST_EXTENSION_ID)) {
+        vm.extensionManager.refreshBlocks();
+    }
+    vm.runtime.emit('CODE_NEED_UPDATE');
+};
+
+/**
+ * Configure live OTA overrides for Upload Mode Broadcast (`baudrate`, `colors`, `messages`,
+ * `runtimeCpp`, `generators`) and refresh active Device/Sprite toolboxes and C++ code editor.
+ * @param {object} [overrides] - partial override object `{baudrate, colors, messages, runtimeCpp, generators}`.
+ */
+const configureUploadBroadcast = (overrides = {}) => {
+    uploadBroadcastOverrides.baudrate = Object.prototype.hasOwnProperty.call(overrides, 'baudrate') ?
+        overrides.baudrate :
+        uploadBroadcastOverrides.baudrate;
+    uploadBroadcastOverrides.colors = overrides.colors ? Object.assign({}, overrides.colors) : null;
+    uploadBroadcastOverrides.messages = overrides.messages ? Object.assign({}, overrides.messages) : null;
+    uploadBroadcastOverrides.runtimeCpp = typeof overrides.runtimeCpp === 'string' ?
+        overrides.runtimeCpp :
+        null;
+    uploadBroadcastOverrides.generators = overrides.generators ? Object.assign({}, overrides.generators) : null;
+    refreshLiveUploadBroadcast();
+};
+
+/**
+ * Reset all Upload Mode Broadcast runtime overrides back to built-in app defaults.
+ */
+const resetUploadBroadcastOverrides = () => {
+    uploadBroadcastOverrides.baudrate = null;
+    uploadBroadcastOverrides.colors = null;
+    uploadBroadcastOverrides.messages = null;
+    uploadBroadcastOverrides.runtimeCpp = null;
+    uploadBroadcastOverrides.generators = null;
+    refreshLiveUploadBroadcast();
 };
 
 /**
@@ -688,6 +807,7 @@ const DEVICE_EXTENSION_REGISTER = {
  * @param {Function} [getDefaultBaud] - optional default Serial baudrate getter for auto `Serial.begin`.
  */
 const patchVmUploadModeBroadcast = (vm, getLocale = () => 'en', getDefaultBaud = () => 115200) => {
+    activeVmForUmb = vm;
     activeDefaultBaudGetter = typeof getDefaultBaud === 'function' ? getDefaultBaud : () => 115200;
     if (!vm || !vm.extensionManager || vm.extensionManager.__uploadBroadcastPatched) {
         return;
@@ -754,7 +874,7 @@ const patchVmUploadModeBroadcast = (vm, getLocale = () => 'en', getDefaultBaud =
     const origLoadDeviceExtension = extManager.loadDeviceExtension.bind(extManager);
     extManager.loadDeviceExtension = function (deviceExtensionId) {
         if (deviceExtensionId === UPLOAD_BROADCAST_EXTENSION_ID) {
-            vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, getDeviceToolboxXML(), []);
+            vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, buildDeviceToolboxXML(), []);
             vm.runtime.emit(vm.runtime.constructor.DEVICE_EXTENSION_ADDED, DEVICE_EXTENSION_REGISTER);
             return Promise.resolve();
         }
@@ -766,7 +886,9 @@ export {
     UPLOAD_BROADCAST_EXTENSION_ID,
     UPLOAD_BROADCAST_ICON_URI,
     UploadModeBroadcastExtension,
+    configureUploadBroadcast,
     encodeUmbLine,
     parseUmbLine,
-    patchVmUploadModeBroadcast
+    patchVmUploadModeBroadcast,
+    resetUploadBroadcastOverrides
 };

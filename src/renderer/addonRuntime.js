@@ -2,6 +2,11 @@ import {ipcRenderer} from 'electron';
 import PropTypes from 'prop-types';
 import React from 'react';
 
+import {
+    configureUploadBroadcast,
+    resetUploadBroadcastOverrides
+} from './uploadModeBroadcast';
+
 const ADDON_SLOT_NAMES = [
     'DeviceLibrary',
     'ExtensionLibrary',
@@ -87,6 +92,7 @@ const unregisterSlotOverride = slotName => {
 const clearAllSlotOverrides = () => {
     slotOverrides.clear();
     registeredCommands.clear();
+    resetUploadBroadcastOverrides();
     hostRuntimeState.loadedManifest = null;
     hostRuntimeState.lastError = '';
     emitHostChanged();
@@ -124,6 +130,8 @@ const executeAddonBundleCode = async (code, manifest = null) => {
     }
 
     clearAllSlotOverrides();
+    hostRuntimeState.loadedManifest = manifest;
+    hostRuntimeState.lastError = '';
     if (typeof window !== 'undefined') {
         window.__MKEBLOCK_ADDON_EXPORT__ = null;
     }
@@ -145,8 +153,6 @@ const executeAddonBundleCode = async (code, manifest = null) => {
             }
         }
 
-        hostRuntimeState.loadedManifest = manifest;
-        hostRuntimeState.lastError = '';
         emitHostChanged();
         await ipcRenderer.invoke('addons:confirm-healthy');
         return {ok: true};
@@ -187,6 +193,8 @@ const initAddonHost = async (libs = {}) => {
             registerSlot: registerSlotOverride,
             unregisterSlot: unregisterSlotOverride,
             registerCommand,
+            configureUploadBroadcast,
+            resetUploadBroadcast: resetUploadBroadcastOverrides,
             getSlot: getSlotOverride,
             listCommands: () => Array.from(registeredCommands.keys())
         };

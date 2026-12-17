@@ -256,3 +256,8 @@ Sau khi xác nhận xong Giai đoạn 4:
 
 Mở `Ctrl + Shift + Alt + A` -> bấm `Rollback Previous` (quay về `v1.3.0`) hoặc `Reset Built-in Only` để xóa bản test lỗi này.
 Nhớ trả lại nội dung bình thường cho `doc/addon-starter-template/src/index.js` để không bị quên code throw new Error cho các lần build sau.
+
+<details>
+
+![GD_0004_2](GD_0004_2.png)
+</details>

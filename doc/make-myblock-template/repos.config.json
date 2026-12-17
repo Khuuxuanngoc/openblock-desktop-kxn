@@ -1,0 +1,39 @@
+{
+  "repos": [
+    {
+      "dir": "myBlockAddon-src",
+      "url": "https://github.com/Khuuxuanngoc/myBlockAddon-src.git",
+      "branch": "main",
+      "visibility": "private",
+      "note": "Private source code for UI tools & OTA addon modules"
+    },
+    {
+      "dir": "myBlockAddon",
+      "url": "https://github.com/Khuuxuanngoc/myBlockAddon.git",
+      "branch": "main",
+      "visibility": "public",
+      "note": "Compiled OTA addon bundle (addon-manifest.json + JS) loaded by MKEBlock"
+    },
+    {
+      "dir": "myBlockBoard",
+      "url": "https://github.com/khuuxuanngoc/myBlockBoard.git",
+      "branch": "main",
+      "visibility": "public",
+      "note": "Remote boards.json catalog and board policy overrides"
+    },
+    {
+      "dir": "myBlockTutorial",
+      "url": "https://github.com/Khuuxuanngoc/myBlockTutorial.git",
+      "branch": "main",
+      "visibility": "public",
+      "note": "Remote tutorials.json, images, and .ob sample projects"
+    },
+    {
+      "dir": "mkeblock-extensions",
+      "url": "https://github.com/makereduvn/mkeblock-extensions.git",
+      "branch": "main",
+      "visibility": "public",
+      "note": "Official MakerEDU online extensions registry"
+    }
+  ]
+}

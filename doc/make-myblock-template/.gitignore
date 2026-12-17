@@ -1,0 +1,8 @@
+myBlockAddon-src/
+myBlockAddon/
+myBlockBoard/
+myBlockTutorial/
+mkeblock-extensions/
+node_modules/
+.DS_Store
+thumbs.db

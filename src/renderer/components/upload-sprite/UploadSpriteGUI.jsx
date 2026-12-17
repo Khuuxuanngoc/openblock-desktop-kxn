@@ -27,6 +27,83 @@ import styles from './UploadSpriteGUI.css';
 const EmptyOverlay = () => null;
 const WorkspaceOverlaySlot = createAddonSlotComponent('WorkspaceOverlay', EmptyOverlay);
 
+/**
+ * Built-in App shell rendered inside `AppLayout` OTA slot so addons can wrap or replace full layout safely.
+ * @param {object} props - `{guiProps, showUploadSwitcher, scope, deviceId, deviceName, vm, ...}`.
+ * @returns {React.Element} built-in desktop layout.
+ */
+const BuiltInAppLayout = ({
+    guiProps,
+    showUploadSwitcher,
+    scope,
+    deviceId,
+    deviceName,
+    onSelectDevice,
+    onSelectStage,
+    vm
+}) => (
+    <React.Fragment>
+        <OriginalGUIComponent {...guiProps} />
+        {showUploadSwitcher ? (
+            <div
+                className={styles.scopeSwitcher}
+                role="tablist"
+            >
+                <button
+                    aria-selected={scope === 'device'}
+                    className={classNames(
+                        styles.scopeButton,
+                        scope === 'device' ? styles.scopeButtonActive : null
+                    )}
+                    role="tab"
+                    title={deviceName || deviceId}
+                    type="button"
+                    onClick={onSelectDevice}
+                >
+                    {deviceName || (
+                        <FormattedMessage
+                            defaultMessage="Device"
+                            description="Switch to Upload-mode hardware blocks and C++ editor"
+                            id="gui.uploadSprite.deviceTab"
+                        />
+                    )}
+                </button>
+                <button
+                    aria-selected={scope === 'stage'}
+                    className={classNames(
+                        styles.scopeButton,
+                        scope === 'stage' ? styles.scopeButtonActive : null
+                    )}
+                    role="tab"
+                    type="button"
+                    onClick={onSelectStage}
+                >
+                    <FormattedMessage
+                        defaultMessage="Sprites"
+                        description="Switch to Stage and Sprites workspace in Upload mode"
+                        id="gui.uploadSprite.spritesTab"
+                    />
+                </button>
+            </div>
+        ) : null}
+        <BlockExportModal />
+        <WorkspaceOverlaySlot vm={vm} />
+    </React.Fragment>
+);
+
+BuiltInAppLayout.propTypes = {
+    deviceId: PropTypes.string,
+    deviceName: PropTypes.string,
+    guiProps: PropTypes.shape({}),
+    onSelectDevice: PropTypes.func,
+    onSelectStage: PropTypes.func,
+    scope: PropTypes.string,
+    showUploadSwitcher: PropTypes.bool,
+    vm: PropTypes.instanceOf(VM)
+};
+
+const AppLayoutSlot = createAddonSlotComponent('AppLayout', BuiltInAppLayout);
+
 class UploadSpriteGUI extends React.Component {
     constructor (props) {
         super(props);
@@ -109,55 +186,23 @@ class UploadSpriteGUI extends React.Component {
 
         return (
             <div className={styles.guiHost}>
-                <OriginalGUIComponent
-                    {...guiProps}
+                <AppLayoutSlot
+                    BuiltInAppLayout={BuiltInAppLayout}
+                    deviceId={deviceId}
+                    deviceName={deviceName}
+                    guiProps={Object.assign({}, guiProps, {
+                        isPlayerOnly,
+                        stageSizeMode
+                    })}
+                    hardwareRealtimeMode={hardwareRealtimeMode}
                     isPlayerOnly={isPlayerOnly}
+                    scope={scope}
+                    showUploadSwitcher={showUploadSwitcher}
                     stageSizeMode={stageSizeMode}
+                    vm={this.props.vm}
+                    onSelectDevice={this.handleSelectDeviceScope}
+                    onSelectStage={this.handleSelectStageScope}
                 />
-                {showUploadSwitcher ? (
-                    <div
-                        className={styles.scopeSwitcher}
-                        role="tablist"
-                    >
-                        <button
-                            aria-selected={scope === 'device'}
-                            className={classNames(
-                                styles.scopeButton,
-                                scope === 'device' ? styles.scopeButtonActive : null
-                            )}
-                            role="tab"
-                            title={deviceName || deviceId}
-                            type="button"
-                            onClick={this.handleSelectDeviceScope}
-                        >
-                            {deviceName || (
-                                <FormattedMessage
-                                    defaultMessage="Device"
-                                    description="Switch to Upload-mode hardware blocks and C++ editor"
-                                    id="gui.uploadSprite.deviceTab"
-                                />
-                            )}
-                        </button>
-                        <button
-                            aria-selected={scope === 'stage'}
-                            className={classNames(
-                                styles.scopeButton,
-                                scope === 'stage' ? styles.scopeButtonActive : null
-                            )}
-                            role="tab"
-                            type="button"
-                            onClick={this.handleSelectStageScope}
-                        >
-                            <FormattedMessage
-                                defaultMessage="Sprites"
-                                description="Switch to Stage and Sprites workspace in Upload mode"
-                                id="gui.uploadSprite.spritesTab"
-                            />
-                        </button>
-                    </div>
-                ) : null}
-                <BlockExportModal />
-                <WorkspaceOverlaySlot vm={this.props.vm} />
                 <AddonManagerModal
                     visible={this.state.addonManagerOpen}
                     onClose={this.handleCloseAddonManager}

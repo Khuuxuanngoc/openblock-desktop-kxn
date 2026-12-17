@@ -1,0 +1,47 @@
+.menuBarShell {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    background-color: hsla(215, 100%, 65%, 1);
+}
+
+.menuBarMain {
+    flex: 1;
+    min-width: 0;
+}
+
+.tailActions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px 0 4px;
+    flex-shrink: 0;
+}
+
+.extraButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.extraButton:hover {
+    background: rgba(255, 255, 255, 0.28);
+}
+
+.extraButtonIcon {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+}

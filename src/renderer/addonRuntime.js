@@ -14,6 +14,16 @@ import {
     resetAllBlockOverrides
 } from './addonBlocksBridge';
 import {
+    configureLayout,
+    configureMenuBar,
+    getLayoutAddonStats,
+    getLayoutConfig,
+    getMenuBarConfig,
+    injectStyle,
+    removeStyle,
+    resetAllLayoutOverrides
+} from './addonLayoutBridge';
+import {
     configureUploadBroadcast,
     resetUploadBroadcastOverrides
 } from './uploadModeBroadcast';
@@ -24,7 +34,10 @@ const ADDON_SLOT_NAMES = [
     'TipsLibrary',
     'Cards',
     'BlockExportModal',
-    'WorkspaceOverlay'
+    'WorkspaceOverlay',
+    'MenuBar',
+    'MenuBarTail',
+    'AppLayout'
 ];
 
 const slotOverrides = new Map();
@@ -36,7 +49,8 @@ const hostRuntimeState = {
     loadedManifest: null,
     lastError: '',
     registeredSlots: [],
-    blockStats: {patchedCount: 0, packCount: 0, modifierCount: 0}
+    blockStats: {patchedCount: 0, packCount: 0, modifierCount: 0},
+    layoutStats: {styleCount: 0, extraButtonCount: 0, hasMenuBarConfig: false, hasLayoutConfig: false}
 };
 
 /**
@@ -45,6 +59,7 @@ const hostRuntimeState = {
 const emitHostChanged = () => {
     hostRuntimeState.registeredSlots = Array.from(slotOverrides.keys());
     hostRuntimeState.blockStats = getBlockAddonStats();
+    hostRuntimeState.layoutStats = getLayoutAddonStats();
     const snapshot = Object.assign({}, hostRuntimeState);
     hostListeners.forEach(listener => {
         try {
@@ -107,6 +122,7 @@ const clearAllSlotOverrides = () => {
     registeredCommands.clear();
     resetUploadBroadcastOverrides();
     resetAllBlockOverrides();
+    resetAllLayoutOverrides();
     hostRuntimeState.loadedManifest = null;
     hostRuntimeState.lastError = '';
     emitHostChanged();
@@ -239,6 +255,31 @@ const initAddonHost = async (libs = {}) => {
                 emitHostChanged();
             },
             getBlockAddonStats,
+            configureMenuBar: config => {
+                configureMenuBar(config);
+                emitHostChanged();
+            },
+            configureLayout: config => {
+                configureLayout(config);
+                emitHostChanged();
+            },
+            injectStyle: (id, cssText) => {
+                const ok = injectStyle(id, cssText);
+                emitHostChanged();
+                return ok;
+            },
+            removeStyle: id => {
+                const ok = removeStyle(id);
+                emitHostChanged();
+                return ok;
+            },
+            resetAllLayoutOverrides: () => {
+                resetAllLayoutOverrides();
+                emitHostChanged();
+            },
+            getMenuBarConfig,
+            getLayoutConfig,
+            getLayoutAddonStats,
             getSlot: getSlotOverride,
             listCommands: () => Array.from(registeredCommands.keys())
         };

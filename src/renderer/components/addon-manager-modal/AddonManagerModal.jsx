@@ -353,6 +353,22 @@ class AddonManagerModal extends React.Component {
                                     {' / '}
                                     {runtimeState.blockStats ? runtimeState.blockStats.packCount : 0} packs
                                 </span>
+                                <span
+                                    className={classNames(
+                                        styles.slotChip,
+                                        runtimeState.layoutStats &&
+                                        (runtimeState.layoutStats.styleCount > 0 ||
+                                        runtimeState.layoutStats.extraButtonCount > 0 ||
+                                        runtimeState.layoutStats.hasMenuBarConfig ||
+                                        runtimeState.layoutStats.hasLayoutConfig) ?
+                                            styles.slotChipActive :
+                                            null
+                                    )}
+                                >
+                                    Layout: {runtimeState.layoutStats ? runtimeState.layoutStats.styleCount : 0} styles
+                                    {' / '}
+                                    {runtimeState.layoutStats ? runtimeState.layoutStats.extraButtonCount : 0} btns
+                                </span>
                             </div>
                         </div>
 

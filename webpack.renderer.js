@@ -261,6 +261,23 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /menu-bar\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiComponents = /[\\/]openblock-gui[\\/]src[\\/]components[\\/]gui$/.test(ctx);
+                        if (isGuiComponents && resource.request === '../menu-bar/menu-bar.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-menu-bar',
+                                'CustomMenuBar.jsx'
+                            );
+                        }
+                    }
                 )
             ]
         }

@@ -21,7 +21,6 @@ import {
 import {
     openLoadingProject,
     closeLoadingProject,
-    openTelemetryModal,
     openUpdateModal
 } from 'openblock-gui/src/reducers/modals';
 import {setUpdate} from 'openblock-gui/src/reducers/update';
@@ -44,6 +43,8 @@ import {
     patchVmUploadSpriteRuntime
 } from './uploadSpriteRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
+import {setActiveProjectFile} from './projectFileBridge';
+import {patchVmBuiltinBugfixes} from './vmBugfixes';
 import menuLogo from '../icon/MKEBlockMenuLogo.svg';
 
 /**
@@ -62,6 +63,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 'handleStorageInit',
                 'handleUpdateProjectTitle'
             ]);
+            patchVmBuiltinBugfixes(this.props.vm);
             patchVmExtensionManager(this.props.vm);
             patchVmCustomExtensions(this.props.vm, () => this.props.locale);
             patchVmUploadModeBroadcast(this.props.vm, () => this.props.locale, getActiveDeviceDefaultBaud);
@@ -87,6 +89,15 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                         this.props.onLoadingCompleted();
                         ipcRenderer.send('loading-completed');
                         this.props.onLoadedProject(this.props.loadingState, true);
+                        ipcRenderer.invoke('project-file:get-initial-meta').then(meta => {
+                            if (meta && meta.filePath) {
+                                setActiveProjectFile(meta);
+                                if (meta.title) {
+                                    this.handleUpdateProjectTitle(meta.title);
+                                }
+                            }
+                        })
+                            .catch(() => {});
                     },
                     e => {
                         this.props.onLoadingCompleted();
@@ -204,6 +215,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 logo={menuLogo}
                 onClickAbout={[
                     {
+                        id: 'about',
                         title: (<FormattedMessage
                             defaultMessage="About"
                             description="Menu bar item for about"
@@ -212,6 +224,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                         onClick: () => this.handleClickAbout()
                     },
                     {
+                        id: 'license',
                         title: (<FormattedMessage
                             defaultMessage="License"
                             description="Menu bar item for license"
@@ -220,20 +233,13 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                         onClick: () => this.handleClickLicense()
                     },
                     {
+                        id: 'privacyPolicy',
                         title: (<FormattedMessage
                             defaultMessage="Privacy policy"
                             description="Menu bar item for privacy policy"
                             id="gui.menuBar.privacyPolicy"
                         />),
                         onClick: () => showPrivacyPolicy()
-                    },
-                    {
-                        title: (<FormattedMessage
-                            defaultMessage="Data settings"
-                            description="Menu bar item for data settings"
-                            id="gui.menuBar.dataSettings"
-                        />),
-                        onClick: () => this.props.onTelemetrySettingsClicked()
                     }
                 ]}
                 onClickLogo={this.handleClickLogo}
@@ -263,7 +269,6 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         onLoadingCompleted: PropTypes.func,
         onLoadingStarted: PropTypes.func,
         onRequestNewProject: PropTypes.func,
-        onTelemetrySettingsClicked: PropTypes.func,
         onSetDeviceData: PropTypes.func.isRequired,
         onSetUpdate: PropTypes.func,
         // using PropTypes.instanceOf(VM) here will cause prop type warnings due to VM mismatch
@@ -301,8 +306,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         onSetUpdate: arg => {
             dispatch(setUpdate(arg));
             dispatch(openUpdateModal());
-        },
-        onTelemetrySettingsClicked: () => dispatch(openTelemetryModal())
+        }
     });
 
     return connect(mapStateToProps, mapDispatchToProps)(ScratchDesktopGUIComponent);

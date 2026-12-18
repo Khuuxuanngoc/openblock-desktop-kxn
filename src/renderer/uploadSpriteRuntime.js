@@ -7,6 +7,8 @@ const state = {
     lastStageTargetId: null,
     activeDeviceBaudRate: 115200,
     pendingDeviceTargetPromise: null,
+    pendingVisibleSpritePromise: null,
+    loadingProjectDepth: 0,
     listeners: new Set()
 };
 
@@ -105,10 +107,7 @@ const DEVICE_OPCODE_PREFIXES = [
     'raspberryPiPico_',
     'event_whenarduinobegin',
     'event_whenmicrobitbegin',
-    'event_whenesp32begin',
-    'uploadModeBroadcast_send',
-    'uploadModeBroadcast_whenReceived',
-    'uploadModeBroadcast_value'
+    'event_whenesp32begin'
 ];
 
 const targetHasDeviceBlocks = target => {
@@ -131,7 +130,7 @@ const targetHasAnyBlocks = target => {
  * @returns {Promise<?object>} resolved device target.
  */
 const ensureDeviceTarget = vm => {
-    if (!vm || !vm.runtime) {
+    if (!vm || !vm.runtime || state.loadingProjectDepth > 0) {
         return Promise.resolve(null);
     }
     const existing = findDeviceTarget(vm);
@@ -201,17 +200,24 @@ const ensureDeviceTarget = vm => {
  * @returns {Promise<?object>} created sprite target or null.
  */
 const ensureVisibleSpriteIfEmpty = vm => {
-    if (!vm || !vm.runtime) {
+    if (!vm || !vm.runtime || state.loadingProjectDepth > 0) {
         return Promise.resolve(null);
     }
     const visibleSprites = vm.runtime.targets.filter(target => !target.isStage && !isDeviceTarget(target));
     if (visibleSprites.length > 0) {
         return Promise.resolve(visibleSprites[0]);
     }
+    if (state.pendingVisibleSpritePromise) {
+        return state.pendingVisibleSpritePromise;
+    }
     const defaultSpriteJson = emptySprite('Sprite1', 'pop', 'costume1');
-    return vm.addSprite(JSON.stringify(defaultSpriteJson))
+    state.pendingVisibleSpritePromise = vm.addSprite(JSON.stringify(defaultSpriteJson))
         .then(() => findStageOrSpriteTarget(vm))
-        .catch(() => null);
+        .catch(() => null)
+        .finally(() => {
+            state.pendingVisibleSpritePromise = null;
+        });
+    return state.pendingVisibleSpritePromise;
 };
 
 /**
@@ -224,7 +230,7 @@ const setWorkspaceScope = (nextScope, vm) => {
     const hasChanged = state.workspaceScope !== cleanScope;
     state.workspaceScope = cleanScope;
 
-    if (vm && vm.runtime) {
+    if (vm && vm.runtime && state.loadingProjectDepth === 0) {
         if (cleanScope === 'device') {
             if (vm.editingTarget && !isDeviceTarget(vm.editingTarget)) {
                 state.lastStageTargetId = vm.editingTarget.id;
@@ -374,7 +380,26 @@ const patchVmUploadSpriteRuntime = vm => {
         };
     }
 
+    if (typeof vm.loadProject === 'function' && !vm.__uploadSpriteLoadWrapped) {
+        vm.__uploadSpriteLoadWrapped = true;
+        const origLoadProject = vm.loadProject.bind(vm);
+        vm.loadProject = function (input) {
+            state.loadingProjectDepth += 1;
+            return Promise.resolve(origLoadProject(input)).finally(() => {
+                state.loadingProjectDepth = Math.max(0, state.loadingProjectDepth - 1);
+                if (state.loadingProjectDepth === 0) {
+                    const hasDevice = Boolean(runtime.getDevice && runtime.getDevice().deviceId);
+                    const nextScope = (!runtime.isRealtimeMode() && hasDevice) ? 'device' : 'stage';
+                    setWorkspaceScope(nextScope, vm);
+                }
+            });
+        };
+    }
+
     runtime.on('PROGRAM_MODE_UPDATE', data => {
+        if (state.loadingProjectDepth > 0) {
+            return;
+        }
         const hasDevice = Boolean(runtime.getDevice && runtime.getDevice().deviceId);
         if (data && data.isRealtimeMode === false && hasDevice) {
             setWorkspaceScope('device', vm);
@@ -384,6 +409,9 @@ const patchVmUploadSpriteRuntime = vm => {
     });
 
     runtime.on('SCRATCH_EXTENSION_REMOVED', extensionInfo => {
+        if (state.loadingProjectDepth > 0) {
+            return;
+        }
         if (extensionInfo && extensionInfo.deviceId) {
             setWorkspaceScope('stage', vm);
         }

@@ -61,7 +61,7 @@ const DEFAULT_BOARD_POLICY = {
     settings: {
         hideDefaultBoards: false,
         visibleDefaultBoards: [],
-        allowUserCustomBoards: true,
+        allowUserCustomBoards: false,
         allowedUserBaseBoards: null
     },
     overrides: {}

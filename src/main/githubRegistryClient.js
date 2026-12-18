@@ -47,7 +47,7 @@ const requestBuffer = (targetUrl, options = {}) => new Promise((resolve, reject)
         hostname: parsed.hostname,
         path: `${parsed.pathname}${parsed.search}`,
         headers: Object.assign({
-            'User-Agent': 'OpenBlockDesktop-Manager/1.0',
+            'User-Agent': 'MKEBlockDesktop-Manager/1.0',
             'Accept': '*/*',
             'Cache-Control': 'no-cache',
             'Pragma': 'no-cache'

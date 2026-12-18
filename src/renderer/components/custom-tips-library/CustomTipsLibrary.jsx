@@ -14,6 +14,7 @@ import {activateDeck} from 'openblock-gui/src/reducers/cards';
 import {closeTipsLibrary} from 'openblock-gui/src/reducers/modals';
 import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
 
+import {createTimestampHex} from '../../../common/hexId';
 import {createAddonSlotComponent} from '../../addonRuntime';
 import {
     loadSampleProjectIntoVm,
@@ -234,8 +235,12 @@ class CustomTipsLibrary extends React.PureComponent {
         if (!this.state.sampleManifest) {
             return;
         }
+        const uniqueTemplate = String(this.state.sampleManifest).replace(
+            /"id"\s*:\s*"[^"]+"/,
+            `"id": "mke_tutorial_${createTimestampHex()}"`
+        );
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(this.state.sampleManifest);
+            navigator.clipboard.writeText(uniqueTemplate);
         }
         this.setState({copiedTemplate: true});
         setTimeout(() => {

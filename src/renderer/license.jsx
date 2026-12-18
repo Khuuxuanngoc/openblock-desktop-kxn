@@ -7,6 +7,11 @@ import classNames from 'classnames';
 // Insert new copyright information at the head of the array to add a new copyright notice
 const copyrightInformations = [
     {
+        id: 'MakerEDU.vn',
+        link: 'https://makeredu.vn/',
+        license: 'MKEBlock'
+    },
+    {
         id: 'OpenBlock.cc',
         link: 'https://www.openblock.cc/',
         license: 'MIT'
@@ -19,6 +24,19 @@ const copyrightInformations = [
 ];
 
 const licenseContent = {
+    'MKEBlock': (
+        <div className={styles.licenseContent}>
+            <p>
+                MKEBlock Desktop, Board/Extension/Tutorial Managers, and MakerEDU hardware integrations
+                are maintained by MakerEDU.vn (https://makeredu.vn/).
+            </p>
+            <p>
+                MKEBlock is built upon the open-source OpenBlock Desktop / GUI project (MIT License)
+                and the Scratch graphical programming environment (BSD-3-Clause License), whose full
+                license notices are preserved in the following tabs.
+            </p>
+        </div>
+    ),
     'MIT': (
         <div className={styles.licenseContent}>
             <p>

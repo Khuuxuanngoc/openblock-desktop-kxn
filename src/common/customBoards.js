@@ -461,6 +461,12 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     if (fqbn) {
         normalized.fqbn = typeof fqbn === 'object' ? Object.assign({}, fqbn) : fqbn;
     }
+    if (typeof rawConfig.corePackageUrl === 'string' && rawConfig.corePackageUrl.trim()) {
+        normalized.corePackageUrl = rawConfig.corePackageUrl.trim();
+    }
+    if (typeof rawConfig.coreId === 'string' && rawConfig.coreId.trim()) {
+        normalized.coreId = rawConfig.coreId.trim();
+    }
     if (esp32S3Options) {
         normalized.esp32S3Options = esp32S3Options;
     }
@@ -536,6 +542,12 @@ const toSerializableBoardConfig = board => {
     }
     if (normalized.fqbn) {
         out.fqbn = normalized.fqbn;
+    }
+    if (normalized.corePackageUrl) {
+        out.corePackageUrl = normalized.corePackageUrl;
+    }
+    if (normalized.coreId) {
+        out.coreId = normalized.coreId;
     }
     if (normalized.firmware) {
         out.firmware = normalized.firmware;
@@ -621,7 +633,7 @@ const applyBoardOverride = (board, override) => {
     if (override.connectionSmallIconURL) {
         merged.connectionSmallIconURL = override.connectionSmallIconURL;
     }
-    ['learnMore', 'helpLink'].forEach(field => {
+    ['learnMore', 'helpLink', 'corePackageUrl', 'coreId'].forEach(field => {
         if (typeof override[field] === 'string') {
             merged[field] = override[field].trim();
         }

@@ -278,6 +278,113 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /titled-hoc\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers && resource.request === '../lib/titled-hoc.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'customTitledHoc.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /sb-file-uploader-hoc\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers && resource.request === '../lib/sb-file-uploader-hoc.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'CustomSBFileUploaderHOC.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /sb3-downloader\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isMenuBar = /[\\/]openblock-gui[\\/]src[\\/]components[\\/]menu-bar$/.test(ctx);
+                        if (isMenuBar && resource.request === '../../containers/sb3-downloader.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'CustomSB3Downloader.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /update-modal\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers && resource.request === '../components/update-modal/update-modal.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-update-modal',
+                                'CustomUpdateModal.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /^openblock-l10n$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isOpenblockGui = /[\\/]openblock-gui[\\/]src([\\/]|$)/.test(ctx);
+                        if (isOpenblockGui) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'customLocales.js'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /^openblock-l10n[\\/]locales[\\/]editor-msgs$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isOpenblockGui = /[\\/]openblock-gui[\\/]src([\\/]|$)/.test(ctx);
+                        if (isOpenblockGui) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'customEditorMsgs.js'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /detect-locale(\.js)?$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiLib = /[\\/]openblock-gui[\\/]src[\\/]lib$/.test(ctx);
+                        if (isGuiLib) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'customDetectLocale.js'
+                            );
+                        }
+                    }
                 )
             ]
         }

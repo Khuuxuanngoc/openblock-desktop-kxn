@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const Terser = require('terser');
 const webpack = require('webpack');
 
 const parseCliArgs = argv => {
@@ -30,6 +31,10 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
     const addonVersion = options.version || '1.0.0';
     const minAppVersion = options.minAppVersion || '2.6.0';
     const maxAppVersion = options.maxAppVersion || '2.99.99';
+    const shouldMinify = options.minify === true ||
+        String(options.minify).toLowerCase() === 'true' ||
+        options.release === true ||
+        String(options.release).toLowerCase() === 'true';
 
     if (!fs.existsSync(entryPath)) {
         reject(new Error(`Addon entry file not found: ${entryPath}`));
@@ -41,6 +46,7 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
     const compiler = webpack({
         mode: 'production',
         entry: entryPath,
+        devtool: false,
         optimization: {
             minimize: false
         },
@@ -86,7 +92,7 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
         }
     });
 
-    compiler.run((err, stats) => {
+    compiler.run(async (err, stats) => {
         if (err) {
             reject(err);
             return;
@@ -98,6 +104,26 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
         }
 
         const bundlePath = path.join(outDir, bundleFilename);
+        if (shouldMinify) {
+            try {
+                const rawCode = fs.readFileSync(bundlePath, 'utf8');
+                const minRes = await Promise.resolve(Terser.minify(rawCode, {
+                    compress: true,
+                    mangle: true,
+                    output: {comments: false}
+                }));
+                if (minRes && minRes.error) {
+                    reject(minRes.error);
+                    return;
+                }
+                if (minRes && typeof minRes.code === 'string') {
+                    fs.writeFileSync(bundlePath, minRes.code, 'utf8');
+                }
+            } catch (minErr) {
+                reject(minErr);
+                return;
+            }
+        }
         const bundleBuffer = fs.readFileSync(bundlePath);
         const sha256 = crypto
             .createHash('sha256')

@@ -67,10 +67,14 @@ import {
     installAddonUpdate,
     removeAddonRegistryUrl,
     rollbackAddonBundle,
-    setAddonsEnabled
+    setAddonsEnabled,
+    syncAddonSilent
 } from './addonManager';
+import {startAddonAutoSync} from './addonAutoSync';
 import {
     addBoardManagerUrl,
+    checkFqbnCoreAvailability,
+    ensureBoardCoreInstalled,
     getArduinoCoreStatus,
     getBoardDetails,
     installCore,
@@ -101,7 +105,36 @@ const rebrandMessages = rawLocales => Object.keys(rawLocales).reduce((acc, local
     return acc;
 }, {});
 
-formatMessage.setup({translations: rebrandMessages(locales)});
+const LOCALE_STORAGE_KEY = 'mkeblock.locale';
+
+const desktopTranslations = rebrandMessages(locales);
+desktopTranslations.vi = Object.assign({}, desktopTranslations.en || {}, {
+    'index.cameraPermissionDeniedMessage': 'Quyền sử dụng camera đã bị từ chối. MKEBlock sẽ không thể chụp ảnh hoặc dùng khối cảm biến video.', // eslint-disable-line max-len
+    'index.cameraPermissionDeniedTitle': 'Từ chối quyền Camera',
+    'index.connectionTimeOut': 'Kết nối quá hạn, vui lòng kiểm tra mạng và thử lại.',
+    'index.continueMainUpdate': 'Tiếp tục kiểm tra cập nhật',
+    'index.failedLoadProject': 'Không thể mở dự án từ tệp:',
+    'index.internetDisconnectedError': 'Mất kết nối Internet, vui lòng kiểm tra mạng và thử lại.',
+    'index.leave': 'Rời đi',
+    'index.microphonePermissionDeniedMessage': 'Quyền sử dụng micro đã bị từ chối. MKEBlock sẽ không thể ghi âm hoặc đo độ ồn.', // eslint-disable-line max-len
+    'index.microphonePermissionDeniedTitle': 'Từ chối quyền Micro',
+    'index.openDownloadLink': 'Mở trang tải về',
+    'index.permissionDeniedInstructions': 'Để thay đổi quyền cho MKEBlock, hãy kiểm tra cài đặt hệ thống và khởi động lại MKEBlock.', // eslint-disable-line max-len
+    'index.permissionDeniedMessage': 'Một quyền truy cập đã bị từ chối.',
+    'index.permissionDeniedTitle': 'Bị từ chối quyền',
+    'index.questionLeave': `Rời khỏi ${productName}?`,
+    'index.questionLeaveDetail': 'Mọi thay đổi chưa lưu sẽ bị mất.',
+    'index.saveFailed': 'Lưu thất bại:',
+    'index.saveFailedTitle': 'Lưu dự án thất bại',
+    'index.stay': 'Ở lại',
+    'index.systemRestartRequired': 'Cài đặt hoàn tất, vui lòng khởi động lại máy tính.'
+});
+
+const savedInitialLocale = String(storage.get(LOCALE_STORAGE_KEY, 'en') || 'en').toLowerCase();
+formatMessage.setup({
+    translations: desktopTranslations,
+    locale: desktopTranslations[savedInitialLocale] ? savedInitialLocale : 'en'
+});
 
 // suppress deprecation warning; this will be the default in Electron 9
 app.allowRendererProcessReuse = true;
@@ -522,6 +555,9 @@ const createMainWindow = () => {
         }
     });
 
+    let addonAutoSyncStarted = false;
+    let stopAddonAutoSync = null;
+
     ipcMain.on('loading-completed', () => {
         if (!storage.has('userId')) {
             storage.set('userId', uuidv4());
@@ -532,6 +568,23 @@ const createMainWindow = () => {
         webContents.send('setPlatform', process.platform);
 
         update.checkUpdateAtStartup();
+
+        if (!addonAutoSyncStarted) {
+            addonAutoSyncStarted = true;
+            stopAddonAutoSync = startAddonAutoSync({
+                storage,
+                appVersion: version,
+                isDevelopment,
+                getMainWindow: () => _windows.main
+            });
+        }
+    });
+
+    window.on('closed', () => {
+        if (stopAddonAutoSync) {
+            stopAddonAutoSync();
+            stopAddonAutoSync = null;
+        }
     });
 
     ipcMain.on('reqeustCheckUpdate', () => {
@@ -677,12 +730,22 @@ ipcMain.on('open-privacy-policy-window', () => {
     _windows.privacy.show();
 });
 
+ipcMain.on('get-saved-locale', event => {
+    const saved = String(storage.get(LOCALE_STORAGE_KEY, 'en') || 'en').toLowerCase();
+    event.returnValue = saved || 'en';
+});
+
 ipcMain.on('set-locale', (event, arg) => {
-    formatMessage.setup({locale: arg});
+    const cleanLocale = String(arg || 'en').trim()
+        .toLowerCase() || 'en';
+    storage.set(LOCALE_STORAGE_KEY, cleanLocale);
+    formatMessage.setup({locale: desktopTranslations[cleanLocale] ? cleanLocale : 'en'});
 });
 
 
 // start loading initial project data before the GUI needs it so the load seems faster
+let initialProjectFilePath = '';
+
 const initialProjectDataPromise = (async () => {
     if (argv._.length === 0) {
         // no command line argument means no initial project data
@@ -694,6 +757,7 @@ const initialProjectDataPromise = (async () => {
     const projectPath = argv._[argv._.length - 1];
     try {
         const projectData = await promisify(fs.readFile)(projectPath, null);
+        initialProjectFilePath = path.resolve(projectPath);
         return projectData;
     } catch (e) {
         dialog.showMessageBox(_windows.main, {
@@ -711,6 +775,167 @@ const initialProjectDataPromise = (async () => {
 })(); // IIFE
 
 ipcMain.handle('get-initial-project-data', () => initialProjectDataPromise);
+
+ipcMain.handle('project-file:get-initial-meta', () => {
+    if (!initialProjectFilePath) {
+        return {filePath: '', title: ''};
+    }
+    const ext = path.extname(initialProjectFilePath);
+    return {
+        filePath: initialProjectFilePath,
+        title: path.basename(initialProjectFilePath, ext)
+    };
+});
+
+const LAST_PROJECT_DIR_KEY = 'mkeblock.lastProjectDir';
+
+const getDefaultProjectsDir = () => path.join(app.getPath('documents'), productName);
+
+const resolveProjectsDialogDir = async () => {
+    const fallbackDir = getDefaultProjectsDir();
+    await fs.ensureDir(fallbackDir);
+    const saved = String(storage.get(LAST_PROJECT_DIR_KEY) || '').trim();
+    if (saved && (await fs.pathExists(saved))) {
+        return saved;
+    }
+    return fallbackDir;
+};
+
+const sanitizeProjectFileTitle = rawTitle => {
+    const stripped = String(rawTitle || '')
+        .replace(/\.(mkeb|ob|sb3|sb2|sb)$/i, '')
+        .replace(/[<>:"/\\|?*]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return (stripped || `${productName} Project`).slice(0, 100);
+};
+
+ipcMain.handle('project-file:pick-open', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const defaultPath = await resolveProjectsDialogDir();
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: `Open ${productName} Project`,
+            defaultPath,
+            filters: [
+                {name: `${productName} Project`, extensions: ['mkeb', 'ob', 'sb', 'sb2', 'sb3']},
+                {name: 'All Files', extensions: ['*']}
+            ],
+            properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        const filePath = path.resolve(picked.filePaths[0]);
+        const data = await fs.readFile(filePath);
+        storage.set(LAST_PROJECT_DIR_KEY, path.dirname(filePath));
+        const ext = path.extname(filePath);
+        const title = path.basename(filePath, ext);
+        return {
+            ok: true,
+            canceled: false,
+            filePath,
+            fileName: path.basename(filePath),
+            title,
+            data: Uint8Array.from(data)
+        };
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
+
+ipcMain.handle('project-file:save', async (event, payload = {}) => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const cleanTitle = sanitizeProjectFileTitle(payload.projectTitle);
+        const dataBuf = Buffer.from(payload.data || []);
+        const existingPath = payload.currentFilePath ? path.resolve(String(payload.currentFilePath)) : '';
+        const forceSaveAs = Boolean(payload.forceSaveAs);
+
+        if (!forceSaveAs && existingPath) {
+            const existingDir = path.dirname(existingPath);
+            const rawExt = path.extname(existingPath).toLowerCase();
+            const directExt = rawExt === '.ob' ? '.ob' : '.mkeb';
+            const targetPath = path.join(existingDir, `${cleanTitle}${directExt}`);
+            await fs.ensureDir(existingDir);
+
+            let shouldUseSaveAs = false;
+            if (targetPath !== existingPath && (await fs.pathExists(targetPath))) {
+                const choice = dialog.showMessageBoxSync(parentWindow, {
+                    type: 'question',
+                    title: productName,
+                    message: `File "${path.basename(targetPath)}" đã tồn tại trong thư mục này.`,
+                    detail: 'Bạn muốn ghi đè và đổi tên file hiện tại, hay chọn nơi lưu mới?',
+                    buttons: ['Ghi đè & Đổi tên', 'Lưu thành file khác...', 'Hủy'],
+                    defaultId: 0,
+                    cancelId: 2
+                });
+                if (choice === 2) {
+                    return {ok: false, canceled: true};
+                }
+                if (choice === 1) {
+                    shouldUseSaveAs = true;
+                }
+            }
+
+            if (!shouldUseSaveAs) {
+                await fs.writeFile(targetPath, dataBuf);
+                let renamedFrom = '';
+                if (targetPath !== existingPath && (await fs.pathExists(existingPath))) {
+                    await fs.unlink(existingPath);
+                    renamedFrom = existingPath;
+                }
+                storage.set(LAST_PROJECT_DIR_KEY, existingDir);
+                if (_windows.main && !_windows.main.isDestroyed()) {
+                    _windows.main.webContents.send('setTitleFromSave', {title: cleanTitle});
+                }
+                return {
+                    ok: true,
+                    canceled: false,
+                    savedDirect: true,
+                    renamedFrom,
+                    filePath: targetPath,
+                    fileName: path.basename(targetPath),
+                    title: cleanTitle
+                };
+            }
+        }
+
+        const baseDir = existingPath ? path.dirname(existingPath) : await resolveProjectsDialogDir();
+        await fs.ensureDir(baseDir);
+        const picked = await dialog.showSaveDialog(parentWindow, {
+            title: `Save ${productName} Project`,
+            defaultPath: path.join(baseDir, `${cleanTitle}.mkeb`),
+            filters: [
+                {name: `${productName} Project`, extensions: ['mkeb']},
+                {name: 'Legacy OpenBlock Project', extensions: ['ob']}
+            ]
+        });
+        if (picked.canceled || !picked.filePath) {
+            return {ok: false, canceled: true};
+        }
+        let chosenPath = path.resolve(picked.filePath);
+        if (!path.extname(chosenPath)) {
+            chosenPath = `${chosenPath}.mkeb`;
+        }
+        await fs.writeFile(chosenPath, dataBuf);
+        storage.set(LAST_PROJECT_DIR_KEY, path.dirname(chosenPath));
+        const savedTitle = path.basename(chosenPath, path.extname(chosenPath));
+        if (_windows.main && !_windows.main.isDestroyed()) {
+            _windows.main.webContents.send('setTitleFromSave', {title: savedTitle});
+        }
+        return {
+            ok: true,
+            canceled: false,
+            savedDirect: false,
+            filePath: chosenPath,
+            fileName: path.basename(chosenPath),
+            title: savedTitle
+        };
+    } catch (err) {
+        return {ok: false, canceled: false, error: err.message};
+    }
+});
 
 const sanitizeBoardBuyUrls = boards => {
     const officialMap = getOfficialBoardBuyUrls(storage);
@@ -914,9 +1139,9 @@ ipcMain.handle('custom-extensions:delete', (event, extensionId, locale) => {
 ipcMain.handle('custom-extensions:import-file', async (event, locale) => {
     try {
         const result = await dialog.showOpenDialog(_windows.main, {
-            title: 'Import OpenBlock / mBlock Extension (.zip, .mext, or index.js)',
+            title: 'Import MKEBlock / mBlock Extension (.zip, .mext, or index.js)',
             filters: [
-                {name: 'OpenBlock / mBlock Extension', extensions: ['zip', 'mext', 'js']},
+                {name: 'MKEBlock / mBlock Extension', extensions: ['zip', 'mext', 'js']},
                 {name: 'mBlock Extension (.mext)', extensions: ['mext']},
                 {name: 'Zip Archives', extensions: ['zip']},
                 {name: 'All Files', extensions: ['*']}
@@ -947,7 +1172,7 @@ ipcMain.handle('custom-extensions:import-file', async (event, locale) => {
 ipcMain.handle('custom-extensions:import-folder', async (event, locale) => {
     try {
         const result = await dialog.showOpenDialog(_windows.main, {
-            title: 'Select OpenBlock Extension Folder',
+            title: 'Select MKEBlock Extension Folder',
             properties: ['openDirectory']
         });
         if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
@@ -1313,6 +1538,119 @@ ipcMain.handle('addons:remove-registry', (event, registryUrl) => ({
     config: removeAddonRegistryUrl(storage, registryUrl)
 }));
 
+ipcMain.handle('addons:sync-silent', async () => {
+    try {
+        const res = await syncAddonSilent(storage, version);
+        if (res && res.ok && res.updated && res.code && _windows.main && !_windows.main.isDestroyed()) {
+            _windows.main.webContents.send('addons:hot-updated', {
+                manifest: res.manifest || null,
+                code: res.code,
+                source: 'manual-sync'
+            });
+        }
+        return res;
+    } catch (err) {
+        return {ok: false, updated: false, error: err.message};
+    }
+});
+
+ipcMain.handle('app:open-external', async (event, rawUrl) => {
+    try {
+        const parsed = new URL(String(rawUrl || '').trim());
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return {ok: false, error: 'Only http/https URLs are allowed.'};
+        }
+        await shell.openExternal(parsed.toString());
+        return {ok: true};
+    } catch (err) {
+        return {ok: false, error: err.message || 'Invalid URL'};
+    }
+});
+
+ipcMain.handle('app:open-data-folder', async (event, target = 'userData') => {
+    try {
+        let dirPath = app.getPath('userData');
+        if (target === 'extensions') {
+            dirPath = getCustomExtensionsDir();
+        } else if (target === 'boards') {
+            dirPath = getCustomBoardsDir();
+        }
+        await fs.ensureDir(dirPath);
+        const openResult = await shell.openPath(dirPath);
+        if (openResult) {
+            return {ok: false, error: openResult, path: dirPath};
+        }
+        return {ok: true, path: dirPath};
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('app:show-message-box', async (event, options = {}) => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const allowedTypes = ['none', 'info', 'error', 'question', 'warning'];
+        const dialogType = allowedTypes.includes(options.type) ? options.type : 'info';
+        const buttons = Array.isArray(options.buttons) && options.buttons.length > 0 ?
+            options.buttons.map(b => String(b)) :
+            ['OK'];
+        const msgOptions = {
+            type: dialogType,
+            title: String(options.title || productName),
+            message: String(options.message || ''),
+            buttons: buttons,
+            defaultId: Number.isInteger(options.defaultId) ? options.defaultId : 0
+        };
+        if (options.detail) {
+            msgOptions.detail = String(options.detail);
+        }
+        const res = await dialog.showMessageBox(parentWindow, msgOptions);
+        return {ok: true, response: res.response};
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('app:get-system-summary', async () => {
+    try {
+        const [addonStatus, coreStatus] = await Promise.all([
+            getAddonStatus(storage, version).catch(() => null),
+            getArduinoCoreStatus().catch(() => null)
+        ]);
+        const installedCores = coreStatus && Array.isArray(coreStatus.installedCores) ?
+            coreStatus.installedCores :
+            [];
+        return {
+            ok: true,
+            productName: productName,
+            appVersion: version,
+            platform: process.platform,
+            arch: process.arch,
+            electronVersion: process.versions.electron,
+            userDataPath: app.getPath('userData'),
+            extensionsDir: getCustomExtensionsDir(),
+            boardsDir: getCustomBoardsDir(),
+            addon: addonStatus && addonStatus.active ? {
+                active: true,
+                name: addonStatus.active.name,
+                version: addonStatus.active.version,
+                addonId: addonStatus.active.addonId,
+                sha256: addonStatus.active.sha256 || ''
+            } : {active: false},
+            core: {
+                installedCount: installedCores.length,
+                installedCores: installedCores.map(c => ({
+                    id: c.id || c.ID || '',
+                    installed: c.installed || c.Installed || '',
+                    name: c.name || c.Name || ''
+                }))
+            }
+        };
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
 const sendArduinoCoreProgress = (sender, action, payload) => {
     try {
         if (sender && !sender.isDestroyed()) {
@@ -1379,6 +1717,24 @@ ipcMain.handle('arduino-core:list-boards', async (event, filter) => {
 ipcMain.handle('arduino-core:board-details', async (event, fqbn) => {
     try {
         return await getBoardDetails(storage, fqbn);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:check-fqbn', (event, fqbn, explicitCoreId = '') => {
+    try {
+        return Object.assign({ok: true}, checkFqbnCoreAvailability(storage, fqbn, explicitCoreId));
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('arduino-core:ensure-board-core', async (event, descriptor) => {
+    try {
+        return await ensureBoardCoreInstalled(storage, descriptor || {}, {
+            onOutput: chunk => sendArduinoCoreProgress(event.sender, 'ensure-core', chunk)
+        });
     } catch (err) {
         return {ok: false, error: err.message};
     }

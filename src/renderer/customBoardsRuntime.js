@@ -25,7 +25,7 @@ const DEFAULT_POLICY = {
     settings: {
         hideDefaultBoards: false,
         visibleDefaultBoards: [],
-        allowUserCustomBoards: true,
+        allowUserCustomBoards: false,
         allowedUserBaseBoards: null
     },
     overrides: {}
@@ -34,7 +34,113 @@ const DEFAULT_POLICY = {
 let cachedUserCustomBoards = [];
 let cachedConfigDir = '';
 let cachedBoardPolicy = DEFAULT_POLICY;
+let addonBoardPolicy = null;
 let hasLoadedUserBoards = false;
+const boardPolicyListeners = new Set();
+
+const getEffectiveBoardPolicy = () => {
+    if (!addonBoardPolicy) {
+        return cachedBoardPolicy;
+    }
+    const baseSettings = (cachedBoardPolicy && cachedBoardPolicy.settings) || DEFAULT_POLICY.settings;
+    const addonSettings = (addonBoardPolicy && addonBoardPolicy.settings) || {};
+    const mergedOverrides = Object.assign(
+        {},
+        (cachedBoardPolicy && cachedBoardPolicy.overrides) || {},
+        (addonBoardPolicy && addonBoardPolicy.overrides) || {}
+    );
+    const addonBoards = Array.isArray(addonBoardPolicy.addonBoards) ? addonBoardPolicy.addonBoards : [];
+    return {
+        settings: Object.assign({}, baseSettings, addonSettings),
+        overrides: mergedOverrides,
+        addonBoards
+    };
+};
+
+const emitBoardPolicyChanged = () => {
+    const effective = getEffectiveBoardPolicy();
+    boardPolicyListeners.forEach(fn => {
+        try {
+            fn(effective);
+        } catch (err) {
+            // Keep notifying other subscribers cleanly.
+        }
+    });
+};
+
+/**
+ * Subscribe to effective board policy updates (for example when `myBlockAddon` configures board visibility).
+ * @param {Function} listener - callback receiving merged board policy.
+ * @returns {Function} unsubscribe function.
+ */
+const subscribeBoardPolicy = listener => {
+    if (typeof listener !== 'function') {
+        return () => {};
+    }
+    boardPolicyListeners.add(listener);
+    return () => boardPolicyListeners.delete(listener);
+};
+
+/**
+ * Set board visibility & override policy directly from `myBlockAddon`.
+ * Automatically cleared on `Reset Built-in Only`.
+ * @param {object} rawPolicy - board visibility & override policy options (`settings`, `overrides`, `addonBoards`).
+ */
+const setAddonBoardPolicy = (rawPolicy = {}) => {
+    if (!rawPolicy || typeof rawPolicy !== 'object') {
+        return;
+    }
+    const flatSettings = {};
+    ['hideDefaultBoards', 'visibleDefaultBoards', 'allowUserCustomBoards', 'allowedUserBaseBoards']
+        .forEach(key => {
+            if (Object.prototype.hasOwnProperty.call(rawPolicy, key)) {
+                flatSettings[key] = rawPolicy[key];
+            }
+        });
+    const mergedRawSettings = Object.assign({}, flatSettings, rawPolicy.settings || {});
+    const normalizedSettings = {};
+    if (Object.prototype.hasOwnProperty.call(mergedRawSettings, 'hideDefaultBoards')) {
+        normalizedSettings.hideDefaultBoards = Boolean(mergedRawSettings.hideDefaultBoards);
+    }
+    if (Array.isArray(mergedRawSettings.visibleDefaultBoards)) {
+        normalizedSettings.visibleDefaultBoards = mergedRawSettings.visibleDefaultBoards.slice();
+    }
+    if (Object.prototype.hasOwnProperty.call(mergedRawSettings, 'allowUserCustomBoards')) {
+        normalizedSettings.allowUserCustomBoards = mergedRawSettings.allowUserCustomBoards !== false;
+    }
+    if (Array.isArray(mergedRawSettings.allowedUserBaseBoards)) {
+        normalizedSettings.allowedUserBaseBoards = mergedRawSettings.allowedUserBaseBoards.length > 0 ?
+            mergedRawSettings.allowedUserBaseBoards.slice() :
+            null;
+    }
+
+    const addonBoards = Array.isArray(rawPolicy.addonBoards) ?
+        rawPolicy.addonBoards.map(raw => {
+            try {
+                return normalizeCustomBoardConfig(raw, {isBuiltIn: false});
+            } catch (err) {
+                return null;
+            }
+        }).filter(Boolean) :
+        [];
+
+    addonBoardPolicy = {
+        settings: normalizedSettings,
+        overrides: Object.assign({}, rawPolicy.overrides || {}),
+        addonBoards
+    };
+    emitBoardPolicyChanged();
+};
+
+/**
+ * Clear Addon-supplied board policy and restore default `boards.json` policy cleanly.
+ */
+const clearAddonBoardPolicy = () => {
+    if (addonBoardPolicy !== null) {
+        addonBoardPolicy = null;
+        emitBoardPolicyChanged();
+    }
+};
 
 /**
  * Normalize a board policy object safely.
@@ -98,7 +204,7 @@ const refreshUserCustomBoards = async () => {
     return {
         boards: cachedUserCustomBoards,
         configDir: cachedConfigDir,
-        policy: cachedBoardPolicy
+        policy: getEffectiveBoardPolicy()
     };
 };
 
@@ -116,25 +222,32 @@ const syncOnlineBoardPolicy = async () => {
             cachedUserCustomBoards = res.boards;
             hasLoadedUserBoards = true;
         }
-        return res || {ok: false, policy: cachedBoardPolicy, boards: cachedUserCustomBoards};
+        emitBoardPolicyChanged();
+        return res || {ok: false, policy: getEffectiveBoardPolicy(), boards: cachedUserCustomBoards};
     } catch (_) {
-        return {ok: false, policy: cachedBoardPolicy, boards: cachedUserCustomBoards};
+        return {ok: false, policy: getEffectiveBoardPolicy(), boards: cachedUserCustomBoards};
     }
 };
 
 /**
- * Get all custom boards (built-in MakerEdu boards + user-added/online-installed boards) with policy overrides applied.
+ * Get all custom boards (built-in MakerEdu boards + user-added/online/addon boards) with policy overrides applied.
  * @param {object} [policy] - optional policy override.
  * @returns {Array.<object>} combined custom board list.
  */
-const getAllCustomBoards = (policy = cachedBoardPolicy) => {
+const getAllCustomBoards = (policy = getEffectiveBoardPolicy()) => {
     const overrides = (policy && policy.overrides) || {};
+    const addonBoards = (policy && Array.isArray(policy.addonBoards)) ? policy.addonBoards : [];
     const byId = new Map();
     BUILTIN_CUSTOM_BOARDS.forEach(board => {
         byId.set(board.deviceId, applyBoardOverride(board, findBoardOverride(board, overrides)));
     });
     cachedUserCustomBoards.forEach(board => {
         if (!byId.has(board.deviceId)) {
+            byId.set(board.deviceId, applyBoardOverride(board, findBoardOverride(board, overrides)));
+        }
+    });
+    addonBoards.forEach(board => {
+        if (board && board.deviceId) {
             byId.set(board.deviceId, applyBoardOverride(board, findBoardOverride(board, overrides)));
         }
     });
@@ -148,14 +261,14 @@ const getAllCustomBoards = (policy = cachedBoardPolicy) => {
 const getCachedUserCustomBoardsInfo = () => ({
     boards: cachedUserCustomBoards.slice(),
     configDir: cachedConfigDir,
-    policy: cachedBoardPolicy
+    policy: getEffectiveBoardPolicy()
 });
 
 /**
- * Get active cached board policy (`settings` + `overrides`).
- * @returns {{settings: object, overrides: object}} cached policy.
+ * Get active effective board policy (`settings` + `overrides` + `addonBoards`).
+ * @returns {{settings: object, overrides: object}} effective policy.
  */
-const getCachedBoardPolicy = () => cachedBoardPolicy;
+const getCachedBoardPolicy = () => getEffectiveBoardPolicy();
 
 /**
  * Merge external devices (from openblock-resource) with custom boards and enforce `hideDefaultBoards` / `overrides`.
@@ -206,15 +319,26 @@ const mergeExternalAndCustomDevices = (externalDevices, customBoards, policy = c
  * @param {object} [policy] - active board policy.
  * @returns {Array.<object>} final device library list.
  */
-const applyPolicyToDeviceLibraryList = (renderedList, policy = cachedBoardPolicy) => {
+const applyPolicyToDeviceLibraryList = (renderedList, policy = getEffectiveBoardPolicy()) => {
     if (!Array.isArray(renderedList)) {
         return renderedList;
     }
+    const settings = (policy && policy.settings) || DEFAULT_POLICY.settings;
     const overrides = (policy && policy.overrides) || {};
-    return renderedList.map(dev => {
+    const visibleDefaults = new Set(Array.isArray(settings.visibleDefaultBoards) ? settings.visibleDefaultBoards : []);
+    const merged = renderedList.map(dev => {
         const ov = findBoardOverride(dev, overrides);
         return ov ? applyBoardOverride(dev, ov) : dev;
     });
+
+    if (settings.hideDefaultBoards) {
+        return merged.filter(dev =>
+            dev &&
+            dev.hide !== true &&
+            (dev.isCustomBoard || visibleDefaults.has(dev.deviceId))
+        );
+    }
+    return merged.filter(dev => dev && dev.hide !== true);
 };
 
 /**
@@ -277,11 +401,14 @@ const patchVmExtensionManager = vm => {
     extensionManager.getDeviceList = () => Promise.all([
         origGetDeviceList(),
         refreshUserCustomBoards()
-    ]).then(([externalDevices]) => mergeExternalAndCustomDevices(
-        externalDevices,
-        getAllCustomBoards(cachedBoardPolicy),
-        cachedBoardPolicy
-    ));
+    ]).then(([externalDevices]) => {
+        const activePolicy = getEffectiveBoardPolicy();
+        return mergeExternalAndCustomDevices(
+            externalDevices,
+            getAllCustomBoards(activePolicy),
+            activePolicy
+        );
+    });
 
     extensionManager.loadDeviceURL = async device => {
         if (!device || device.deviceId === 'null') {
@@ -292,8 +419,9 @@ const patchVmExtensionManager = vm => {
             await refreshUserCustomBoards();
         }
 
-        const overrides = (cachedBoardPolicy && cachedBoardPolicy.overrides) || {};
-        const customBoard = getAllCustomBoards(cachedBoardPolicy).find(item => item.deviceId === device.deviceId);
+        const activePolicy = getEffectiveBoardPolicy();
+        const overrides = (activePolicy && activePolicy.overrides) || {};
+        const customBoard = getAllCustomBoards(activePolicy).find(item => item.deviceId === device.deviceId);
         let resolvedDevice = device;
 
         if (customBoard) {
@@ -322,10 +450,13 @@ const patchVmExtensionManager = vm => {
 export {
     BUILTIN_CUSTOM_BOARDS,
     applyPolicyToDeviceLibraryList,
+    clearAddonBoardPolicy,
     getAllCustomBoards,
     getCachedBoardPolicy,
     getCachedUserCustomBoardsInfo,
     patchVmExtensionManager,
     refreshUserCustomBoards,
+    setAddonBoardPolicy,
+    subscribeBoardPolicy,
     syncOnlineBoardPolicy
 };

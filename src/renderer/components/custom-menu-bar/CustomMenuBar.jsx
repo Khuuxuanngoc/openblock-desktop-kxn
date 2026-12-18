@@ -1,8 +1,12 @@
+import {ipcRenderer} from 'electron';
 import classNames from 'classnames';
 import PropTypes from 'prop-types';
 import React from 'react';
+import {connect} from 'react-redux';
 
 import OriginalMenuBar from 'openblock-gui/src/components/menu-bar/menu-bar.jsx';
+import ProjectTitleInput from 'openblock-gui/src/components/menu-bar/project-title-input.jsx';
+import CustomSB3Downloader from '../../CustomSB3Downloader.jsx';
 import {
     getMenuBarConfig,
     subscribeLayoutBridge
@@ -12,24 +16,43 @@ import {
     getAddonHostRuntimeState,
     subscribeAddonHost
 } from '../../addonRuntime';
+import {
+    getActiveProjectFile,
+    subscribeActiveProjectFile,
+    subscribeSaveNotice,
+    triggerDirectSaveProject,
+    triggerSaveAsProject
+} from '../../projectFileBridge';
 import styles from './CustomMenuBar.css';
 
 const EmptyTail = () => null;
 const MenuBarTailSlot = createAddonSlotComponent('MenuBarTail', EmptyTail);
 
+const resolveLocalizedLabel = (value, locale = 'en') => {
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (value && typeof value === 'object' && !React.isValidElement(value)) {
+        const cleanLocale = String(locale || 'en').toLowerCase();
+        const shortLocale = cleanLocale.split('-')[0];
+        return value[locale] || value[cleanLocale] || value[shortLocale] || value.en || Object.values(value)[0] || '';
+    }
+    return '';
+};
+
 const ITEM_MATCHERS = {
-    language: '[class*="languageIcon"]',
-    wiki: '[class*="wikiIcon"]',
-    tutorials: '[class*="helpIcon"]',
+    language: '[class*="language-icon"], [class*="languageIcon"]',
+    wiki: '[class*="wiki-icon"], [class*="wikiIcon"]',
+    tutorials: '[class*="help-icon"], [class*="helpIcon"]',
     screenshot: 'img[alt="Screenshot"]',
     uploadFirmware: 'img[alt="UploadFirmware"]',
-    programMode: '[class*="programModeGroup"]',
-    settings: '[class*="settingIcon"]',
-    save: '[class*="saveIcon"]',
-    device: '[class*="deviceIcon"]',
-    connection: '[class*="connectedIcon"], [class*="unconnectedIcon"]',
-    edit: '[class*="editMenu"]',
-    file: '[class*="fileIcon"]'
+    programMode: '[class*="program-mode-group"], [class*="programModeGroup"]',
+    settings: '[class*="setting-icon"], [class*="settingIcon"]',
+    save: '[class*="save-icon"], [class*="saveIcon"]',
+    device: '[class*="device-icon"], [class*="deviceIcon"]',
+    connection: '[class*="connected-icon"], [class*="unconnected-icon"], [class*="connectedIcon"], [class*="unconnectedIcon"]', // eslint-disable-line max-len
+    edit: '[class*="edit-menu"], [class*="editMenu"]',
+    file: '[class*="file-icon"], [class*="fileIcon"]'
 };
 
 /**
@@ -41,7 +64,7 @@ const findMenuBarItemContainer = el => {
     if (!el || typeof el.closest !== 'function') {
         return null;
     }
-    return el.closest('[class*="menuBarItem"]') || el;
+    return el.closest('[class*="menu-bar-item"], [class*="menuBarItem"]') || el;
 };
 
 class BuiltInMenuBarWrapper extends React.Component {
@@ -50,7 +73,10 @@ class BuiltInMenuBarWrapper extends React.Component {
         this._shellRef = React.createRef();
         this.state = {
             menuBarConfig: getMenuBarConfig(),
-            hasTailSlot: getAddonHostRuntimeState().registeredSlots.includes('MenuBarTail')
+            hasTailSlot: getAddonHostRuntimeState().registeredSlots.includes('MenuBarTail'),
+            activeProjectFilePath: getActiveProjectFile().filePath || '',
+            saveNotice: null,
+            isCollapsedTitleMissing: false
         };
         this.handleShellClickCapture = this.handleShellClickCapture.bind(this);
     }
@@ -64,11 +90,27 @@ class BuiltInMenuBarWrapper extends React.Component {
                 hasTailSlot: runtimeState.registeredSlots.includes('MenuBarTail')
             });
         });
+        this._unsubProjectFile = subscribeActiveProjectFile(info => {
+            this.setState({
+                activeProjectFilePath: (info && info.filePath) || ''
+            });
+        });
+        this._unsubSaveNotice = subscribeSaveNotice(notice => {
+            this.setState({saveNotice: notice || null});
+        });
+        if (typeof MutationObserver !== 'undefined' && this._shellRef.current) {
+            this._menuObserver = new MutationObserver(() => {
+                this.checkTitleVisibility();
+            });
+            this._menuObserver.observe(this._shellRef.current, {childList: true, subtree: true});
+        }
         this.syncDomOverrides();
+        this.checkTitleVisibility();
     }
 
     componentDidUpdate () {
         this.syncDomOverrides();
+        this.checkTitleVisibility();
     }
 
     componentWillUnmount () {
@@ -77,6 +119,34 @@ class BuiltInMenuBarWrapper extends React.Component {
         }
         if (this._unsubAddon) {
             this._unsubAddon();
+        }
+        if (this._unsubProjectFile) {
+            this._unsubProjectFile();
+        }
+        if (this._unsubSaveNotice) {
+            this._unsubSaveNotice();
+        }
+        if (this._menuObserver) {
+            this._menuObserver.disconnect();
+            this._menuObserver = null;
+        }
+    }
+
+    checkTitleVisibility () {
+        const root = this._shellRef.current;
+        if (!root) {
+            return;
+        }
+        const cfg = this.state.menuBarConfig || {};
+        const allowTitleEdit = typeof cfg.canEditTitle === 'boolean' ?
+            cfg.canEditTitle :
+            this.props.canEditTitle !== false;
+        const hasInlineTitle = Boolean(
+            root.querySelector('[class*="file-menu"] [class*="title-field"], [class*="fileMenu"] [class*="titleField"]')
+        );
+        const nextMissing = Boolean(allowTitleEdit && !hasInlineTitle);
+        if (nextMissing !== this.state.isCollapsedTitleMissing) {
+            this.setState({isCollapsedTitleMissing: nextMissing});
         }
     }
 
@@ -117,14 +187,19 @@ class BuiltInMenuBarWrapper extends React.Component {
 
     handleShellClickCapture (event) {
         const cfg = this.state.menuBarConfig;
-        if (cfg && typeof cfg.onClickWiki === 'function') {
-            const wikiHit = event.target && typeof event.target.closest === 'function' ?
-                event.target.closest('[class*="menuBarItem"]') :
-                null;
-            if (wikiHit && wikiHit.querySelector('[class*="wikiIcon"]')) {
-                event.preventDefault();
-                event.stopPropagation();
+        const hitItem = event.target && typeof event.target.closest === 'function' ?
+            event.target.closest('[class*="menu-bar-item"], [class*="menuBarItem"]') :
+            null;
+        if (hitItem && hitItem.querySelector('[class*="wiki-icon"], [class*="wikiIcon"]')) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (cfg && typeof cfg.onClickWiki === 'function') {
                 cfg.onClickWiki(event);
+            } else {
+                const wikiUrl = (cfg && cfg.wikiUrl) ? cfg.wikiUrl : 'https://makeredu.vn/';
+                ipcRenderer.invoke('app:open-external', wikiUrl).catch(() => {
+                    window.open(wikiUrl, '_blank');
+                });
             }
         }
     }
@@ -185,6 +260,62 @@ class BuiltInMenuBarWrapper extends React.Component {
         if (typeof cfg.onClickLogo === 'function') {
             overriddenProps.onClickLogo = cfg.onClickLogo;
         }
+        if (this.state.activeProjectFilePath) {
+            overriddenProps.canCreateCopy = true;
+            overriddenProps.onClickSaveAsCopy = triggerSaveAsProject;
+        }
+        overriddenProps.onClickSave = triggerDirectSaveProject;
+
+        if (Array.isArray(this.props.onClickAbout)) {
+            const settingsMenuCfg = (cfg.settingsMenu && typeof cfg.settingsMenu === 'object') ?
+                cfg.settingsMenu :
+                {};
+            const hideSet = new Set(
+                Array.isArray(settingsMenuCfg.hideItems) ?
+                    settingsMenuCfg.hideItems.map(k => String(k).trim()) :
+                    []
+            );
+            const baseItems = this.props.onClickAbout.filter(item => {
+                if (!item) {
+                    return false;
+                }
+                return !item.id || !hideSet.has(String(item.id));
+            });
+
+            const locale = this.props.addonLocale || 'en';
+            const rawExtraItems = Array.isArray(settingsMenuCfg.extraItems) ?
+                settingsMenuCfg.extraItems :
+                [];
+            const normalizedExtras = rawExtraItems
+                .filter(item => item && typeof item === 'object' && !item.hidden)
+                .map((item, idx) => {
+                    const text = resolveLocalizedLabel(item.title || item.label, locale) ||
+                        `Menu Item ${idx + 1}`;
+                    return {
+                        id: item.id || `mke-setting-${idx}`,
+                        title: text,
+                        position: item.position === 'bottom' ? 'bottom' : 'top',
+                        onClick: () => {
+                            if (typeof item.onClick === 'function') {
+                                try {
+                                    const res = item.onClick();
+                                    if (res && typeof res.catch === 'function') {
+                                        res.catch(err => {
+                                            console.error('[MKEBlock SettingsMenu]', err);
+                                        });
+                                    }
+                                } catch (err) {
+                                    console.error('[MKEBlock SettingsMenu]', err);
+                                }
+                            }
+                        }
+                    };
+                });
+
+            const topExtras = normalizedExtras.filter(item => item.position !== 'bottom');
+            const bottomExtras = normalizedExtras.filter(item => item.position === 'bottom');
+            overriddenProps.onClickAbout = [...topExtras, ...baseItems, ...bottomExtras];
+        }
 
         const shellStyle = {};
         if (cfg.backgroundColor) {
@@ -206,23 +337,61 @@ class BuiltInMenuBarWrapper extends React.Component {
                 onClickCapture={this.handleShellClickCapture}
             >
                 <OriginalMenuBar {...overriddenProps} />
-                {(this.state.hasTailSlot || extraButtons.length > 0) ? (
-                    <div className={styles.tailActions}>
-                        {extraButtons.map((btn, idx) => this.renderExtraButton(btn, idx))}
-                        <MenuBarTailSlot {...this.props} />
-                    </div>
-                ) : null}
+                {(this.state.isCollapsedTitleMissing ||
+                    this.state.saveNotice ||
+                    this.state.hasTailSlot ||
+                    extraButtons.length > 0) ? (
+                        <div className={styles.tailActions}>
+                            {this.state.isCollapsedTitleMissing ? (
+                                <div className={styles.fallbackTitleBox}>
+                                    <ProjectTitleInput className={styles.fallbackTitleInput} />
+                                    <CustomSB3Downloader>
+                                        {(className, downloadProjectCallback) => (
+                                            <button
+                                                className={styles.fallbackSaveBtn}
+                                                title="Save project (.mkeb)"
+                                                type="button"
+                                                onClick={downloadProjectCallback}
+                                            >
+                                                Save
+                                            </button>
+                                        )}
+                                    </CustomSB3Downloader>
+                                </div>
+                            ) : null}
+                            {this.state.saveNotice && this.state.saveNotice.text ? (
+                                <span
+                                    className={styles.saveNoticeBadge}
+                                    title={this.state.activeProjectFilePath || this.state.saveNotice.text}
+                                >
+                                    {this.state.saveNotice.text}
+                                </span>
+                            ) : null}
+                            {extraButtons.map((btn, idx) => this.renderExtraButton(btn, idx))}
+                            <MenuBarTailSlot {...this.props} />
+                        </div>
+                    ) : null}
             </div>
         );
     }
 }
 
 BuiltInMenuBarWrapper.propTypes = {
+    addonLocale: PropTypes.string,
+    canEditTitle: PropTypes.bool,
     className: PropTypes.string,
-    logo: PropTypes.string
+    logo: PropTypes.string,
+    onClickAbout: PropTypes.oneOfType([
+        PropTypes.func,
+        PropTypes.arrayOf(PropTypes.object)
+    ])
 };
 
-const MenuBarAddonSlot = createAddonSlotComponent('MenuBar', BuiltInMenuBarWrapper);
+const ConnectedBuiltInMenuBar = connect(state => ({
+    addonLocale: (state && state.locales && state.locales.locale) ? state.locales.locale : 'en'
+}))(BuiltInMenuBarWrapper);
+
+const MenuBarAddonSlot = createAddonSlotComponent('MenuBar', ConnectedBuiltInMenuBar);
 
 /**
  * Drop-in MenuBar wrapper giving `MenuBar` OTA slot direct access to `BuiltInMenuBar`.
@@ -232,7 +401,7 @@ const MenuBarAddonSlot = createAddonSlotComponent('MenuBar', BuiltInMenuBarWrapp
 const CustomMenuBar = props => (
     <MenuBarAddonSlot
         {...props}
-        BuiltInMenuBar={BuiltInMenuBarWrapper}
+        BuiltInMenuBar={ConnectedBuiltInMenuBar}
     />
 );
 

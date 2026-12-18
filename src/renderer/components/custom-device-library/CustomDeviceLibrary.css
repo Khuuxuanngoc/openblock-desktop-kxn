@@ -38,3 +38,85 @@
 .action-button-primary:hover {
     background-color: #eef6ff;
 }
+
+.core-install-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 5250;
+    background: rgba(15, 23, 42, 0.58);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.core-install-card {
+    width: 100%;
+    max-width: 560px;
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: 0 22px 54px rgba(15, 23, 42, 0.34);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #0f172a;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.core-install-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+.core-install-status {
+    font-size: 0.86rem;
+    color: #1e293b;
+}
+
+.core-install-error {
+    background: #fee2e2;
+    border: 1px solid #fca5a5;
+    color: #991b1b;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.84rem;
+}
+
+.core-install-logs {
+    background: #0f172a;
+    color: #cbd5e1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.74rem;
+    font-family: Consolas, Monaco, monospace;
+    max-height: 160px;
+    overflow: auto;
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.core-install-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.core-install-btn {
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+}
+
+.core-install-btn-primary {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #ffffff;
+}

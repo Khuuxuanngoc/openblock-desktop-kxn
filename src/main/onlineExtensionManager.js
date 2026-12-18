@@ -46,7 +46,7 @@ const SAMPLE_REGISTRY_JSON = JSON.stringify({
                 {
                     version: '1.0.3',
                     downloadUrl: 'extensions/mkl_vn_010003.zip',
-                    notes: 'Latest OpenBlock package'
+                    notes: 'Latest MKEBlock package'
                 },
                 {
                     version: '1.0.2',

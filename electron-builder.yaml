@@ -12,7 +12,7 @@ publish:
 artifactName: "MKEBlock_v${version}_${os}_${arch}.${ext}"
 
 fileAssociations:
-  ext: ob
+  ext: mkeb
   name: MKEBlock project file
   role: Editor
   icon: buildResources/MKEBlock.ico

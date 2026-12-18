@@ -135,7 +135,7 @@ const loadSampleProjectIntoVm = async ({vm, projectUrl, tutorialId, tutorialName
         return {ok: false, error: 'VM is not ready.'};
     }
     if (!projectUrl) {
-        return {ok: false, error: 'Tutorial has no sample .ob URL.'};
+        return {ok: false, error: 'Tutorial has no sample project URL (.mkeb / .ob).'};
     }
 
     SAMPLE_CARD_STATUS.loadingTutorialId = tutorialId || 'sample';
@@ -169,7 +169,7 @@ const loadSampleProjectIntoVm = async ({vm, projectUrl, tutorialId, tutorialName
             fromCache: Boolean(res.fromCache)
         };
     } catch (err) {
-        const errorMsg = err.message || 'Unable to load sample .ob file.';
+        const errorMsg = err.message || 'Unable to load sample project file.';
         SAMPLE_CARD_STATUS.loadingTutorialId = null;
         SAMPLE_CARD_STATUS.error = errorMsg;
         emitSampleState();

@@ -22,6 +22,10 @@ import {
 import {getCachedUserCustomExtensionsInfo} from '../../customExtensionsRuntime';
 
 import BlockPreview from './BlockPreview.jsx';
+import {
+    appendHexSuffix,
+    createTimestampHex
+} from '../../../common/hexId';
 import CodeEditModal from './CodeEditModal.jsx';
 import styles from './CustomExtensionModal.css';
 
@@ -159,6 +163,7 @@ class CustomExtensionModal extends React.Component {
         };
         this.firstCategoryId = firstCat.id;
         this.firstBlockId = firstBlock.id;
+        this.autoHexSuffix = createTimestampHex();
     }
 
     componentDidMount () {
@@ -222,6 +227,7 @@ class CustomExtensionModal extends React.Component {
 
     handleNewProject () {
         const fresh = createDefaultBuilderProject();
+        this.autoHexSuffix = createTimestampHex();
         this.setState({
             mainTab: 'basic',
             rawCodeMode: false,
@@ -242,12 +248,17 @@ class CustomExtensionModal extends React.Component {
 
     handleMetaNameChange (e) {
         const nextName = e.target.value;
+        const hexSuffix = this.autoHexSuffix || createTimestampHex();
         this.updateProject(proj => {
-            const autoFromOld = sanitizeExtensionId(proj.meta.name, '');
-            const shouldAutoSync = !proj.meta.extensionId || proj.meta.extensionId === autoFromOld;
+            const rawFromOld = sanitizeExtensionId(proj.meta.name, '');
+            const autoFromOld = rawFromOld ? appendHexSuffix(rawFromOld, hexSuffix, '_') : '';
+            const shouldAutoSync = !proj.meta.extensionId ||
+                proj.meta.extensionId === autoFromOld ||
+                proj.meta.extensionId === rawFromOld;
             proj.meta.name = nextName;
             if (shouldAutoSync && !this.state.originalExtensionId) {
-                proj.meta.extensionId = nextName ? sanitizeExtensionId(nextName, 'myExtension') : '';
+                const rawNext = nextName ? sanitizeExtensionId(nextName, 'myExtension') : '';
+                proj.meta.extensionId = rawNext ? appendHexSuffix(rawNext, hexSuffix, '_') : '';
             }
         });
     }

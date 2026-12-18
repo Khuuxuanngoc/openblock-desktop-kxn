@@ -27,6 +27,11 @@ import {
     configureUploadBroadcast,
     resetUploadBroadcastOverrides
 } from './uploadModeBroadcast';
+import {
+    clearAddonBoardPolicy,
+    getCachedBoardPolicy,
+    setAddonBoardPolicy
+} from './customBoardsRuntime';
 
 const ADDON_SLOT_NAMES = [
     'DeviceLibrary',
@@ -52,6 +57,8 @@ const hostRuntimeState = {
     blockStats: {patchedCount: 0, packCount: 0, modifierCount: 0},
     layoutStats: {styleCount: 0, extraButtonCount: 0, hasMenuBarConfig: false, hasLayoutConfig: false}
 };
+
+let hotUpdateListenerRegistered = false;
 
 /**
  * Notify all subscribed UI slots and manager listeners when OTA addons change.
@@ -123,6 +130,7 @@ const clearAllSlotOverrides = () => {
     resetUploadBroadcastOverrides();
     resetAllBlockOverrides();
     resetAllLayoutOverrides();
+    clearAddonBoardPolicy();
     hostRuntimeState.loadedManifest = null;
     hostRuntimeState.lastError = '';
     emitHostChanged();
@@ -280,6 +288,11 @@ const initAddonHost = async (libs = {}) => {
             getMenuBarConfig,
             getLayoutConfig,
             getLayoutAddonStats,
+            configureBoardPolicy: policy => {
+                setAddonBoardPolicy(policy);
+                emitHostChanged();
+            },
+            getBoardPolicy: getCachedBoardPolicy,
             openCoreManager: () => {
                 if (typeof mergedLibs.openCoreManager === 'function') {
                     mergedLibs.openCoreManager();
@@ -308,7 +321,13 @@ const initAddonHost = async (libs = {}) => {
                 }
             },
             getSlot: getSlotOverride,
-            listCommands: () => Array.from(registeredCommands.keys())
+            listCommands: () => Array.from(registeredCommands.keys()),
+            openExternal: url => ipcRenderer.invoke('app:open-external', url),
+            openDataFolder: (target = 'userData') => ipcRenderer.invoke('app:open-data-folder', target),
+            showDialog: options => ipcRenderer.invoke('app:show-message-box', options),
+            getSystemInfo: () => ipcRenderer.invoke('app:get-system-summary'),
+            syncAddonNow: () => ipcRenderer.invoke('addons:sync-silent'),
+            checkAppUpdate: () => ipcRenderer.send('reqeustCheckUpdate')
         };
     }
 
@@ -316,6 +335,15 @@ const initAddonHost = async (libs = {}) => {
         return {ok: true, alreadyInitialized: true};
     }
     hostRuntimeState.initialized = true;
+
+    if (!hotUpdateListenerRegistered && ipcRenderer && typeof ipcRenderer.on === 'function') {
+        hotUpdateListenerRegistered = true;
+        ipcRenderer.on('addons:hot-updated', (event, payload) => {
+            if (payload && payload.code) {
+                executeAddonBundleCode(payload.code, payload.manifest || null);
+            }
+        });
+    }
 
     try {
         const payload = await ipcRenderer.invoke('addons:get-boot-payload');

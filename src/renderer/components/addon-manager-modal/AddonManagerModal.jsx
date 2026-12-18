@@ -255,7 +255,7 @@ class AddonManagerModal extends React.Component {
                                     type="button"
                                     onClick={this.props.onOpenCoreManager}
                                 >
-                                    Core Manager (Ctrl+Shift+Alt+C)
+                                    Arduino Core Manager
                                 </button>
                             ) : null}
                         </div>

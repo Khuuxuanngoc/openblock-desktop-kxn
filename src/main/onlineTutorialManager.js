@@ -590,11 +590,27 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
     };
 };
 
+const extractProjectExtension = rawPath => {
+    try {
+        const parsed = new URL(rawPath);
+        const ext = path.posix.extname(parsed.pathname || '').toLowerCase();
+        if (['.mkeb', '.ob', '.sb3', '.sb2', '.sb'].includes(ext)) {
+            return ext;
+        }
+    } catch (err) {
+        const ext = path.extname(String(rawPath || '')).toLowerCase();
+        if (['.mkeb', '.ob', '.sb3', '.sb2', '.sb'].includes(ext)) {
+            return ext;
+        }
+    }
+    return '.mkeb';
+};
+
 /**
- * Derive a deterministic cache file path inside `<userData>/tutorial-projects` for a sample `.ob` URL.
+ * Derive a deterministic cache file path inside `<userData>/tutorial-projects` for a sample project URL.
  * @param {string} resolvedUrl - canonical URL or file path.
  * @param {string} [tutorialId] - tutorial identifier prefix.
- * @returns {string} cache file path ending with `.ob`.
+ * @returns {string} cache file path ending with `.mkeb` or `.ob`.
  */
 const getSampleProjectCachePath = (resolvedUrl, tutorialId = 'sample') => {
     const hash = crypto
@@ -603,22 +619,23 @@ const getSampleProjectCachePath = (resolvedUrl, tutorialId = 'sample') => {
         .digest('hex')
         .slice(0, 12);
     const safePrefix = sanitizeId(tutorialId, 'sample');
-    return path.join(getTutorialProjectsCacheDir(), `${safePrefix}-${hash}.ob`);
+    const ext = extractProjectExtension(resolvedUrl);
+    return path.join(getTutorialProjectsCacheDir(), `${safePrefix}-${hash}${ext}`);
 };
 
 /**
- * Extract a clean display title from an `.ob` URL/filename.
+ * Extract a clean display title from a `.mkeb` / `.ob` URL or filename.
  * @param {string} rawPath - URL or file path.
  * @returns {string} cleaned filename without extension.
  */
 const extractProjectBaseName = rawPath => {
     try {
         const parsed = new URL(rawPath);
-        const base = path.posix.basename(parsed.pathname || '') || 'sample.ob';
-        return base.replace(/\.(ob|sb3|sb2|sb)$/i, '') || 'MKEBlock Tutorial';
+        const base = path.posix.basename(parsed.pathname || '') || 'sample.mkeb';
+        return base.replace(/\.(mkeb|ob|sb3|sb2|sb)$/i, '') || 'MKEBlock Tutorial';
     } catch (err) {
-        const base = path.basename(String(rawPath || 'sample.ob'));
-        return base.replace(/\.(ob|sb3|sb2|sb)$/i, '') || 'MKEBlock Tutorial';
+        const base = path.basename(String(rawPath || 'sample.mkeb'));
+        return base.replace(/\.(mkeb|ob|sb3|sb2|sb)$/i, '') || 'MKEBlock Tutorial';
     }
 };
 
@@ -675,7 +692,7 @@ const loadTutorialSampleProject = async (projectUrl, tutorialId = 'sample') => {
                 return {
                     ok: true,
                     base64: res.buffer.toString('base64'),
-                    fileName: `${extractProjectBaseName(finalUrl)}.ob`,
+                    fileName: `${extractProjectBaseName(finalUrl)}${extractProjectExtension(finalUrl)}`,
                     title: extractProjectBaseName(finalUrl),
                     url: finalUrl,
                     cachedPath: cachePath,
@@ -693,7 +710,7 @@ const loadTutorialSampleProject = async (projectUrl, tutorialId = 'sample') => {
         return {
             ok: true,
             base64: buffer.toString('base64'),
-            fileName: `${extractProjectBaseName(normalizedUrl)}.ob`,
+            fileName: `${extractProjectBaseName(normalizedUrl)}${extractProjectExtension(normalizedUrl)}`,
             title: extractProjectBaseName(normalizedUrl),
             url: normalizedUrl,
             cachedPath: cachePath,

@@ -5,7 +5,7 @@ import React from 'react';
 import VM from 'openblock-vm';
 import {connect} from 'react-redux';
 import {compose} from 'redux';
-import {defineMessages, FormattedMessage, injectIntl, intlShape} from 'react-intl';
+import {defineMessages, injectIntl, intlShape} from 'react-intl';
 
 import analytics from 'openblock-gui/src/lib/analytics';
 import {setDeviceData} from 'openblock-gui/src/reducers/device-data';
@@ -18,6 +18,7 @@ import {createAddonSlotComponent} from '../../addonRuntime';
 import {
     applyPolicyToDeviceLibraryList,
     getCachedBoardPolicy,
+    subscribeBoardPolicy,
     syncOnlineBoardPolicy
 } from '../../customBoardsRuntime';
 import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
@@ -71,21 +72,30 @@ class DeviceLibrary extends React.PureComponent {
             'handleImportConfig',
             'handleKeyDown',
             'handleRefreshDeviceList',
-            'requestLoadDevice'
+            'requestLoadDevice',
+            'handleCoreProgressEvent',
+            'handleCloseCoreInstallModal',
+            'handleRetryCoreInstall'
         ]);
         this.state = {
             customBoardModalOpen: false,
             boardManagerModalOpen: false,
-            boardPolicy: getCachedBoardPolicy()
+            boardPolicy: getCachedBoardPolicy(),
+            coreInstallState: null
         };
     }
 
     componentDidMount () {
         window.addEventListener('keydown', this.handleKeyDown);
+        ipcRenderer.on('arduino-core:progress', this.handleCoreProgressEvent);
+        this._unsubBoardPolicy = subscribeBoardPolicy(nextPolicy => {
+            this.setState({boardPolicy: nextPolicy});
+            this.handleRefreshDeviceList();
+        });
         this.handleRefreshDeviceList();
         syncOnlineBoardPolicy().then(res => {
             if (res && res.policy) {
-                this.setState({boardPolicy: res.policy});
+                this.setState({boardPolicy: getCachedBoardPolicy()});
                 this.handleRefreshDeviceList();
             }
         });
@@ -93,6 +103,10 @@ class DeviceLibrary extends React.PureComponent {
 
     componentWillUnmount () {
         window.removeEventListener('keydown', this.handleKeyDown);
+        ipcRenderer.removeListener('arduino-core:progress', this.handleCoreProgressEvent);
+        if (this._unsubBoardPolicy) {
+            this._unsubBoardPolicy();
+        }
     }
 
     handleKeyDown (event) {
@@ -102,6 +116,12 @@ class DeviceLibrary extends React.PureComponent {
             event.stopPropagation();
             if (!this.state.boardManagerModalOpen) {
                 this.handleOpenBoardManagerModal();
+            }
+        } else if (isModifierMatch && event.code === 'KeyD') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!this.state.customBoardModalOpen) {
+                this.handleOpenCustomBoardModal();
             }
         }
     }
@@ -143,7 +163,104 @@ class DeviceLibrary extends React.PureComponent {
         }
     }
 
-    handleItemSelect (item) {
+    handleCoreProgressEvent (event, payload) {
+        if (!payload || !payload.line || !this.state.coreInstallState || !this.state.coreInstallState.busy) {
+            return;
+        }
+        this.setState(prev => ({
+            coreInstallState: prev.coreInstallState ? Object.assign({}, prev.coreInstallState, {
+                logs: prev.coreInstallState.logs.concat(payload.line).slice(-60)
+            }) : null
+        }));
+    }
+
+    handleCloseCoreInstallModal () {
+        this.setState({coreInstallState: null});
+    }
+
+    async handleRetryCoreInstall () {
+        const current = this.state.coreInstallState;
+        if (current && current.device) {
+            await this.handleItemSelect(current.device);
+        }
+    }
+
+    async handleItemSelect (item) {
+        if (item && !item.disabled && (item.fqbn || item.coreId)) {
+            try {
+                const checkRes = await ipcRenderer.invoke(
+                    'arduino-core:check-fqbn',
+                    item.fqbn || '',
+                    item.coreId || ''
+                );
+                if (checkRes && checkRes.required && !checkRes.installed) {
+                    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                        this.setState({
+                            coreInstallState: {
+                                busy: false,
+                                device: item,
+                                deviceName: item.name || item.deviceId,
+                                coreId: checkRes.coreId || item.coreId || '',
+                                logs: [],
+                                error: 'Không có kết nối mạng. Vui lòng kiểm tra mạng Internet rồi thử lại.'
+                            }
+                        });
+                        return;
+                    }
+                    if (!item.corePackageUrl) {
+                        this.setState({
+                            coreInstallState: {
+                                busy: false,
+                                device: item,
+                                deviceName: item.name || item.deviceId,
+                                coreId: checkRes.coreId || item.coreId || '',
+                                logs: [],
+                                error: `Board "${item.name || item.deviceId}" yêu cầu bộ biên dịch (${checkRes.coreId || 'Core'}) chưa được cài đặt trên máy.` // eslint-disable-line max-len
+                            }
+                        });
+                        return;
+                    }
+                    this.setState({
+                        coreInstallState: {
+                            busy: true,
+                            device: item,
+                            deviceName: item.name || item.deviceId,
+                            coreId: checkRes.coreId || item.coreId || '',
+                            logs: [`Đang tải & cài đặt Core ${checkRes.coreId || item.coreId}...`],
+                            error: ''
+                        }
+                    });
+                    const ensureRes = await ipcRenderer.invoke('arduino-core:ensure-board-core', {
+                        fqbn: item.fqbn || '',
+                        coreId: item.coreId || '',
+                        corePackageUrl: item.corePackageUrl || '',
+                        name: item.name || item.deviceId
+                    });
+                    if (!ensureRes || !ensureRes.ok) {
+                        this.setState(prev => ({
+                            coreInstallState: prev.coreInstallState ? Object.assign({}, prev.coreInstallState, {
+                                busy: false,
+                                error: (ensureRes && ensureRes.error) || 'Không thể cài đặt Core cho board này.'
+                            }) : null
+                        }));
+                        return;
+                    }
+                    this.setState({coreInstallState: null});
+                }
+            } catch (err) {
+                this.setState({
+                    coreInstallState: {
+                        busy: false,
+                        device: item,
+                        deviceName: (item && item.name) || 'Board',
+                        coreId: (item && item.coreId) || '',
+                        logs: [],
+                        error: err.message || 'Lỗi kiểm tra Core cho board.'
+                    }
+                });
+                return;
+            }
+        }
         this.requestLoadDevice(item);
         this.props.onRequestClose();
     }
@@ -177,8 +294,6 @@ class DeviceLibrary extends React.PureComponent {
             ...device
         }));
         registerCardBuyUrls('device', deviceLibraryThumbnailData);
-        const policySettings = (this.state.boardPolicy && this.state.boardPolicy.settings) || {};
-        const allowUserCustom = policySettings.allowUserCustomBoards !== false;
 
         return (
             <React.Fragment>
@@ -191,34 +306,6 @@ class DeviceLibrary extends React.PureComponent {
                     onItemSelected={this.handleItemSelect}
                     onRequestClose={this.props.onRequestClose}
                 />
-                <div className={styles.headerActions}>
-                    {allowUserCustom ? (
-                        <React.Fragment>
-                            <button
-                                className={styles.actionButton}
-                                type="button"
-                                onClick={this.handleImportConfig}
-                            >
-                                <FormattedMessage
-                                    defaultMessage="Import Config"
-                                    description="Button to import a custom board JSON config file"
-                                    id="gui.deviceLibrary.importCustomBoardConfig"
-                                />
-                            </button>
-                            <button
-                                className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
-                                type="button"
-                                onClick={this.handleOpenCustomBoardModal}
-                            >
-                                <FormattedMessage
-                                    defaultMessage="+ Add custom board"
-                                    description="Button to open the add custom board modal"
-                                    id="gui.deviceLibrary.addCustomBoard"
-                                />
-                            </button>
-                        </React.Fragment>
-                    ) : null}
-                </div>
                 {this.state.customBoardModalOpen ? (
                     <CustomBoardModal
                         onBoardsChanged={this.handleRefreshDeviceList}
@@ -228,8 +315,57 @@ class DeviceLibrary extends React.PureComponent {
                 {this.state.boardManagerModalOpen ? (
                     <BoardManagerModal
                         onBoardsChanged={this.handleRefreshDeviceList}
+                        onImportConfig={this.handleImportConfig}
+                        onOpenCustomBoardModal={this.handleOpenCustomBoardModal}
                         onRequestClose={this.handleCloseBoardManagerModal}
                     />
+                ) : null}
+                {this.state.coreInstallState ? (
+                    <div className={styles.coreInstallBackdrop}>
+                        <div className={styles.coreInstallCard}>
+                            <h3 className={styles.coreInstallTitle}>
+                                {this.state.coreInstallState.busy ?
+                                    `Đang cài đặt Core cho ${this.state.coreInstallState.deviceName}...` :
+                                    `Cài đặt Core: ${this.state.coreInstallState.deviceName}`}
+                            </h3>
+                            <div className={styles.coreInstallStatus}>
+                                {this.state.coreInstallState.busy ?
+                                    'Vui lòng chờ trong khi ứng dụng tải và cài đặt bộ biên dịch cần thiết.' :
+                                    `Core yêu cầu: ${this.state.coreInstallState.coreId || 'N/A'}`}
+                            </div>
+                            {this.state.coreInstallState.error ? (
+                                <div className={styles.coreInstallError}>
+                                    {this.state.coreInstallState.error}
+                                </div>
+                            ) : null}
+                            {this.state.coreInstallState.logs && this.state.coreInstallState.logs.length > 0 ? (
+                                <pre className={styles.coreInstallLogs}>
+                                    {this.state.coreInstallState.logs.join('\n')}
+                                </pre>
+                            ) : null}
+                            {this.state.coreInstallState.busy ? null : (
+                                <div className={styles.coreInstallActions}>
+                                    <button
+                                        className={styles.coreInstallBtn}
+                                        type="button"
+                                        onClick={this.handleCloseCoreInstallModal}
+                                    >
+                                        Đóng
+                                    </button>
+                                    {this.state.coreInstallState.device &&
+                                        this.state.coreInstallState.device.corePackageUrl ? (
+                                            <button
+                                                className={`${styles.coreInstallBtn} ${styles.coreInstallBtnPrimary}`}
+                                                type="button"
+                                                onClick={this.handleRetryCoreInstall}
+                                            >
+                                                Thử lại
+                                            </button>
+                                        ) : null}
+                                </div>
+                            )}
+                        </div>
+                    </div>
                 ) : null}
             </React.Fragment>
         );

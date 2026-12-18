@@ -109,6 +109,21 @@ const configureMenuBar = (config = {}) => {
     if (config.hideLogo) {
         rules.push('[data-mke-menubar-host="true"] img[alt="OpenBlock"], [data-mke-menubar-host="true"] img[alt="Scratch"] { display: none !important; }'); // eslint-disable-line max-len
     }
+    const hideSettings = config.settingsMenu && Array.isArray(config.settingsMenu.hideItems) ?
+        config.settingsMenu.hideItems.map(item => String(item).trim()) :
+        [];
+    const builtInSettingIndices = {
+        checkUpdate: 1,
+        clearCache: 2,
+        installDriver: 3
+    };
+    hideSettings.forEach(key => {
+        const nth = builtInSettingIndices[key];
+        if (nth) {
+            rules.push(`[data-mke-menubar-host="true"] [class*="setting-icon"] ~ [class*="menu-bar-menu"] ul > li:nth-child(${nth}) { display: none !important; }`); // eslint-disable-line max-len
+            rules.push(`[data-mke-menubar-host="true"] [class*="settingIcon"] ~ [class*="menuBarMenu"] ul > li:nth-child(${nth}) { display: none !important; }`); // eslint-disable-line max-len
+        }
+    });
     if (rules.length > 0) {
         injectStyle(MENUBAR_STYLE_ID, rules.join('\n'));
     } else {
@@ -165,6 +180,9 @@ const getLayoutConfig = () => Object.assign({}, layoutConfig);
 const getLayoutAddonStats = () => ({
     styleCount: injectedStyles.size,
     extraButtonCount: Array.isArray(menuBarConfig.extraButtons) ? menuBarConfig.extraButtons.length : 0,
+    settingsItemCount: (menuBarConfig.settingsMenu && Array.isArray(menuBarConfig.settingsMenu.extraItems)) ?
+        menuBarConfig.settingsMenu.extraItems.length :
+        0,
     hasMenuBarConfig: Object.keys(menuBarConfig).length > 0,
     hasLayoutConfig: Object.keys(layoutConfig).length > 0
 });

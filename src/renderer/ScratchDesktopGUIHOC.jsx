@@ -137,6 +137,21 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             ipcRenderer.on('setPlatform', (event, args) => {
                 this.platform = args;
             });
+            try {
+                window.localStorage.setItem('mkeblock.locale', this.props.locale);
+            } catch (err) {
+                // Ignore storage quota issues.
+            }
+        }
+        componentDidUpdate (prevProps) {
+            if (prevProps.locale !== this.props.locale && this.props.locale) {
+                ipcRenderer.send('set-locale', this.props.locale);
+                try {
+                    window.localStorage.setItem('mkeblock.locale', this.props.locale);
+                } catch (err) {
+                    // Ignore storage quota issues.
+                }
+            }
         }
         componentWillUnmount () {
             ipcRenderer.removeListener('setTitleFromSave', this.handleSetTitleFromSave);

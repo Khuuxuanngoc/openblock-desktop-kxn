@@ -205,6 +205,7 @@ const getAddonConfig = storage => {
         registries: resolved.registries,
         activeRegistryUrl: resolved.activeRegistryUrl,
         enabled: cleanedSaved && typeof cleanedSaved.enabled === 'boolean' ? cleanedSaved.enabled : true,
+        autoSyncPaused: Boolean(cleanedSaved && cleanedSaved.autoSyncPaused),
         pendingBootAttempts: Number(cleanedSaved && cleanedSaved.pendingBootAttempts) || 0,
         lastRollbackReason: String((cleanedSaved && cleanedSaved.lastRollbackReason) || ''),
         lastUpdatedAt: Number(cleanedSaved && cleanedSaved.lastUpdatedAt) || 0
@@ -308,7 +309,7 @@ const checkAddonUpdates = async (registryUrl, storage, appVersion, options = {})
         try {
             const response = await requestFreshBuffer(candidateUrl, {
                 timeoutMs: options.timeoutMs || 15000,
-                preferGitHubApi: true
+                preferGitHubApi: typeof options.preferGitHubApi === 'boolean' ? options.preferGitHubApi : true
             });
             lastStatusCode = response.statusCode;
             if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -362,7 +363,22 @@ const checkAddonUpdates = async (registryUrl, storage, appVersion, options = {})
     });
 
     const compat = checkManifestCompatibility(manifest, appVersion);
-    const updateAvailable = !active || compareVersions(manifest.version, active.version) > 0;
+    const isSameRemoteRepo = Boolean(
+        active &&
+        manifest.manifestUrl &&
+        active.manifestUrl &&
+        manifest.manifestUrl.toLowerCase() === active.manifestUrl.toLowerCase()
+    );
+    const hasSameVersionHashChange = Boolean(
+        isSameRemoteRepo &&
+        compareVersions(manifest.version, active.version) === 0 &&
+        manifest.sha256 &&
+        active.sha256 &&
+        manifest.sha256 !== active.sha256
+    );
+    const updateAvailable = !active ||
+        compareVersions(manifest.version, active.version) > 0 ||
+        hasSameVersionHashChange;
 
     return {
         ok: true,
@@ -409,6 +425,7 @@ const commitAddonFiles = async (manifest, bundleBuffer, storage) => {
 
     saveAddonConfig(storage, {
         enabled: true,
+        autoSyncPaused: false,
         pendingBootAttempts: 0,
         lastRollbackReason: '',
         lastUpdatedAt: Date.now()
@@ -422,10 +439,15 @@ const commitAddonFiles = async (manifest, bundleBuffer, storage) => {
  * @param {?string} registryUrl - addon manifest URL or repo shorthand.
  * @param {object} storage - ElectronStore instance.
  * @param {string} appVersion - current desktop app version.
+ * @param {object} [options] - `{timeoutMs, preferGitHubApi}`.
  * @returns {Promise<object>} install result with `{ok, manifest, code, active, previous, config}`.
  */
-const installAddonUpdate = async (registryUrl, storage, appVersion) => {
-    const check = await checkAddonUpdates(registryUrl, storage, appVersion);
+const installAddonUpdate = async (registryUrl, storage, appVersion, options = {}) => {
+    const preferGitHubApi = typeof options.preferGitHubApi === 'boolean' ? options.preferGitHubApi : true;
+    const check = await checkAddonUpdates(registryUrl, storage, appVersion, {
+        timeoutMs: options.timeoutMs,
+        preferGitHubApi
+    });
     if (!check.ok || !check.manifest) {
         return check;
     }
@@ -451,7 +473,7 @@ const installAddonUpdate = async (registryUrl, storage, appVersion) => {
             const res = await requestFreshBuffer(candidateUrl, {
                 timeoutMs: 25000,
                 maxBytes: MAX_ADDON_BUNDLE_BYTES,
-                preferGitHubApi: true
+                preferGitHubApi
             });
             if (res.statusCode >= 200 && res.statusCode < 300 && res.buffer && res.buffer.length > 0) {
                 bundleBuffer = res.buffer;
@@ -605,6 +627,7 @@ const clearAddonBundle = async storage => {
     await fs.emptyDir(path.join(rootDir, 'previous'));
 
     const config = saveAddonConfig(storage, {
+        autoSyncPaused: true,
         pendingBootAttempts: 0,
         lastRollbackReason: ''
     });
@@ -625,8 +648,66 @@ const clearAddonBundle = async storage => {
  */
 const setAddonsEnabled = (storage, enabled) => saveAddonConfig(storage, {
     enabled: Boolean(enabled),
+    autoSyncPaused: enabled ? false : getAddonConfig(storage).autoSyncPaused,
     pendingBootAttempts: 0
 });
+
+/**
+ * Quietly check GitHub OTA registry and install updates in background without any user confirmation prompt.
+ * Respects `enabled === false` and `autoSyncPaused` (set only when user explicitly clicks Reset Built-in Only).
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} appVersion - current desktop app version.
+ * @param {object} [options] - `{timeoutMs}`.
+ * @returns {Promise<object>} `{ok, updated, skipped?, manifest?, code?, reason?}`.
+ */
+const syncAddonSilent = async (storage, appVersion, options = {}) => {
+    const config = getAddonConfig(storage);
+    if (!config.enabled || config.autoSyncPaused) {
+        return {ok: true, updated: false, skipped: true};
+    }
+
+    const preferGitHubApi = typeof options.preferGitHubApi === 'boolean' ? options.preferGitHubApi : false;
+
+    try {
+        const check = await checkAddonUpdates(null, storage, appVersion, {
+            timeoutMs: options.timeoutMs || 10000,
+            preferGitHubApi
+        });
+        if (!check.ok || !check.compatible || !check.updateAvailable) {
+            return {
+                ok: Boolean(check && check.ok),
+                updated: false,
+                reason: (check && (check.compatibilityError || check.error)) || ''
+            };
+        }
+
+        const installed = await installAddonUpdate(null, storage, appVersion, {
+            timeoutMs: options.timeoutMs || 25000,
+            preferGitHubApi
+        });
+        if (!installed || !installed.ok || !installed.code) {
+            return {
+                ok: false,
+                updated: false,
+                error: (installed && installed.error) || 'Silent OTA install failed.'
+            };
+        }
+
+        return {
+            ok: true,
+            updated: true,
+            stagedOnly: Boolean(options.stageOnly),
+            manifest: installed.manifest,
+            code: installed.code
+        };
+    } catch (err) {
+        return {
+            ok: false,
+            updated: false,
+            error: err.message || 'Silent OTA sync failed.'
+        };
+    }
+};
 
 /**
  * Remove a custom addon registry URL (default `Khuuxuanngoc/mkeblock-addons` cannot be removed).
@@ -739,5 +820,6 @@ export {
     removeAddonRegistryUrl,
     resolveAddonCandidateUrls,
     rollbackAddonBundle,
-    setAddonsEnabled
+    setAddonsEnabled,
+    syncAddonSilent
 };

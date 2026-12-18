@@ -290,11 +290,11 @@ class BlockExportModal extends React.Component {
                         {!loading && activeTab === TAB_PDF ? (
                             <React.Fragment>
                                 <div className={styles.previewBox}>
-                                    {svgDataUri || pngDataUri ? (
+                                    {pngDataUri || svgDataUri ? (
                                         <img
                                             alt="Workspace blocks preview"
                                             className={styles.previewImg}
-                                            src={svgDataUri || pngDataUri}
+                                            src={pngDataUri || svgDataUri}
                                         />
                                     ) : null}
                                 </div>

@@ -27,9 +27,9 @@ import {
 
 import FontLoaderHOC from 'openblock-gui/src/lib/font-loader-hoc.jsx';
 import LocalizationHOC from 'openblock-gui/src/lib/localization-hoc.jsx';
-import SBFileUploaderHOC from 'openblock-gui/src/lib/sb-file-uploader-hoc.jsx';
+import SBFileUploaderHOC from '../../CustomSBFileUploaderHOC.jsx';
 import ProjectFetcherHOC from 'openblock-gui/src/lib/project-fetcher-hoc.jsx';
-import TitledHOC from 'openblock-gui/src/lib/titled-hoc.jsx';
+import TitledHOC from '../../customTitledHoc.jsx';
 import ProjectSaverHOC from 'openblock-gui/src/lib/project-saver-hoc.jsx';
 import QueryParserHOC from 'openblock-gui/src/lib/query-parser-hoc.jsx';
 import storage from 'openblock-gui/src/lib/storage';

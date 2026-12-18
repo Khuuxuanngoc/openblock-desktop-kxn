@@ -17,8 +17,8 @@ const PrivacyElement = () => (
         <h2>Data Storage &amp; Telemetry</h2>
         <ul>
             <li>
-                <b>Local Projects:</b> All project files (<code>.ob</code>), custom extensions, and custom board
-                configurations are stored locally on your computer.
+                <b>Local Projects:</b> All project files (<code>.mkeb</code>, <code>.ob</code>) and user extensions are stored locally on
+                your computer.
             </li>
             <li>
                 <b>No Background Telemetry:</b> MKEBlock disables automatic usage telemetry transmission to external

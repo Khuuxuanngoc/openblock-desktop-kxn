@@ -70,12 +70,12 @@ const evaluateExtensionModule = filePath => {
 const buildLibraryProperties = libName => [
     `name=${libName}`,
     `version=1.0.0`,
-    `author=OpenBlock Custom Extension`,
-    `maintainer=OpenBlock Custom Extension`,
+    `author=MKEBlock Custom Extension`,
+    `maintainer=MKEBlock Custom Extension`,
     `sentence=Bundled library for ${libName}`,
     `paragraph=Bundled library for ${libName}`,
     `category=Other`,
-    `url=https://openblock.cc`,
+    `url=https://makeredu.vn`,
     `architectures=*`,
     ``
 ].join('\n');
@@ -625,7 +625,7 @@ const importCustomExtensionFromZip = async (zipPath, locale = 'en') => {
     });
 
     if (indexEntries.length === 0) {
-        throw new Error('The zip archive does not contain an OpenBlock extension index.js file.');
+        throw new Error('The zip archive does not contain an MKEBlock extension index.js file.');
     }
 
     const minDepth = Math.min(...indexEntries.map(entry => {

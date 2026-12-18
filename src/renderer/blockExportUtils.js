@@ -49,10 +49,17 @@ const captureWorkspaceVisual = async (blocklyBlockCanvas, baseOptions = {}) => {
     };
 
     const prepared = await saveSvgAsPng.prepareSvg(blocklyBlockCanvas, Object.assign({}, svgOptions, {
-        responsive: true
+        responsive: false
     }));
     const svgMarkup = buildStandaloneSvgDocument(prepared.src);
-    const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+    let svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+    try {
+        if (typeof saveSvgAsPng.svgAsDataUri === 'function') {
+            svgDataUri = await saveSvgAsPng.svgAsDataUri(blocklyBlockCanvas, svgOptions);
+        }
+    } catch (err) {
+        // Keep utf-8 SVG data URI fallback cleanly.
+    }
     const pngDataUri = await saveSvgAsPng.svgAsPngUri(blocklyBlockCanvas, svgOptions);
 
     return {

@@ -1,4 +1,4 @@
-import {app} from 'electron';
+import {app, net} from 'electron';
 import {spawn} from 'child_process';
 import fs from 'fs-extra';
 import path from 'path';
@@ -598,14 +598,170 @@ const resolveArduinoConfigForFqbn = (fqbn, defaultConfigFile, builtInArduinoDir,
     return defaultConfigFile;
 };
 
+const isNetworkUnavailableError = err => {
+    const msg = String((err && (err.message || err.code)) || err || '').toLowerCase();
+    return [
+        'enotfound',
+        'eai_again',
+        'etimedout',
+        'econnrefused',
+        'econnreset',
+        'enetunreach',
+        'ehostunreach',
+        'err_network',
+        'no such host',
+        'dial tcp',
+        'context deadline exceeded',
+        'fetch failed',
+        'network',
+        'offline',
+        'tls',
+        'timeout'
+    ].some(token => msg.includes(token));
+};
+
+/**
+ * Fast filesystem check determining whether the Arduino Core needed by `fqbn` is already installed
+ * (either inside built-in `tools/Arduino/packages` or writable `userData/arduino-cores/data/packages`).
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} fqbn - target FQBN string (or platform string).
+ * @param {string} [explicitCoreId] - optional explicit `packager:arch` core ID.
+ * @param {object} [options] - optional path overrides for unit tests.
+ * @returns {object} `{required, installed, location, packager, arch, coreId}`.
+ */
+const checkFqbnCoreAvailability = (storage, fqbn, explicitCoreId = '', options = {}) => {
+    const rawFqbn = typeof fqbn === 'object' && fqbn ?
+        (fqbn[process.platform] || fqbn.win32 || fqbn.linux || fqbn.darwin || '') :
+        String(fqbn || '');
+    const fqbnParts = rawFqbn.trim().split(':')
+        .filter(Boolean);
+    const explicitParts = String(explicitCoreId || '').trim()
+        .split('@')[0]
+        .split(':')
+        .filter(Boolean);
+
+    const packager = explicitParts[0] || fqbnParts[0] || '';
+    const arch = explicitParts[1] || fqbnParts[1] || '';
+    const coreId = packager && arch ? `${packager}:${arch}` : '';
+
+    if (!packager) {
+        return {
+            required: false,
+            installed: true,
+            location: 'none',
+            packager: '',
+            arch: '',
+            coreId: ''
+        };
+    }
+
+    const corePaths = getArduinoCorePaths(options);
+    if (fs.existsSync(path.join(corePaths.builtinArduinoDir, 'packages', packager))) {
+        return {
+            required: true,
+            installed: true,
+            location: 'builtin',
+            packager,
+            arch,
+            coreId
+        };
+    }
+    if (fs.existsSync(path.join(corePaths.dataDir, 'packages', packager))) {
+        return {
+            required: true,
+            installed: true,
+            location: 'userData',
+            packager,
+            arch,
+            coreId
+        };
+    }
+    return {
+        required: true,
+        installed: false,
+        location: 'missing',
+        packager,
+        arch,
+        coreId
+    };
+};
+
+/**
+ * Automatically ensure a board's required Arduino Core is installed when missing,
+ * adding `corePackageUrl` cleanly and reporting offline network failures clearly without shortcut hints.
+ * @param {object} storage - ElectronStore instance.
+ * @param {object} descriptor - `{fqbn, coreId, corePackageUrl, name}`.
+ * @param {object} [options] - `{onOutput, userDataPath, toolsPath}`.
+ * @returns {Promise<object>} installation / verification result.
+ */
+const ensureBoardCoreInstalled = async (storage, descriptor = {}, options = {}) => {
+    const check = checkFqbnCoreAvailability(storage, descriptor.fqbn, descriptor.coreId, options);
+    if (!check.required || check.installed) {
+        return Object.assign({ok: true, alreadyInstalled: true}, check);
+    }
+
+    const targetCoreId = check.coreId || String(descriptor.coreId || '').trim();
+    const corePackageUrl = String(descriptor.corePackageUrl || '').trim();
+
+    if (!targetCoreId || !CORE_ID_PATTERN.test(targetCoreId)) {
+        return {
+            ok: false,
+            missingCore: true,
+            coreId: targetCoreId,
+            error: 'Board nay chua co thong tin Core hop le de tu dong cai dat.'
+        };
+    }
+
+    if (!corePackageUrl) {
+        return {
+            ok: false,
+            missingCore: true,
+            coreId: targetCoreId,
+            error: `Bo bien dich "${targetCoreId}" chua duoc cai dat tren may.`
+        };
+    }
+
+    if (net && typeof net.isOnline === 'function' && !net.isOnline()) {
+        return {
+            ok: false,
+            networkError: true,
+            coreId: targetCoreId,
+            error: 'Khong co ket noi mang. Vui long kiem tra ket noi Internet va thu lai.'
+        };
+    }
+
+    try {
+        await addBoardManagerUrl(storage, corePackageUrl, options);
+        const installRes = await installCore(storage, targetCoreId, options);
+        return Object.assign({ok: true, alreadyInstalled: false}, installRes, {coreId: targetCoreId});
+    } catch (err) {
+        if (isNetworkUnavailableError(err)) {
+            return {
+                ok: false,
+                networkError: true,
+                coreId: targetCoreId,
+                error: 'Khong the tai bo bien dich (Core). Vui long kiem tra ket noi mang Internet va thu lai.'
+            };
+        }
+        return {
+            ok: false,
+            coreId: targetCoreId,
+            error: err.message || `Khong the cai dat Core "${targetCoreId}".`
+        };
+    }
+};
+
 export {
     addBoardManagerUrl,
+    checkFqbnCoreAvailability,
     ensureArduinoCliConfig,
+    ensureBoardCoreInstalled,
     getAdditionalBoardUrls,
     getArduinoCorePaths,
     getArduinoCoreStatus,
     getBoardDetails,
     installCore,
+    isNetworkUnavailableError,
     listBuiltInPackagers,
     listCoreBoards,
     normalizeBoardManagerUrl,

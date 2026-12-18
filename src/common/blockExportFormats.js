@@ -22,7 +22,7 @@ const sanitizeExportFilename = (rawTitle, extension = 'svg') => {
     const ext = String(extension || 'svg')
         .replace(/^\.+/, '')
         .toLowerCase();
-    const withoutPrevExt = String(rawTitle || 'mkeblock-blocks').replace(/\.(png|svg|html?|ob)$/i, '');
+    const withoutPrevExt = String(rawTitle || 'mkeblock-blocks').replace(/\.(png|svg|html?|mkeb|ob)$/i, '');
     const safe = withoutPrevExt
         .trim()
         .replace(/[<>:"/\\|?]+/g, '-')
@@ -42,14 +42,19 @@ const buildStandaloneSvgDocument = svgSrc => {
     if (!trimmed) {
         return '';
     }
-    if (trimmed.startsWith('<?xml')) {
-        return trimmed;
+    const normalizedStyles = trimmed.replace(
+        /<style([^>]*)>\s*(?:&lt;|<)!\[CDATA\[([\s\S]*?)\]\](?:&gt;|>)\s*<\/style>/gi,
+        (match, attrs, css) => `<style${attrs}><![CDATA[\n${css.replace(/\]\]>/g, '')}\n]]></style>`
+    );
+    if (normalizedStyles.startsWith('<?xml')) {
+        return normalizedStyles;
     }
-    return `${SVG_XML_HEADER}\n${trimmed}`;
+    return `${SVG_XML_HEADER}\n${normalizedStyles}`;
 };
 
 /**
- * Strip leading XML/DOCTYPE header so SVG markup embeds directly inside HTML5/Markdown without warnings.
+ * Strip leading XML/DOCTYPE header and XML CDATA markers inside `<style>` so SVG markup embeds
+ * cleanly inside HTML5 documents without parser or CSS issues.
  * @param {string} svgSrc - raw or XML-prefixed SVG markup.
  * @returns {string} bare `<svg ...>...</svg>` element string.
  */
@@ -57,6 +62,10 @@ const stripSvgXmlPreamble = svgSrc => String(svgSrc || '')
     .replace(/^\uFEFF/, '')
     .replace(/<\?xml[\s\S]*?\?>\s*/i, '')
     .replace(/<!DOCTYPE[\s\S]*?>\s*/i, '')
+    .replace(
+        /<style([^>]*)>\s*(?:&lt;|<)!\[CDATA\[([\s\S]*?)\]\](?:&gt;|>)\s*<\/style>/gi,
+        (match, attrs, css) => `<style${attrs}>${css}</style>`
+    )
     .trim();
 
 /**

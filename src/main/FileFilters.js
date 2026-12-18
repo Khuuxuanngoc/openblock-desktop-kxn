@@ -23,8 +23,12 @@ const saveFilters = {
         name: 'Scratch 3 Project',
         extensions: ['sb3']
     },
-    OB: {
+    MKEB: {
         name: 'MKEBlock Project',
+        extensions: ['mkeb']
+    },
+    OB: {
+        name: 'OpenBlock Project (Legacy)',
         extensions: ['ob']
     },
     Sprite2: {
@@ -65,10 +69,11 @@ const loadFilters = {
     AllProjects: {
         name: 'All MKEBlock Projects',
         extensions: [
+            ...saveFilters.MKEB.extensions,
+            ...saveFilters.OB.extensions,
             ...saveFilters.SB3.extensions,
             ...saveFilters.SB2.extensions,
-            ...saveFilters.SB.extensions,
-            ...saveFilters.OB.extensions
+            ...saveFilters.SB.extensions
         ]
     },
     AllSounds: {

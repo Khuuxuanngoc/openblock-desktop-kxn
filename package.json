@@ -24,6 +24,8 @@
     "build:dist": "npm run compile && npm run doBuild -- --mode=dist",
     "build:publish": "npm run compile && npm run doBuild -- --mode=publish",
     "build:addon": "node ./scripts/build-addon-bundle.js",
+    "build:addon:release": "node ./scripts/build-addon-bundle.js --entry=Make_myBlock/myBlockAddon-src/src/index.js --outDir=Make_myBlock/myBlockAddon --minify=true",
+    "publish:addon": "node ./scripts/publish-addon.js",
     "doBuild": "node ./scripts/electron-builder-wrapper.js",
     "dist": "npm run clean && npm run compile && npm run fetch:all && npm run doBuild -- --mode=dist",
     "dist:local": "rimraf ./dist && npm run compile && npm run doBuild -- --mode=dist",

@@ -7,8 +7,64 @@
 }
 
 .menuBarMain {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
+}
+
+/* Keep top MenuBar compact enough to avoid premature isOverflow collapsing Rename & Save on laptops */
+.menuBarShell [class*="main-menu"] [class*="menu-bar-item"],
+.menuBarShell [class*="tail-menu"] [class*="menu-bar-item"] {
+    padding: 0 0.45rem;
+}
+
+.menuBarShell [class*="program-mode-group"] {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+}
+
+.menuBarShell [class*="file-menu"] {
+    min-width: 0;
+    flex: 1 1 8rem;
+}
+
+.menuBarShell [class*="menu-bar-item"][class*="growable"] {
+    min-width: 0;
+}
+
+.menuBarShell [class*="title-field-growable"] {
+    min-width: 4.5rem;
+}
+
+.fallbackTitleBox {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 4px;
+}
+
+.fallbackTitleInput {
+    width: 9.5rem !important;
+    min-width: 6rem !important;
+}
+
+.fallbackSaveBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.fallbackSaveBtn:hover {
+    background: rgba(255, 255, 255, 0.28);
 }
 
 .tailActions {
@@ -44,4 +100,17 @@
     width: 16px;
     height: 16px;
     object-fit: contain;
+}
+
+.saveNoticeBadge {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.92);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
 }

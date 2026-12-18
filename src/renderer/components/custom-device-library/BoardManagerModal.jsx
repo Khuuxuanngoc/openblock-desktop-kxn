@@ -277,6 +277,51 @@ class BoardManagerModal extends React.Component {
             await this.props.onBoardsChanged();
         }
 
+        // Phase 4: Auto-check & install 3rd-party Arduino Core if board declares corePackageUrl
+        const installedBoard = res.board || (targetVer && targetVer.inlineConfig) || entry;
+        const targetFqbn = (installedBoard && installedBoard.fqbn) || entry.fqbn || '';
+        const targetCoreUrl = (installedBoard && installedBoard.corePackageUrl) || entry.corePackageUrl || '';
+        const targetCoreId = (installedBoard && installedBoard.coreId) || entry.coreId || '';
+
+        if (targetFqbn || targetCoreId) {
+            const checkRes = await ipcRenderer.invoke('arduino-core:check-fqbn', targetFqbn, targetCoreId);
+            if (checkRes && checkRes.required && !checkRes.installed && targetCoreUrl) {
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                    this.setState({
+                        notice: {
+                            type: 'error',
+                            text: `Đã cài board "${entry.name}", nhưng không có mạng để tải Core. Vui lòng kiểm tra kết nối mạng.` // eslint-disable-line max-len
+                        }
+                    });
+                    return;
+                }
+                this.setState({
+                    busyId: deviceId,
+                    notice: {
+                        type: 'info',
+                        text: `Đang cài đặt bộ biên dịch (Core ${checkRes.coreId || targetCoreId}) cho "${entry.name}"...` // eslint-disable-line max-len
+                    }
+                });
+                const coreRes = await ipcRenderer.invoke('arduino-core:ensure-board-core', {
+                    fqbn: targetFqbn,
+                    coreId: targetCoreId,
+                    corePackageUrl: targetCoreUrl,
+                    name: entry.name
+                });
+                this.setState({busyId: null});
+                if (!coreRes || !coreRes.ok) {
+                    this.setState({
+                        notice: {
+                            type: 'error',
+                            text: (coreRes && coreRes.error) ||
+                                `Đã cài "${entry.name}", nhưng lỗi cài đặt Core.`
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+
         this.setState({
             notice: {
                 type: 'success',
@@ -659,6 +704,24 @@ class BoardManagerModal extends React.Component {
                                 value={searchQuery}
                                 onChange={this.handleSearchChange}
                             />
+                            {this.props.onImportConfig ? (
+                                <button
+                                    className={styles.btn}
+                                    type="button"
+                                    onClick={this.props.onImportConfig}
+                                >
+                                    Import Config
+                                </button>
+                            ) : null}
+                            {this.props.onOpenCustomBoardModal ? (
+                                <button
+                                    className={`${styles.btn} ${styles.btnPrimary}`}
+                                    type="button"
+                                    onClick={this.props.onOpenCustomBoardModal}
+                                >
+                                    + Add Custom Board
+                                </button>
+                            ) : null}
                         </div>
                     </div>
 
@@ -687,6 +750,8 @@ class BoardManagerModal extends React.Component {
 
 BoardManagerModal.propTypes = {
     onBoardsChanged: PropTypes.func,
+    onImportConfig: PropTypes.func,
+    onOpenCustomBoardModal: PropTypes.func,
     onRequestClose: PropTypes.func.isRequired
 };
 

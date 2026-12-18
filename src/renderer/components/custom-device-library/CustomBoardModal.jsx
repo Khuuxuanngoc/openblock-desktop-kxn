@@ -7,6 +7,10 @@ import {FormattedMessage} from 'react-intl';
 import Modal from 'openblock-gui/src/containers/modal.jsx';
 
 import {
+    appendHexSuffix,
+    createTimestampHex
+} from '../../../common/hexId';
+import {
     BASE_BOARDS,
     ESP32_S3_CDC_ON_BOOT,
     ESP32_S3_FLASH_SIZES,
@@ -50,6 +54,7 @@ const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
         baseBoard: baseBoard,
         name: '',
         id: '',
+        idSuffix: createTimestampHex(),
         idManuallyEdited: false,
         manufactor: 'Custom',
         description: '',
@@ -58,6 +63,8 @@ const createInitialFormState = (baseBoard = 'arduinoEsp32S3') => {
         supportRealtime: template.programMode.includes('realtime'),
         pnpidText: template.pnpidList.join('\n'),
         fqbnOverride: '',
+        coreId: '',
+        corePackageUrl: '',
         firmware: template.firmware || '',
         learnMore: '',
         helpLink: '',
@@ -186,6 +193,12 @@ class CustomBoardModal extends React.Component {
         if (form.fqbnOverride.trim()) {
             rawConfig.fqbn = form.fqbnOverride.trim();
         }
+        if (form.coreId && form.coreId.trim()) {
+            rawConfig.coreId = form.coreId.trim();
+        }
+        if (form.corePackageUrl && form.corePackageUrl.trim()) {
+            rawConfig.corePackageUrl = form.corePackageUrl.trim();
+        }
 
         if (form.iconDataUri) {
             rawConfig.icon = form.iconDataUri;
@@ -251,7 +264,10 @@ class CustomBoardModal extends React.Component {
         this.setState(prevState => {
             const nextForm = Object.assign({}, prevState.form, {name: nextName});
             if (!prevState.form.idManuallyEdited) {
-                nextForm.id = nextName ? sanitizeBoardPrefix(nextName, '') : '';
+                const rawPrefix = nextName ? sanitizeBoardPrefix(nextName, '') : '';
+                const suffix = prevState.form.idSuffix || createTimestampHex();
+                nextForm.idSuffix = suffix;
+                nextForm.id = rawPrefix ? appendHexSuffix(rawPrefix, suffix, '-') : '';
             }
             return {form: nextForm, errorMessage: null};
         });
@@ -470,6 +486,7 @@ class CustomBoardModal extends React.Component {
                 baseBoard: baseBoard,
                 name: board.name || '',
                 id: board.id || '',
+                idSuffix: createTimestampHex(),
                 idManuallyEdited: true,
                 manufactor: board.manufactor || 'Custom',
                 description: board.description || '',
@@ -478,6 +495,8 @@ class CustomBoardModal extends React.Component {
                 supportRealtime: Array.isArray(board.programMode) && board.programMode.includes('realtime'),
                 pnpidText: Array.isArray(board.pnpidList) ? board.pnpidList.join('\n') : '',
                 fqbnOverride: rawFqbn,
+                coreId: board.coreId || '',
+                corePackageUrl: board.corePackageUrl || '',
                 firmware: board.firmware || template.firmware || '',
                 learnMore: board.learnMore || '',
                 helpLink: board.helpLink || '',
@@ -543,7 +562,6 @@ class CustomBoardModal extends React.Component {
         const previewDeviceId = `${previewPrefix}_${form.baseBoard}`;
         const computedFqbn = this.getComputedFqbnPreview();
         const allowedBaseBoards = getAllowedBaseBoardList(policy);
-        const allowUserCustom = !(policy && policy.settings && policy.settings.allowUserCustomBoards === false);
         const activeTemplate = BASE_BOARDS[form.baseBoard] || BASE_BOARDS.arduinoUno;
         const supportsRealtime = Boolean(activeTemplate.programMode && activeTemplate.programMode.includes('realtime'));
 
@@ -601,12 +619,6 @@ class CustomBoardModal extends React.Component {
                             Config folder: <code>{configDir}</code>
                         </div>
                     ) : null}
-
-                    {allowUserCustom ? null : (
-                        <div className={styles.noticeError}>
-                            Creating/editing custom boards is currently disabled by repository policy (boards.json).
-                        </div>
-                    )}
 
                     {errorMessage ? (
                         <div className={styles.noticeError}>{errorMessage}</div>
@@ -1009,6 +1021,30 @@ class CustomBoardModal extends React.Component {
                             </div>
 
                             <div className={styles.field}>
+                                <label className={styles.label}>3rd-Party Core ID (Optional)</label>
+                                <input
+                                    className={styles.input}
+                                    name="coreId"
+                                    placeholder="PY32Duino:PY32"
+                                    type="text"
+                                    value={form.coreId}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={styles.field}>
+                                <label className={styles.label}>Core Package Index URL (Optional)</label>
+                                <input
+                                    className={styles.input}
+                                    name="corePackageUrl"
+                                    placeholder="https://.../package_xxx_index.json"
+                                    type="text"
+                                    value={form.corePackageUrl}
+                                    onChange={this.handleFieldChange}
+                                />
+                            </div>
+
+                            <div className={styles.field}>
                                 <label className={styles.label}>Learn More URL (Optional)</label>
                                 <input
                                     className={styles.input}
@@ -1043,7 +1079,7 @@ class CustomBoardModal extends React.Component {
                             </button>
                             <button
                                 className={`${styles.button} ${styles.buttonPrimary}`}
-                                disabled={isSaving || !allowUserCustom}
+                                disabled={isSaving}
                                 type="submit"
                             >
                                 {isSaving ? 'Saving...' : 'Save Custom Board'}

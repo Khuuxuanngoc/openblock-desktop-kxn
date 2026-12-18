@@ -1,11 +1,12 @@
-import saveSvgAsPng from 'openblock-save-svg-as-png';
-
 import {
     buildInteractiveEmbedFragment,
     buildInteractiveEmbedHtmlDocument,
     buildStandaloneSvgDocument,
     sanitizeExportFilename
 } from '../common/blockExportFormats';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
 
 /**
  * Parse numeric scale factor from `.blocklyBlockCanvas` SVG `transform` attribute.
@@ -25,49 +26,206 @@ const getCanvasScale = blocklyBlockCanvas => {
 };
 
 /**
- * Capture the active Blockly workspace blocks as BOTH transparent high-res PNG and crisp vector SVG markup.
+ * Collect CSS rules from active stylesheets that apply to elements inside `rootEl`.
+ * @param {Element} rootEl - cloned SVG root or canvas element.
+ * @returns {string} concatenated CSS text.
+ */
+const collectMatchingBlocklyCss = rootEl => {
+    if (typeof document === 'undefined' || !document.styleSheets) {
+        return '';
+    }
+    const rulesOut = [];
+    Array.from(document.styleSheets).forEach(sheet => {
+        let cssRules;
+        try {
+            cssRules = sheet.cssRules;
+        } catch (err) {
+            return;
+        }
+        if (!cssRules) {
+            return;
+        }
+        Array.from(cssRules).forEach(rule => {
+            if (!rule || typeof rule.style === 'undefined' || !rule.selectorText) {
+                return;
+            }
+            try {
+                if (rootEl.querySelector(rule.selectorText)) {
+                    rulesOut.push(`${rule.selectorText} { ${rule.style.cssText} }`);
+                }
+            } catch (err) {
+                // Ignore pseudo/unsupported selectors silently.
+            }
+        });
+    });
+    return rulesOut.join('\n');
+};
+
+/**
+ * Rasterize non-PNG `<image>` icons on a cloned SVG subtree without mutating the live workspace DOM.
+ * @param {Element} clonedRoot - cloned `<g>` or `<svg>` subtree.
+ * @returns {Promise<void>} resolves once all icons are processed.
+ */
+const inlineClonedImages = clonedRoot => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+        return Promise.resolve();
+    }
+    const images = Array.from(clonedRoot.querySelectorAll('image'));
+    return Promise.all(images.map(imageEl => {
+        const href = imageEl.getAttributeNS(XLINK_NS, 'href') || imageEl.getAttribute('href') || '';
+        if (!href || /^data:image\/(png|jpeg|jpg|webp);/i.test(href)) {
+            return Promise.resolve();
+        }
+        return new Promise(resolve => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                try {
+                    const attrW = parseFloat(imageEl.getAttribute('width'));
+                    const attrH = parseFloat(imageEl.getAttribute('height'));
+                    const w = Math.max(1, Math.round(
+                        (Number.isFinite(attrW) && attrW > 0 ? attrW : 0) ||
+                        img.naturalWidth ||
+                        img.width ||
+                        24
+                    ));
+                    const h = Math.max(1, Math.round(
+                        (Number.isFinite(attrH) && attrH > 0 ? attrH : 0) ||
+                        img.naturalHeight ||
+                        img.height ||
+                        24
+                    ));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w * 2;
+                    canvas.height = h * 2;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    const pngUri = canvas.toDataURL('image/png');
+                    imageEl.setAttributeNS(XLINK_NS, 'xlink:href', pngUri);
+                    imageEl.setAttribute('href', pngUri);
+                } catch (err) {
+                    // Preserve original href if canvas tainting occurs.
+                }
+                resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = href;
+        });
+    }));
+};
+
+/**
+ * Encode a UTF-8 SVG document as a base64 `data:image/svg+xml` URI safe for `<img src>` and `<canvas>`.
+ * @param {string} svgText - standalone XML `<svg>` string.
+ * @returns {string} base64 SVG data URI.
+ */
+const encodeSvgBase64Uri = svgText => {
+    const bytes = encodeURIComponent(String(svgText || '')).replace(
+        /%([0-9A-F]{2})/g,
+        (match, hex) => String.fromCharCode(parseInt(hex, 16))
+    );
+    return `data:image/svg+xml;base64,${window.btoa(bytes)}`;
+};
+
+/**
+ * Render an SVG data URI onto a 2x transparent HTML5 `<canvas>` and return a PNG data URI.
+ * @param {string} svgDataUri - SVG data URI.
+ * @param {number} width - target CSS pixel width.
+ * @param {number} height - target CSS pixel height.
+ * @returns {Promise<string>} transparent 2x PNG data URI.
+ */
+const rasterizeSvgToPngUri = (svgDataUri, width, height) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+        try {
+            const scaleFactor = 2;
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(width * scaleFactor));
+            canvas.height = Math.max(1, Math.round(height * scaleFactor));
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/png', 1.0));
+        } catch (err) {
+            reject(err);
+        }
+    };
+    img.onerror = () => reject(new Error('Failed to render workspace blocks SVG into PNG preview.'));
+    img.src = svgDataUri;
+});
+
+/**
+ * Capture the active Blockly workspace blocks as BOTH transparent 2x PNG and crisp vector SVG markup.
+ * Works identically across Board and Sprite workspaces by normalizing directly from `getBBox()`
+ * and cloning `<defs>` + icons without mutating the live Blockly DOM.
  * @param {SVGElement} blocklyBlockCanvas - `.blocklyWorkspace .blocklyBlockCanvas` element.
- * @param {object} [baseOptions] - optional geometry overrides from MenuBar.
  * @returns {Promise<object>} captured `{svgMarkup, svgDataUri, pngDataUri, width, height}`.
  */
-const captureWorkspaceVisual = async (blocklyBlockCanvas, baseOptions = {}) => {
+const captureWorkspaceVisual = async blocklyBlockCanvas => {
     if (!blocklyBlockCanvas || typeof blocklyBlockCanvas.getBBox !== 'function') {
         throw new Error('Blockly workspace canvas is not available.');
     }
 
-    const scale = getCanvasScale(blocklyBlockCanvas);
     const bbox = blocklyBlockCanvas.getBBox();
-    const pad = 10;
-
-    const svgOptions = {
-        left: Number.isFinite(baseOptions.left) ? baseOptions.left : (bbox.x * scale) - pad,
-        top: Number.isFinite(baseOptions.top) ? baseOptions.top : (bbox.y * scale) - pad,
-        width: Number.isFinite(baseOptions.width) ? baseOptions.width : (bbox.width * scale) + (pad * 2),
-        height: Number.isFinite(baseOptions.height) ? baseOptions.height : (bbox.height * scale) + (pad * 2),
-        scale: Number.isFinite(baseOptions.scale) ? baseOptions.scale : (2 / scale),
-        encoderOptions: Number.isFinite(baseOptions.encoderOptions) ? baseOptions.encoderOptions : 1
-    };
-
-    const prepared = await saveSvgAsPng.prepareSvg(blocklyBlockCanvas, Object.assign({}, svgOptions, {
-        responsive: false
-    }));
-    const svgMarkup = buildStandaloneSvgDocument(prepared.src);
-    let svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
-    try {
-        if (typeof saveSvgAsPng.svgAsDataUri === 'function') {
-            svgDataUri = await saveSvgAsPng.svgAsDataUri(blocklyBlockCanvas, svgOptions);
-        }
-    } catch (err) {
-        // Keep utf-8 SVG data URI fallback cleanly.
+    if (!bbox || bbox.width <= 0 || bbox.height <= 0) {
+        throw new Error('Workspace has no visible blocks to capture.');
     }
-    const pngDataUri = await saveSvgAsPng.svgAsPngUri(blocklyBlockCanvas, svgOptions);
+
+    const pad = 12;
+    const width = Math.ceil(bbox.width + (pad * 2));
+    const height = Math.ceil(bbox.height + (pad * 2));
+
+    const xmlDoc = document.implementation.createDocument(SVG_NS, 'svg', null);
+    const svgRoot = xmlDoc.documentElement;
+    svgRoot.setAttribute('xmlns', SVG_NS);
+    svgRoot.setAttribute('xmlns:xlink', XLINK_NS);
+    svgRoot.setAttribute('class', 'blocklySvg');
+    svgRoot.setAttribute('version', '1.1');
+    svgRoot.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svgRoot.setAttribute('width', String(width));
+    svgRoot.setAttribute('height', String(height));
+
+    const defsEl = xmlDoc.createElementNS(SVG_NS, 'defs');
+    const ownerSvg = blocklyBlockCanvas.ownerSVGElement;
+    const sourceDefs = ownerSvg ? ownerSvg.querySelector('defs') : null;
+    if (sourceDefs) {
+        Array.from(sourceDefs.childNodes).forEach(node => {
+            defsEl.appendChild(xmlDoc.importNode(node, true));
+        });
+    }
+
+    const clonedCanvas = blocklyBlockCanvas.cloneNode(true);
+    // Normalize coordinates straight to (pad, pad) regardless of workspace pan or zoom scale.
+    clonedCanvas.setAttribute(
+        'transform',
+        `translate(${(pad - bbox.x).toFixed(2)}, ${(pad - bbox.y).toFixed(2)})`
+    );
+    clonedCanvas.removeAttribute('style');
+
+    await inlineClonedImages(clonedCanvas);
+
+    const importedCanvas = xmlDoc.importNode(clonedCanvas, true);
+    svgRoot.appendChild(defsEl);
+    svgRoot.appendChild(importedCanvas);
+
+    const matchedCss = collectMatchingBlocklyCss(svgRoot);
+    if (matchedCss) {
+        const styleEl = xmlDoc.createElementNS(SVG_NS, 'style');
+        styleEl.setAttribute('type', 'text/css');
+        styleEl.appendChild(xmlDoc.createCDATASection(`\n${matchedCss.replace(/\]\]>/g, '')}\n`));
+        defsEl.appendChild(styleEl);
+    }
+
+    const rawSvg = new XMLSerializer().serializeToString(svgRoot);
+    const svgMarkup = buildStandaloneSvgDocument(rawSvg);
+    const svgDataUri = encodeSvgBase64Uri(svgMarkup);
+    const pngDataUri = await rasterizeSvgToPngUri(svgDataUri, width, height);
 
     return {
         svgMarkup,
         svgDataUri,
         pngDataUri,
-        width: Math.round(prepared.width || bbox.width),
-        height: Math.round(prepared.height || bbox.height)
+        width,
+        height
     };
 };
 
@@ -76,5 +234,6 @@ export {
     buildInteractiveEmbedHtmlDocument,
     buildStandaloneSvgDocument,
     captureWorkspaceVisual,
+    getCanvasScale,
     sanitizeExportFilename
 };

@@ -13,6 +13,31 @@ const subscribeBlockExportRequests = listener => {
 };
 
 /**
+ * Resolve the active Blockly workspace block canvas (covering both Board and Sprite modes).
+ * @param {SVGElement} fallbackEl - canvas node passed from MenuBar.
+ * @returns {SVGElement} resolved Blockly `.blocklyBlockCanvas` element.
+ */
+const resolveActiveBlockCanvas = fallbackEl => {
+    try {
+        const host = typeof window === 'undefined' ? null : window.MKEBlockAddonHost;
+        const ScratchBlocks = host && typeof host.getScratchBlocks === 'function' ? host.getScratchBlocks() : null;
+        const mainWs = ScratchBlocks && typeof ScratchBlocks.getMainWorkspace === 'function' ?
+            ScratchBlocks.getMainWorkspace() :
+            null;
+        const wsCanvas = mainWs && typeof mainWs.getCanvas === 'function' ? mainWs.getCanvas() : null;
+        if (wsCanvas && typeof wsCanvas.getBBox === 'function') {
+            const box = wsCanvas.getBBox();
+            if (box && box.width > 0 && box.height > 0) {
+                return wsCanvas;
+            }
+        }
+    } catch (err) {
+        // Fallback to selector element passed by MenuBar.
+    }
+    return fallbackEl;
+};
+
+/**
  * Intercept MenuBar's `saveSvgAsPng.saveSvgAsPng(...)` call to open MKEBlock's unified
  * Export & Web Embed modal (supporting PNG, Vector SVG for PDF, and Interactive HTML Web Embed).
  * Falls back to immediate PNG download if no modal subscriber is mounted.
@@ -22,17 +47,18 @@ const subscribeBlockExportRequests = listener => {
  * @returns {Promise} resolution promise once handled.
  */
 const saveSvgAsPngOverride = (element, fileName, options) => {
+    const activeElement = resolveActiveBlockCanvas(element);
     if (exportRequestListeners.size > 0) {
         exportRequestListeners.forEach(listener => {
             try {
-                listener({element, fileName, options});
+                listener({element: activeElement, fileName, options});
             } catch (err) {
                 // Keep notifying other subscribers if any.
             }
         });
         return Promise.resolve();
     }
-    return realSaveSvgAsPng.saveSvgAsPng(element, fileName, options);
+    return realSaveSvgAsPng.saveSvgAsPng(activeElement, fileName, options);
 };
 
 module.exports = Object.assign({}, realSaveSvgAsPng, {

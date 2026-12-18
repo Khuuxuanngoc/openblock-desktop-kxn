@@ -154,18 +154,131 @@ const rasterizeSvgToPngUri = (svgDataUri, width, height) => new Promise((resolve
 });
 
 /**
- * Capture the active Blockly workspace blocks as BOTH transparent 2x PNG and crisp vector SVG markup.
+ * Strip transient selection/dragging highlight classes from a cloned SVG subtree.
+ * @param {Element} rootEl - cloned SVG group element.
+ */
+const stripTransientBlockClasses = rootEl => {
+    if (!rootEl) {
+        return;
+    }
+    const stripNode = node => {
+        if (node && node.classList) {
+            node.classList.remove('blocklySelected', 'blocklyDragging');
+        }
+    };
+    stripNode(rootEl);
+    if (typeof rootEl.querySelectorAll === 'function') {
+        rootEl.querySelectorAll('.blocklySelected, .blocklyDragging').forEach(stripNode);
+    }
+};
+
+/**
+ * Remove excluded Blockly block subtrees (by `data-id`) from a cloned SVG node.
+ * Used by single-block capture (Option A) to omit trailing blocks attached below.
+ * @param {Element} rootEl - cloned block or canvas SVG group.
+ * @param {Array<string>} excludeBlockIds - block IDs whose `<g data-id="...">` subtrees should be removed.
+ */
+const removeExcludedBlockSubtrees = (rootEl, excludeBlockIds) => {
+    if (!rootEl || !Array.isArray(excludeBlockIds) || excludeBlockIds.length === 0) {
+        return;
+    }
+    const excludeSet = new Set(excludeBlockIds.map(id => String(id)));
+    const taggedNodes = typeof rootEl.querySelectorAll === 'function' ?
+        Array.from(rootEl.querySelectorAll('[data-id]')) :
+        [];
+    taggedNodes.forEach(node => {
+        const nodeId = node.getAttribute('data-id');
+        if (nodeId && excludeSet.has(nodeId) && node.parentNode) {
+            node.parentNode.removeChild(node);
+        }
+    });
+};
+
+/**
+ * Measure the tight local bounding box of an offscreen cloned canvas group using live document CSS.
+ * @param {Element} canvasGroup - cloned `.blocklyBlockCanvas` group element.
+ * @param {SVGElement} fallbackEl - original live SVG element if offscreen measurement returns empty.
+ * @returns {{x: number, y: number, width: number, height: number}} bounding box.
+ */
+const measureClonedBBox = (canvasGroup, fallbackEl) => {
+    if (typeof document !== 'undefined' && document.body && typeof document.createElementNS === 'function') {
+        const measureSvg = document.createElementNS(SVG_NS, 'svg');
+        measureSvg.setAttribute('class', 'blocklySvg');
+        measureSvg.setAttribute(
+            'style',
+            'position:fixed;left:-99999px;top:-99999px;overflow:visible;visibility:hidden;pointer-events:none;'
+        );
+        measureSvg.appendChild(canvasGroup);
+        try {
+            document.body.appendChild(measureSvg);
+            const box = canvasGroup.getBBox();
+            if (box && box.width > 0 && box.height > 0) {
+                return {
+                    x: box.x,
+                    y: box.y,
+                    width: box.width,
+                    height: box.height
+                };
+            }
+        } catch (err) {
+            // Fall through to live element bounding box.
+        } finally {
+            if (measureSvg.parentNode) {
+                measureSvg.parentNode.removeChild(measureSvg);
+            }
+            if (canvasGroup.parentNode === measureSvg) {
+                measureSvg.removeChild(canvasGroup);
+            }
+        }
+    }
+    const fallbackBox = fallbackEl.getBBox();
+    return {
+        x: fallbackBox.x,
+        y: fallbackBox.y,
+        width: fallbackBox.width,
+        height: fallbackBox.height
+    };
+};
+
+/**
+ * Capture a Blockly workspace canvas OR an individual block subtree (`block.getSvgRoot()`)
+ * as BOTH transparent 2x PNG and crisp vector SVG markup.
  * Works identically across Board and Sprite workspaces by normalizing directly from `getBBox()`
  * and cloning `<defs>` + icons without mutating the live Blockly DOM.
- * @param {SVGElement} blocklyBlockCanvas - `.blocklyWorkspace .blocklyBlockCanvas` element.
+ * @param {SVGElement} targetElement - `.blocklyBlockCanvas` or a single block `<g class="blocklyDraggable">`.
+ * @param {object} [options] - optional capture configuration (`excludeBlockIds`).
  * @returns {Promise<object>} captured `{svgMarkup, svgDataUri, pngDataUri, width, height}`.
  */
-const captureWorkspaceVisual = async blocklyBlockCanvas => {
-    if (!blocklyBlockCanvas || typeof blocklyBlockCanvas.getBBox !== 'function') {
+const captureWorkspaceVisual = async (targetElement, options = {}) => {
+    if (!targetElement || typeof targetElement.getBBox !== 'function') {
         throw new Error('Blockly workspace canvas is not available.');
     }
 
-    const bbox = blocklyBlockCanvas.getBBox();
+    const excludeBlockIds = Array.isArray(options && options.excludeBlockIds) ?
+        options.excludeBlockIds.filter(Boolean) :
+        [];
+
+    const clonedTarget = targetElement.cloneNode(true);
+    stripTransientBlockClasses(clonedTarget);
+    removeExcludedBlockSubtrees(clonedTarget, excludeBlockIds);
+
+    const isCanvas = Boolean(clonedTarget.classList && clonedTarget.classList.contains('blocklyBlockCanvas'));
+    let canvasGroup;
+    if (isCanvas) {
+        canvasGroup = clonedTarget;
+    } else {
+        // Single block `<g>` carries its workspace position in `transform`; clear it and wrap in `.blocklyBlockCanvas`.
+        clonedTarget.removeAttribute('transform');
+        canvasGroup = document.createElementNS(SVG_NS, 'g');
+        canvasGroup.setAttribute('class', 'blocklyBlockCanvas');
+        canvasGroup.appendChild(clonedTarget);
+    }
+
+    const shouldMeasureOffscreen = !isCanvas || excludeBlockIds.length > 0;
+    const bbox = shouldMeasureOffscreen ?
+        measureClonedBBox(canvasGroup, targetElement) :
+        targetElement.getBBox();
+
     if (!bbox || bbox.width <= 0 || bbox.height <= 0) {
         throw new Error('Workspace has no visible blocks to capture.');
     }
@@ -185,7 +298,7 @@ const captureWorkspaceVisual = async blocklyBlockCanvas => {
     svgRoot.setAttribute('height', String(height));
 
     const defsEl = xmlDoc.createElementNS(SVG_NS, 'defs');
-    const ownerSvg = blocklyBlockCanvas.ownerSVGElement;
+    const ownerSvg = targetElement.ownerSVGElement;
     const sourceDefs = ownerSvg ? ownerSvg.querySelector('defs') : null;
     if (sourceDefs) {
         Array.from(sourceDefs.childNodes).forEach(node => {
@@ -193,17 +306,16 @@ const captureWorkspaceVisual = async blocklyBlockCanvas => {
         });
     }
 
-    const clonedCanvas = blocklyBlockCanvas.cloneNode(true);
-    // Normalize coordinates straight to (pad, pad) regardless of workspace pan or zoom scale.
-    clonedCanvas.setAttribute(
+    // Normalize coordinates straight to (pad, pad) regardless of workspace pan, zoom scale, or block position.
+    canvasGroup.setAttribute(
         'transform',
         `translate(${(pad - bbox.x).toFixed(2)}, ${(pad - bbox.y).toFixed(2)})`
     );
-    clonedCanvas.removeAttribute('style');
+    canvasGroup.removeAttribute('style');
 
-    await inlineClonedImages(clonedCanvas);
+    await inlineClonedImages(canvasGroup);
 
-    const importedCanvas = xmlDoc.importNode(clonedCanvas, true);
+    const importedCanvas = xmlDoc.importNode(canvasGroup, true);
     svgRoot.appendChild(defsEl);
     svgRoot.appendChild(importedCanvas);
 

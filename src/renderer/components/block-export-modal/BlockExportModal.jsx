@@ -46,6 +46,7 @@ class BlockExportModal extends React.Component {
             embedFragment: '',
             fullHtmlDocument: '',
             baseFileName: 'mkeblock-blocks',
+            captureLabel: '',
             statusMessage: '',
             error: ''
         };
@@ -70,7 +71,8 @@ class BlockExportModal extends React.Component {
             loading: true,
             error: '',
             statusMessage: '',
-            baseFileName
+            baseFileName,
+            captureLabel: (options && options.captureLabel) || ''
         });
 
         try {
@@ -206,6 +208,7 @@ class BlockExportModal extends React.Component {
         const {
             activeTab,
             baseFileName,
+            captureLabel,
             embedFragment,
             error,
             fullHtmlDocument,
@@ -263,6 +266,7 @@ class BlockExportModal extends React.Component {
                         </div>
                         {width > 0 && height > 0 ? (
                             <span className={styles.dimensionsMeta}>
+                                {captureLabel ? `${captureLabel} · ` : ''}
                                 {width} x {height} px
                             </span>
                         ) : null}

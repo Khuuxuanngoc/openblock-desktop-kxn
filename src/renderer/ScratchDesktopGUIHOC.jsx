@@ -44,6 +44,7 @@ import {
 } from './uploadSpriteRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
 import {setActiveProjectFile} from './projectFileBridge';
+import {patchBlockContextCapture} from './blockContextCapture';
 import {patchVmBuiltinBugfixes} from './vmBugfixes';
 import menuLogo from '../icon/MKEBlockMenuLogo.svg';
 
@@ -64,6 +65,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 'handleUpdateProjectTitle'
             ]);
             patchVmBuiltinBugfixes(this.props.vm);
+            patchBlockContextCapture();
             patchVmExtensionManager(this.props.vm);
             patchVmCustomExtensions(this.props.vm, () => this.props.locale);
             patchVmUploadModeBroadcast(this.props.vm, () => this.props.locale, getActiveDeviceDefaultBaud);

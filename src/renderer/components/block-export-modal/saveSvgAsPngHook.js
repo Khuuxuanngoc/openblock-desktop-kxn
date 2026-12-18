@@ -47,7 +47,8 @@ const resolveActiveBlockCanvas = fallbackEl => {
  * @returns {Promise} resolution promise once handled.
  */
 const saveSvgAsPngOverride = (element, fileName, options) => {
-    const activeElement = resolveActiveBlockCanvas(element);
+    const isSingleBlock = Boolean(options && options.isSingleBlockCapture);
+    const activeElement = isSingleBlock ? element : resolveActiveBlockCanvas(element);
     if (exportRequestListeners.size > 0) {
         exportRequestListeners.forEach(listener => {
             try {

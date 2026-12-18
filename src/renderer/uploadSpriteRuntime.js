@@ -124,6 +124,17 @@ const targetHasAnyBlocks = target => {
 };
 
 /**
+ * Check whether the hidden Upload-mode device target (`__mkeblock_device__`) currently has blocks.
+ * Used so MenuBar allows choosing a board whenever only Sprites have blocks.
+ * @param {object} vm - OpenBlock VM instance.
+ * @returns {boolean} true if the device target exists and contains at least one block.
+ */
+const deviceTargetHasBlocks = vm => {
+    const deviceTarget = findDeviceTarget(vm);
+    return Boolean(deviceTarget && targetHasAnyBlocks(deviceTarget));
+};
+
+/**
  * Ensure a hidden device target (`__mkeblock_device__`) exists for Upload-mode device blocks
  * while keeping Sprites and Stage cleanly separated for `.ob` save/load.
  * @param {object} vm - OpenBlock VM instance.
@@ -376,7 +387,33 @@ const patchVmUploadSpriteRuntime = vm => {
                     state.activeDeviceBaudRate = parsed;
                 }
             }
-            return origLoadDeviceURL(device);
+            const shouldPreserveScratchExts = Boolean(
+                state.loadingProjectDepth === 0 &&
+                device &&
+                device.deviceId &&
+                device.deviceId !== 'null' &&
+                vm.extensionManager._loadedExtensions &&
+                typeof vm.extensionManager.loadExtensionURL === 'function'
+            );
+            const prevScratchExts = shouldPreserveScratchExts ?
+                Array.from(vm.extensionManager._loadedExtensions.keys()) :
+                [];
+
+            return Promise.resolve(origLoadDeviceURL(device)).then(res => {
+                if (prevScratchExts.length > 0 && state.loadingProjectDepth === 0) {
+                    prevScratchExts.reduce(
+                        (chain, extId) => chain.then(() => {
+                            if (typeof vm.extensionManager.isExtensionLoaded === 'function' &&
+                                vm.extensionManager.isExtensionLoaded(extId)) {
+                                return null;
+                            }
+                            return vm.extensionManager.loadExtensionURL(extId).catch(() => {});
+                        }),
+                        Promise.resolve()
+                    );
+                }
+                return res;
+            });
         };
     }
 
@@ -434,6 +471,7 @@ const patchVmUploadSpriteRuntime = vm => {
 export {
     DEVICE_TARGET_NAME,
     createEffectiveRealtimeStore,
+    deviceTargetHasBlocks,
     ensureDeviceTarget,
     getActiveDeviceDefaultBaud,
     getWorkspaceScope,

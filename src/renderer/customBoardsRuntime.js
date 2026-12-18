@@ -328,7 +328,11 @@ const applyPolicyToDeviceLibraryList = (renderedList, policy = getEffectiveBoard
     const visibleDefaults = new Set(Array.isArray(settings.visibleDefaultBoards) ? settings.visibleDefaultBoards : []);
     const merged = renderedList.map(dev => {
         const ov = findBoardOverride(dev, overrides);
-        return ov ? applyBoardOverride(dev, ov) : dev;
+        const resolved = ov ? applyBoardOverride(dev, ov) : dev;
+        if (resolved && Array.isArray(resolved.programMode) && resolved.programMode.includes('upload')) {
+            return Object.assign({}, resolved, {defaultProgramMode: 'upload'});
+        }
+        return resolved;
     });
 
     if (settings.hideDefaultBoards) {

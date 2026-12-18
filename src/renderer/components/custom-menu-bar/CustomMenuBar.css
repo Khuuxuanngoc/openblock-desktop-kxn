@@ -17,6 +17,11 @@
     padding: 0 0.45rem;
 }
 
+.menuBarShell[data-mke-hide-program-mode="true"] [class*="program-mode-group"],
+.menuBarShell[data-mke-hide-program-mode="true"] [class*="programModeGroup"] {
+    display: none !important;
+}
+
 .menuBarShell [class*="program-mode-group"] {
     padding-left: 0.75rem;
     padding-right: 0.75rem;

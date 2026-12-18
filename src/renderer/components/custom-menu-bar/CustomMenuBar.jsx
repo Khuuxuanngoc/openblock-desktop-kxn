@@ -6,7 +6,9 @@ import {connect} from 'react-redux';
 
 import OriginalMenuBar from 'openblock-gui/src/components/menu-bar/menu-bar.jsx';
 import ProjectTitleInput from 'openblock-gui/src/components/menu-bar/project-title-input.jsx';
+import {openDeviceLibrary} from 'openblock-gui/src/reducers/modals';
 import CustomSB3Downloader from '../../CustomSB3Downloader.jsx';
+import {deviceTargetHasBlocks} from '../../uploadSpriteRuntime';
 import {
     getMenuBarConfig,
     subscribeLayoutBridge
@@ -79,6 +81,7 @@ class BuiltInMenuBarWrapper extends React.Component {
             isCollapsedTitleMissing: false
         };
         this.handleShellClickCapture = this.handleShellClickCapture.bind(this);
+        this.handleShellMouseUpCapture = this.handleShellMouseUpCapture.bind(this);
     }
 
     componentDidMount () {
@@ -164,11 +167,30 @@ class BuiltInMenuBarWrapper extends React.Component {
             node.removeAttribute('data-mke-orig-display');
         });
 
-        const hideList = Array.isArray(this.state.menuBarConfig.hideItems) ?
-            this.state.menuBarConfig.hideItems.map(item => String(item).trim()) :
+        const cfg = this.state.menuBarConfig || {};
+        const configuredHide = Array.isArray(cfg.hideItems) ?
+            cfg.hideItems.map(item => String(item).trim()) :
             [];
+        const hideSet = new Set(configuredHide);
+        if (cfg.showUploadFirmware !== true) {
+            hideSet.add('uploadFirmware');
+        }
+        if (cfg.showProgramMode !== true) {
+            hideSet.add('programMode');
+        }
 
-        hideList.forEach(key => {
+        let newlyHiddenCount = 0;
+        const hideNode = node => {
+            if (node && !node.hasAttribute('data-mke-addon-hidden')) {
+                node.setAttribute('data-mke-orig-display', node.style.display || '');
+                node.setAttribute('data-mke-addon-hidden', 'true');
+                node.style.display = 'none';
+                newlyHiddenCount += 1;
+            }
+        };
+
+        const hideBothModeControls = hideSet.has('uploadFirmware') && hideSet.has('programMode');
+        hideSet.forEach(key => {
             const selector = ITEM_MATCHERS[key];
             if (!selector) {
                 return;
@@ -176,13 +198,40 @@ class BuiltInMenuBarWrapper extends React.Component {
             const targets = root.querySelectorAll(selector);
             targets.forEach(match => {
                 const container = findMenuBarItemContainer(match);
-                if (container && !container.hasAttribute('data-mke-addon-hidden')) {
-                    container.setAttribute('data-mke-orig-display', container.style.display || '');
-                    container.setAttribute('data-mke-addon-hidden', 'true');
-                    container.style.display = 'none';
+                hideNode(container);
+                if (container && container.previousElementSibling &&
+                    /divider/i.test(String(container.previousElementSibling.className || ''))) {
+                    // Keep the divider right after Screenshot when both Upload Firmware & Program Mode are hidden.
+                    if (!(key === 'uploadFirmware' && hideBothModeControls)) {
+                        hideNode(container.previousElementSibling);
+                    }
                 }
             });
         });
+
+        if (newlyHiddenCount > 0 && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new Event('resize'));
+        }
+    }
+
+    handleShellMouseUpCapture (event) {
+        if (event.button !== 0) {
+            return;
+        }
+        const hitItem = event.target && typeof event.target.closest === 'function' ?
+            event.target.closest('[class*="menu-bar-item"], [class*="menuBarItem"]') :
+            null;
+        if (hitItem && hitItem.querySelector('[class*="device-icon"], [class*="deviceIcon"]')) {
+            // In MKEBlock, Sprite blocks live separately from the hidden `__mkeblock_device__` target.
+            // Allow choosing/switching a board whenever no board is selected yet or the board itself has no blocks.
+            if (!this.props.deviceId || !deviceTargetHasBlocks(this.props.vm)) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (typeof this.props.onOpenDeviceLibrary === 'function') {
+                    this.props.onOpenDeviceLibrary();
+                }
+            }
+        }
     }
 
     handleShellClickCapture (event) {
@@ -328,13 +377,17 @@ class BuiltInMenuBarWrapper extends React.Component {
             shellStyle.height = cfg.height;
         }
 
+        const hideProgramMode = cfg.showProgramMode !== true;
+
         return (
             <div
                 className={styles.menuBarShell}
+                data-mke-hide-program-mode={hideProgramMode ? 'true' : 'false'}
                 data-mke-menubar-host="true"
                 ref={this._shellRef}
                 style={shellStyle}
                 onClickCapture={this.handleShellClickCapture}
+                onMouseUpCapture={this.handleShellMouseUpCapture}
             >
                 <OriginalMenuBar {...overriddenProps} />
                 {(this.state.isCollapsedTitleMissing ||
@@ -380,16 +433,26 @@ BuiltInMenuBarWrapper.propTypes = {
     addonLocale: PropTypes.string,
     canEditTitle: PropTypes.bool,
     className: PropTypes.string,
+    deviceId: PropTypes.string,
     logo: PropTypes.string,
     onClickAbout: PropTypes.oneOfType([
         PropTypes.func,
         PropTypes.arrayOf(PropTypes.object)
-    ])
+    ]),
+    onOpenDeviceLibrary: PropTypes.func,
+    vm: PropTypes.shape({})
 };
 
-const ConnectedBuiltInMenuBar = connect(state => ({
-    addonLocale: (state && state.locales && state.locales.locale) ? state.locales.locale : 'en'
-}))(BuiltInMenuBarWrapper);
+const ConnectedBuiltInMenuBar = connect(
+    state => ({
+        addonLocale: (state && state.locales && state.locales.locale) ? state.locales.locale : 'en',
+        deviceId: state && state.scratchGui && state.scratchGui.device ? state.scratchGui.device.deviceId : null,
+        vm: state && state.scratchGui ? state.scratchGui.vm : null
+    }),
+    dispatch => ({
+        onOpenDeviceLibrary: () => dispatch(openDeviceLibrary())
+    })
+)(BuiltInMenuBarWrapper);
 
 const MenuBarAddonSlot = createAddonSlotComponent('MenuBar', ConnectedBuiltInMenuBar);
 

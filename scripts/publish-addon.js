@@ -15,34 +15,47 @@ const parseCliArgs = argv => {
     return out;
 };
 
+const parseSemverParts = version => {
+    const clean = String(version || '').trim()
+        .replace(/^v/i, '');
+    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(clean);
+    if (!match) {
+        return null;
+    }
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+};
+
+const compareSemver = (a, b) => {
+    const pa = parseSemverParts(a);
+    const pb = parseSemverParts(b);
+    if (!pa && !pb) {
+        return 0;
+    }
+    if (!pa) {
+        return -1;
+    }
+    if (!pb) {
+        return 1;
+    }
+    for (let i = 0; i < 3; i++) {
+        if (pa[i] !== pb[i]) {
+            return pa[i] - pb[i];
+        }
+    }
+    return 0;
+};
+
 /**
  * Increment patch component of a semver-like string (`1.0.1` -> `1.0.2`, `1.2.9` -> `1.2.10`).
  * @param {string} currentVersion - current manifest version string.
  * @returns {string} next bumped version string.
  */
 const bumpPatchVersion = currentVersion => {
-    const clean = String(currentVersion || '1.0.0').trim()
-        .replace(/^v/i, '');
-    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(clean);
-    if (!match) {
+    const parts = parseSemverParts(currentVersion);
+    if (!parts) {
         return '1.0.1';
     }
-    const major = Number(match[1]);
-    const minor = Number(match[2]);
-    const patch = Number(match[3]) + 1;
-    return `${major}.${minor}.${patch}`;
-};
-
-const readCurrentVersion = manifestPath => {
-    if (!fs.existsSync(manifestPath)) {
-        return '1.0.0';
-    }
-    try {
-        const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        return (raw && raw.version) ? String(raw.version) : '1.0.0';
-    } catch (err) {
-        return '1.0.0';
-    }
+    return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
 };
 
 const runGit = (repoDir, args) => {
@@ -59,6 +72,50 @@ const runGit = (repoDir, args) => {
         throw new Error(`[${path.basename(repoDir)}] git ${args.join(' ')} failed: ${errText}`);
     }
     return String(res.stdout || '').trim();
+};
+
+const readCurrentVersion = (manifestPath, pubRepoDir = null) => {
+    const candidates = [];
+    if (fs.existsSync(manifestPath)) {
+        try {
+            const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+            if (raw && raw.version) {
+                candidates.push(String(raw.version));
+            }
+        } catch (err) {
+            // Ignore malformed local manifest.
+        }
+    }
+
+    if (pubRepoDir && fs.existsSync(path.join(pubRepoDir, '.git'))) {
+        try {
+            const headManifest = runGit(pubRepoDir, ['show', 'HEAD:addon-manifest.json']);
+            const parsedHead = JSON.parse(headManifest);
+            if (parsedHead && parsedHead.version) {
+                candidates.push(String(parsedHead.version));
+            }
+        } catch (err) {
+            // Ignore if HEAD has no addon-manifest.json yet.
+        }
+
+        try {
+            const logSubjects = runGit(pubRepoDir, ['log', '-n', '30', '--pretty=format:%s']);
+            logSubjects.split(/\r?\n/).forEach(line => {
+                const match = /\bv?(\d+\.\d+\.\d+)\b/.exec(line);
+                if (match && match[1]) {
+                    candidates.push(match[1]);
+                }
+            });
+        } catch (err) {
+            // Ignore git log failures.
+        }
+    }
+
+    if (candidates.length === 0) {
+        return '1.0.0';
+    }
+    candidates.sort(compareSemver);
+    return candidates[candidates.length - 1];
 };
 
 const getCurrentBranch = repoDir => {
@@ -101,7 +158,7 @@ const publishAddon = async (options = {}) => {
     const outDir = options.outDir || pubRepoDir;
     const manifestPath = path.join(outDir, 'addon-manifest.json');
 
-    const prevVersion = readCurrentVersion(manifestPath);
+    const prevVersion = readCurrentVersion(manifestPath, pubRepoDir);
     const nextVersion = options.version ? String(options.version).trim() : bumpPatchVersion(prevVersion);
     const notes = options.notes ? String(options.notes).trim() : `OTA update v${nextVersion}`;
     const dryRun = options.dryRun === true || String(options.dryRun).toLowerCase() === 'true';

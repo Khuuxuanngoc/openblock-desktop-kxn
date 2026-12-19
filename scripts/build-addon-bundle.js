@@ -28,7 +28,19 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
     );
     const outDir = path.resolve(rootDir, options.outDir || 'dist-addon');
     const bundleFilename = options.bundleFilename || 'mkeblock-addons-renderer.js';
-    const addonVersion = options.version || '1.0.0';
+    const existingManifestPath = path.join(outDir, 'addon-manifest.json');
+    let fallbackManifestVersion = '1.0.0';
+    if (!options.version && fs.existsSync(existingManifestPath)) {
+        try {
+            const existingManifest = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'));
+            if (existingManifest && existingManifest.version) {
+                fallbackManifestVersion = String(existingManifest.version);
+            }
+        } catch (err) {
+            // Keep default 1.0.0 if existing manifest cannot be parsed.
+        }
+    }
+    const addonVersion = options.version || fallbackManifestVersion;
     const minAppVersion = options.minAppVersion || '2.6.0';
     const maxAppVersion = options.maxAppVersion || '2.99.99';
     const shouldMinify = options.minify === true ||

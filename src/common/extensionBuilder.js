@@ -339,6 +339,50 @@ const compileCppTemplateToJsExpr = (templateText, paramVarMap) => {
     return `\`${out}\``;
 };
 
+const RESERVED_JS_SHORTHAND = new Set([
+    'args', 'app', 'device', 'block', 'Blockly', 'return', 'var', 'let', 'const', 'function',
+    'if', 'else', 'for', 'while', 'switch', 'case', 'default', 'break', 'continue', 'try',
+    'catch', 'finally', 'throw', 'new', 'delete', 'typeof', 'void', 'in', 'instanceof',
+    'this', 'super', 'class', 'extends', 'export', 'import', 'true', 'false', 'null', 'undefined'
+]);
+
+/**
+ * Compile a block's per-field JavaScript snippet (either function body or full mBlock-5 arrow/function)
+ * into an inline JS expression returning the generated C++ code string.
+ * @param {string} rawJs - user-supplied JS code.
+ * @param {Array.<string>} paramNames - block parameter names exposed both on `args` and as local aliases.
+ * @returns {string} inline JS expression evaluating to the returned value.
+ */
+const compileJsFieldExpr = (rawJs, paramNames = []) => {
+    const trimmed = String(rawJs || '').trim();
+    if (!trimmed) {
+        return "''";
+    }
+    const noTrailingSemi = trimmed.replace(/;\s*$/, '');
+    const isFuncExpr = /^(?:async\s+)?function\b/.test(noTrailingSemi) ||
+        /^(?:\([^)]*\)|[a-zA-Z_$][a-zA-Z0-9_$]*)\s*=>/.test(noTrailingSemi);
+
+    if (isFuncExpr) {
+        return `((${noTrailingSemi})(args, null, null, block))`;
+    }
+
+    const safeAliases = paramNames
+        .filter(name => /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !RESERVED_JS_SHORTHAND.has(name));
+    const aliasLine = safeAliases.length > 0 ?
+        `const {${safeAliases.join(', ')}} = args;\n` :
+        '';
+    const bodyText = (!/\breturn\b/.test(trimmed) && !/[;{}]/.test(trimmed)) ?
+        `return (${trimmed});` :
+        trimmed;
+
+    const indented = `${aliasLine}${bodyText}`
+        .split(/\r?\n/)
+        .map(line => `            ${line}`)
+        .join('\n');
+
+    return `((args, Blockly, block) => {\n${indented}\n        })(args, Blockly, block)`;
+};
+
 /**
  * Convert block content with `{paramName}` placeholders into Blockly `message0` using `%1`, `%2`, ...
  * @param {string} content - block content template.
@@ -420,6 +464,27 @@ const compileBuilderProject = (project, options = {}) => {
 
     const blocksLines = [`function registerBlocks (Blockly) {`];
     const generatorLines = [`function registerGenerators (Blockly) {`];
+    const needsJsHashHelper = categories.some(cat =>
+        (Array.isArray(cat.blocks) ? cat.blocks : []).some(blk => {
+            const modes = blk && blk.codeModes;
+            return modes && (modes.declare === 'js' || modes.setup === 'js' || modes.loop === 'js' ||
+                (blk.shape === 'hat' && modes.code === 'js'));
+        })
+    );
+    if (needsJsHashHelper) {
+        generatorLines.push(
+            `    const __mkeHash = str => {`,
+            `        let h = 2166136261;`,
+            `        const s = String(str || '');`,
+            `        for (let i = 0; i < s.length; i++) {`,
+            `            h ^= s.charCodeAt(i);`,
+            `            h = Math.imul(h, 16777619);`,
+            `        }`,
+            `        return (h >>> 0).toString(36);`,
+            `    };`,
+            ``
+        );
+    }
     const toolboxCategoryStrings = [];
 
     const enMessages = {};
@@ -604,6 +669,32 @@ const compileBuilderProject = (project, options = {}) => {
                         `'${escapeSingleQuote(inc)}';`;
                 });
 
+            const codeModes = (blk.codeModes && typeof blk.codeModes === 'object') ? blk.codeModes : {};
+            const declareTrimmed = blk.declare ? blk.declare.trim() : '';
+            const setupTrimmed = blk.setup ? blk.setup.trim() : '';
+            const loopTrimmed = blk.loop ? blk.loop.trim() : '';
+            const codeRaw = (blk.code || '').trim();
+            const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
+            const isHat = blk.shape === 'hat';
+
+            const usesAnyJs = Boolean(
+                (declareTrimmed && codeModes.declare === 'js') ||
+                (setupTrimmed && codeModes.setup === 'js') ||
+                (loopTrimmed && codeModes.loop === 'js') ||
+                (codeRaw && codeModes.code === 'js')
+            );
+
+            const jsParamNames = codeParams.map(p => p.name);
+            const argsEntries = codeParams.map(p =>
+                `'${escapeSingleQuote(p.name)}': ${paramVarMap.get(p.name)}`
+            );
+            if (isHat) {
+                argsEntries.push(`'callback': fnName`);
+            }
+            const argsObjectLine = usesAnyJs ?
+                `        const args = {${argsEntries.join(', ')}};` :
+                null;
+
             const buildDynamicKeySuffix = templateStr => {
                 const used = Array.from(paramVarMap.keys()).filter(pName =>
                     new RegExp(`\\{${pName}\\}`).test(templateStr || '')
@@ -614,30 +705,32 @@ const compileBuilderProject = (project, options = {}) => {
                 return `\`_${used.map(pName => `\${${paramVarMap.get(pName)}}`).join('_')}\``;
             };
 
-            const declareTrimmed = blk.declare ? blk.declare.trim() : '';
-            const declareExpr = declareTrimmed ?
-                `        Blockly.Arduino.definitions_['${extensionId}_def_${shortHash(declareTrimmed)}' + ` +
-                `${buildDynamicKeySuffix(declareTrimmed)}] = ` +
-                `${compileCppTemplateToJsExpr(declareTrimmed, paramVarMap)};` :
-                null;
+            const buildSectionEmitLines = (trimmed, mode, targetMapProp, keyPrefix, extraVarMap = paramVarMap) => {
+                if (!trimmed) {
+                    return [];
+                }
+                if (mode === 'js') {
+                    const jsExpr = compileJsFieldExpr(
+                        trimmed,
+                        isHat ? jsParamNames.concat(['callback']) : jsParamNames
+                    );
+                    return [
+                        `        const __js_${keyPrefix} = ${jsExpr};`,
+                        `        if (__js_${keyPrefix} && String(__js_${keyPrefix}).trim()) {`,
+                        `            const __txt_${keyPrefix} = String(__js_${keyPrefix}).trim();`,
+                        `            Blockly.Arduino.${targetMapProp}['${extensionId}_${keyPrefix}_' + ` +
+                        `__mkeHash(__txt_${keyPrefix})] = __txt_${keyPrefix};`,
+                        `        }`
+                    ];
+                }
+                return [
+                    `        Blockly.Arduino.${targetMapProp}['${extensionId}_${keyPrefix}_${shortHash(trimmed)}' + ` +
+                    `${buildDynamicKeySuffix(trimmed)}] = ` +
+                    `${compileCppTemplateToJsExpr(trimmed, extraVarMap)};`
+                ];
+            };
 
-            const setupTrimmed = blk.setup ? blk.setup.trim() : '';
-            const setupExpr = setupTrimmed ?
-                `        Blockly.Arduino.setups_['${extensionId}_setup_${shortHash(setupTrimmed)}' + ` +
-                `${buildDynamicKeySuffix(setupTrimmed)}] = ` +
-                `${compileCppTemplateToJsExpr(setupTrimmed, paramVarMap)};` :
-                null;
-
-            const loopTrimmed = blk.loop ? blk.loop.trim() : '';
-            const loopExpr = loopTrimmed ?
-                `        Blockly.Arduino.loops_['${extensionId}_loop_${shortHash(loopTrimmed)}' + ` +
-                `${buildDynamicKeySuffix(loopTrimmed)}] = ` +
-                `${compileCppTemplateToJsExpr(loopTrimmed, paramVarMap)};` :
-                null;
-
-            const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
-            const isHat = blk.shape === 'hat';
-            const codeRaw = (blk.code || '').trim();
+            const declareLines = buildSectionEmitLines(declareTrimmed, codeModes.declare, 'definitions_', 'def');
 
             if (isHat) {
                 const fnExpr = `const fnName = '${opcode}_evt_' + ` +
@@ -650,78 +743,115 @@ const compileBuilderProject = (project, options = {}) => {
                     `        Blockly.Arduino.customFunctions_[fnName] = \`void \${fnName}() {\\n\${branch}}\\n\`;`
                 ];
 
-                const dynamicKey = buildDynamicKeySuffix(codeRaw || loopTrimmed);
-                let hatPollLine = null;
+                const hatVarMap = new Map(paramVarMap);
+                hatVarMap.set('callback', 'fnName');
+                const hatSetupLines = buildSectionEmitLines(
+                    setupTrimmed, codeModes.setup, 'setups_', 'setup', hatVarMap
+                );
+                const hatLoopLines = buildSectionEmitLines(
+                    loopTrimmed, codeModes.loop, 'loops_', 'loop', hatVarMap
+                );
+
+                let hatPollLines = [];
                 if (codeRaw) {
-                    const codeWithoutTokens = codeRaw.replace(/\{[a-zA-Z_][a-zA-Z0-9_]*\}/g, '');
-                    const hasStatements = /[;{}]/.test(codeWithoutTokens);
-                    const hasCallbackToken = /\{callback\}/i.test(codeRaw);
-                    const condVarMap = new Map(paramVarMap);
-                    condVarMap.set('callback', 'fnName');
-                    const loopKeyExpr = `'${extensionId}_evt_' + fnName + ${dynamicKey}`;
-                    if (hasCallbackToken || hasStatements) {
-                        const compiledExpr = compileCppTemplateToJsExpr(codeRaw, condVarMap);
-                        hatPollLine = `        Blockly.Arduino.loops_[${loopKeyExpr}] = ${compiledExpr};`;
+                    if (codeModes.code === 'js') {
+                        const jsExpr = compileJsFieldExpr(codeRaw, jsParamNames.concat(['callback']));
+                        hatPollLines = [
+                            `        const __js_evt = ${jsExpr};`,
+                            `        if (__js_evt && String(__js_evt).trim()) {`,
+                            `            const __evtTxt = String(__js_evt).trim();`,
+                            `            Blockly.Arduino.loops_['${extensionId}_evt_' + fnName] = ` +
+                            `/[;{}]/.test(__evtTxt) ? __evtTxt : \`if (\${__evtTxt}) { \${fnName}(); }\`;`,
+                            `        }`
+                        ];
                     } else {
-                        const wrappedExpr = compileCppTemplateToJsExpr(
-                            `if (${codeRaw}) { {callback}(); }`,
-                            condVarMap
-                        );
-                        hatPollLine = `        Blockly.Arduino.loops_[${loopKeyExpr}] = ${wrappedExpr};`;
+                        const codeWithoutTokens = codeRaw.replace(/\{[a-zA-Z_][a-zA-Z0-9_]*\}/g, '');
+                        const hasStatements = /[;{}]/.test(codeWithoutTokens);
+                        const hasCallbackToken = /\{callback\}/i.test(codeRaw);
+                        const dynamicKey = buildDynamicKeySuffix(codeRaw || loopTrimmed);
+                        const loopKeyExpr = `'${extensionId}_evt_' + fnName + ${dynamicKey}`;
+                        if (hasCallbackToken || hasStatements) {
+                            const compiledExpr = compileCppTemplateToJsExpr(codeRaw, hatVarMap);
+                            hatPollLines = [
+                                `        Blockly.Arduino.loops_[${loopKeyExpr}] = ${compiledExpr};`
+                            ];
+                        } else {
+                            const wrappedExpr = compileCppTemplateToJsExpr(
+                                `if (${codeRaw}) { {callback}(); }`,
+                                hatVarMap
+                            );
+                            hatPollLines = [
+                                `        Blockly.Arduino.loops_[${loopKeyExpr}] = ${wrappedExpr};`
+                            ];
+                        }
                     }
                 } else if (!loopTrimmed) {
-                    hatPollLine = `        Blockly.Arduino.loops_['${extensionId}_evt_' + fnName] = ` +
-                        `\`\${fnName}();\`;`;
+                    hatPollLines = [
+                        `        Blockly.Arduino.loops_['${extensionId}_evt_' + fnName] = \`\${fnName}();\`;`
+                    ];
                 }
-
-                const hatSetupVarMap = new Map(paramVarMap);
-                hatSetupVarMap.set('callback', 'fnName');
-                const hatSetupExpr = setupTrimmed ?
-                    `        Blockly.Arduino.setups_['${extensionId}_setup_${shortHash(setupTrimmed)}' + ` +
-                    `${buildDynamicKeySuffix(setupTrimmed)}] = ` +
-                    `${compileCppTemplateToJsExpr(setupTrimmed, hatSetupVarMap)};` :
-                    null;
-
-                const hatLoopVarMap = new Map(paramVarMap);
-                hatLoopVarMap.set('callback', 'fnName');
-                const hatLoopExpr = loopTrimmed ?
-                    `        Blockly.Arduino.loops_['${extensionId}_loop_${shortHash(loopTrimmed)}' + ` +
-                    `${buildDynamicKeySuffix(loopTrimmed)}] = ` +
-                    `${compileCppTemplateToJsExpr(loopTrimmed, hatLoopVarMap)};` :
-                    null;
 
                 generatorLines.push(
                     `    Blockly.Arduino['${opcode}'] = function (block) {`,
                     ...paramExtractLines,
                     ...includeLines,
-                    declareExpr,
                     ...branchLines,
-                    hatSetupExpr,
-                    hatLoopExpr,
-                    hatPollLine,
+                    argsObjectLine,
+                    ...declareLines,
+                    ...hatSetupLines,
+                    ...hatLoopLines,
+                    ...hatPollLines,
                     `        return null;`,
                     `    };`,
                     ``
                 );
             } else {
-                let returnLine;
-                if (isReporter) {
+                const setupLines = buildSectionEmitLines(setupTrimmed, codeModes.setup, 'setups_', 'setup');
+                const loopLines = buildSectionEmitLines(loopTrimmed, codeModes.loop, 'loops_', 'loop');
+
+                let returnLines;
+                if (codeRaw && codeModes.code === 'js') {
+                    const jsExpr = compileJsFieldExpr(codeRaw, jsParamNames);
+                    if (isReporter) {
+                        returnLines = [
+                            `        const __js_code = ${jsExpr};`,
+                            `        if (Array.isArray(__js_code)) {`,
+                            `            return __js_code;`,
+                            `        }`,
+                            `        const __repStr = (__js_code === null || typeof __js_code === 'undefined') ? ` +
+                            `'0' : String(__js_code);`,
+                            `        return [__repStr, Blockly.Arduino.ORDER_ATOMIC];`
+                        ];
+                    } else {
+                        returnLines = [
+                            `        const __js_code = ${jsExpr};`,
+                            `        if (__js_code === null || typeof __js_code === 'undefined' || __js_code === '') {`,
+                            `            return '';`,
+                            `        }`,
+                            `        const __stmtStr = String(__js_code);`,
+                            `        return __stmtStr.endsWith('\\n') ? __stmtStr : \`\${__stmtStr}\\n\`;`
+                        ];
+                    }
+                } else if (isReporter) {
                     const expr = codeRaw ? compileCppTemplateToJsExpr(codeRaw, paramVarMap) : `'0'`;
-                    returnLine = `        return [${expr}, Blockly.Arduino.ORDER_ATOMIC];`;
+                    returnLines = [`        return [${expr}, Blockly.Arduino.ORDER_ATOMIC];`];
                 } else {
-                    returnLine = codeRaw ?
-                        `        return ${compileCppTemplateToJsExpr(`${codeRaw}\n`, paramVarMap)};` :
-                        `        return '';`;
+                    returnLines = [
+                        codeRaw ?
+                            `        return ${compileCppTemplateToJsExpr(`${codeRaw}\n`, paramVarMap)};` :
+                            `        return '';`
+                    ];
                 }
 
                 generatorLines.push(
                     `    Blockly.Arduino['${opcode}'] = function (block) {`,
                     ...paramExtractLines,
                     ...includeLines,
-                    declareExpr,
-                    setupExpr,
-                    loopExpr,
-                    returnLine,
+                    argsObjectLine,
+                    ...declareLines,
+                    ...setupLines,
+                    ...loopLines,
+                    ...returnLines,
                     `    };`,
                     ``
                 );

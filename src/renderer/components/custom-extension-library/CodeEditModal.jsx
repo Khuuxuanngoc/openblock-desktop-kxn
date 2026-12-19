@@ -24,8 +24,10 @@ class CodeEditModal extends React.Component {
         super(props);
         bindAll(this, [
             'handleChange',
+            'editorWillMount',
             'editorDidMount',
             'handleInsertParam',
+            'handleSwitchMode',
             'handleOk',
             'handleCancel',
             'handleOverlayClick',
@@ -33,14 +35,33 @@ class CodeEditModal extends React.Component {
             'handleKeyDown'
         ]);
         this.state = {
-            draftValue: props.value || ''
+            draftValue: props.value || '',
+            draftMode: props.mode === 'js' ? 'js' : 'text'
         };
         this.editor = null;
         this.monaco = null;
+        this.previousTheme = 'vs';
+    }
+
+    componentWillUnmount () {
+        // Monaco shares one global active theme across all editors; restore the prior theme
+        // (e.g. Hardware panel's 'readOnlyTheme' or 'vs') when closing this dark modal.
+        if (this.monaco && this.monaco.editor && typeof this.monaco.editor.setTheme === 'function') {
+            this.monaco.editor.setTheme(this.previousTheme || 'vs');
+        }
     }
 
     handleChange (nextValue) {
         this.setState({draftValue: nextValue});
+    }
+
+    editorWillMount (monaco) {
+        this.monaco = monaco;
+        if (typeof document !== 'undefined' && document.querySelector('.monaco-editor.readOnlyTheme')) {
+            this.previousTheme = 'readOnlyTheme';
+        } else {
+            this.previousTheme = 'vs';
+        }
     }
 
     editorDidMount (editor, monaco) {
@@ -64,12 +85,17 @@ class CodeEditModal extends React.Component {
         }, 40);
     }
 
+    handleSwitchMode (event) {
+        const nextMode = event.currentTarget.dataset.mode === 'js' ? 'js' : 'text';
+        this.setState({draftMode: nextMode});
+    }
+
     handleInsertParam (event) {
         const paramName = event.currentTarget.dataset.paramName;
         if (!paramName || this.props.readOnly) {
             return;
         }
-        const token = `{${paramName}}`;
+        const token = this.state.draftMode === 'js' ? `args.${paramName}` : `{${paramName}}`;
         if (this.editor) {
             const selection = this.editor.getSelection();
             if (selection) {
@@ -93,7 +119,7 @@ class CodeEditModal extends React.Component {
             return;
         }
         if (typeof this.props.onSave === 'function') {
-            this.props.onSave(this.state.draftValue);
+            this.props.onSave(this.state.draftValue, this.state.draftMode);
         }
     }
 
@@ -125,12 +151,16 @@ class CodeEditModal extends React.Component {
 
     render () {
         const {
+            allowModeSwitch,
             language,
             params,
             readOnly,
             subtitle,
             title
         } = this.props;
+        const activeLanguage = allowModeSwitch ?
+            (this.state.draftMode === 'js' ? 'javascript' : 'cpp') :
+            (language || 'cpp');
 
         const editorOptions = Object.assign({}, MONACO_OPTIONS, {
             readOnly: Boolean(readOnly)
@@ -165,28 +195,62 @@ class CodeEditModal extends React.Component {
                         </button>
                     </div>
 
-                    {!readOnly && Array.isArray(params) && params.length > 0 ? (
+                    {!readOnly && ((Array.isArray(params) && params.length > 0) || allowModeSwitch) ? (
                         <div className={styles.paramBar}>
-                            <span className={styles.paramBarLabel}>Insert param:</span>
-                            {params.map(p => (
-                                <button
-                                    className={styles.paramChip}
-                                    data-param-name={p.name}
-                                    key={`code-param-${p.name}`}
-                                    type="button"
-                                    onClick={this.handleInsertParam}
+                            {Array.isArray(params) && params.length > 0 ? (
+                                <React.Fragment>
+                                    <span className={styles.paramBarLabel}>Insert param:</span>
+                                    {params.map(p => (
+                                        <button
+                                            className={styles.paramChip}
+                                            data-param-name={p.name}
+                                            key={`code-param-${p.name}`}
+                                            type="button"
+                                            onClick={this.handleInsertParam}
+                                        >
+                                            {this.state.draftMode === 'js' ?
+                                                `+ args.${p.name}` :
+                                                `+ {${p.name}}`}
+                                        </button>
+                                    ))}
+                                </React.Fragment>
+                            ) : null}
+                            {allowModeSwitch ? (
+                                <div
+                                    className={styles.modeSwitch}
+                                    title="Switch between C++ text template and JavaScript handler"
                                 >
-                                    {`+ {${p.name}}`}
-                                </button>
-                            ))}
+                                    <button
+                                        className={this.state.draftMode === 'text' ?
+                                            `${styles.modeBtn} ${styles.modeBtnActive}` :
+                                            styles.modeBtn}
+                                        data-mode="text"
+                                        type="button"
+                                        onClick={this.handleSwitchMode}
+                                    >
+                                        Text (C++)
+                                    </button>
+                                    <button
+                                        className={this.state.draftMode === 'js' ?
+                                            `${styles.modeBtn} ${styles.modeBtnActiveJs}` :
+                                            styles.modeBtn}
+                                        data-mode="js"
+                                        type="button"
+                                        onClick={this.handleSwitchMode}
+                                    >
+                                        JS Code
+                                    </button>
+                                </div>
+                            ) : null}
                         </div>
                     ) : null}
 
                     <div className={styles.editorWrap}>
                         <MonacoEditor
                             editorDidMount={this.editorDidMount}
+                            editorWillMount={this.editorWillMount}
                             height="100%"
-                            language={language || 'cpp'}
+                            language={activeLanguage}
                             options={editorOptions}
                             theme="vs-dark"
                             value={this.state.draftValue}
@@ -220,7 +284,9 @@ class CodeEditModal extends React.Component {
 }
 
 CodeEditModal.propTypes = {
+    allowModeSwitch: PropTypes.bool,
     language: PropTypes.string,
+    mode: PropTypes.string,
     onCancel: PropTypes.func.isRequired,
     onSave: PropTypes.func.isRequired,
     params: PropTypes.arrayOf(PropTypes.shape({

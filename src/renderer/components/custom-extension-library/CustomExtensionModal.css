@@ -672,6 +672,46 @@
     pointer-events: none;
 }
 
+.code-preview-badge-js {
+    background-color: rgba(245, 158, 11, 0.22);
+    color: #fcd34d;
+}
+
+.field-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    background-color: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.28rem;
+    padding: 1px;
+    gap: 2px;
+}
+
+.field-mode-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 0.1rem 0.42rem;
+    border-radius: 0.2rem;
+    cursor: pointer;
+}
+
+.field-mode-btn:hover {
+    color: #0f172a;
+}
+
+.field-mode-btn-active {
+    background-color: #2563eb;
+    color: #ffffff;
+}
+
+.field-mode-btn-active-js {
+    background-color: #d97706;
+    color: #ffffff;
+}
+
 .code-preview-pre {
     margin: 0;
     padding-right: 5.5rem;

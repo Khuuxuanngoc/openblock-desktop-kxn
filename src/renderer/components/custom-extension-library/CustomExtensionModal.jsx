@@ -105,6 +105,7 @@ class CustomExtensionModal extends React.Component {
             'handleRemoveInclude',
             'handleCppFieldFocus',
             'handleInsertParamIntoCpp',
+            'handleToggleCppFieldMode',
             'handleOpenCppCodeEditor',
             'handleOpenLibCodeEditor',
             'handleOpenRawCodeEditor',
@@ -927,8 +928,28 @@ class CustomExtensionModal extends React.Component {
             if (!blk) {
                 return;
             }
+            const fieldMode = blk.codeModes && blk.codeModes[targetField];
+            const token = fieldMode === 'js' ? `args.${paramName}` : `{${paramName}}`;
             const currentVal = blk[targetField] || '';
-            blk[targetField] = `${currentVal}{${paramName}}`;
+            blk[targetField] = `${currentVal}${token}`;
+        });
+    }
+
+    handleToggleCppFieldMode (e) {
+        const fieldName = e.currentTarget.getAttribute('data-cpp-field');
+        const nextMode = e.currentTarget.getAttribute('data-mode') === 'js' ? 'js' : 'text';
+        if (!fieldName) {
+            return;
+        }
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            if (!blk) {
+                return;
+            }
+            blk.codeModes = Object.assign({}, blk.codeModes || {}, {
+                [fieldName]: nextMode
+            });
         });
     }
 
@@ -940,13 +961,16 @@ class CustomExtensionModal extends React.Component {
         if (!blk || !fieldName) {
             return;
         }
+        const fieldMode = (blk.codeModes && blk.codeModes[fieldName] === 'js') ? 'js' : 'text';
         this.setState({
             focusedCppField: fieldName,
             codeEditorModal: {
                 kind: 'cppField',
                 fieldName: fieldName,
                 subtitle: fieldLabel,
-                language: 'cpp',
+                language: fieldMode === 'js' ? 'javascript' : 'cpp',
+                mode: fieldMode,
+                allowModeSwitch: true,
                 value: blk[fieldName] || '',
                 readOnly: false,
                 useBlockParams: true
@@ -988,7 +1012,7 @@ class CustomExtensionModal extends React.Component {
         });
     }
 
-    handleCodeModalSave (nextValue) {
+    handleCodeModalSave (nextValue, nextMode) {
         const modal = this.state.codeEditorModal;
         if (!modal) {
             return;
@@ -999,6 +1023,11 @@ class CustomExtensionModal extends React.Component {
                 const blk = cat && cat.blocks[this.state.selectedBlockIndex];
                 if (blk) {
                     blk[modal.fieldName] = nextValue;
+                    if (nextMode === 'js' || nextMode === 'text') {
+                        blk.codeModes = Object.assign({}, blk.codeModes || {}, {
+                            [modal.fieldName]: nextMode
+                        });
+                    }
                 }
             });
             this.setState({codeEditorModal: null});
@@ -2330,12 +2359,15 @@ class CustomExtensionModal extends React.Component {
                                             {
                                                 key: 'declare',
                                                 label: 'declare (global definitions)',
-                                                placeholder: '// e.g. Servo myServo_{pin};'
+                                                placeholder: '// e.g. Servo myServo_{pin};',
+                                                jsPlaceholder: '// JS: return "LedController_" + args.pin + ' +
+                                                    '" ctrl_" + args.pin + ";";'
                                             },
                                             {
                                                 key: 'setup',
                                                 label: 'setup (runs inside setup())',
-                                                placeholder: '// e.g. pinMode({pin}, OUTPUT);'
+                                                placeholder: '// e.g. pinMode({pin}, OUTPUT);',
+                                                jsPlaceholder: '// JS: return "pinMode(" + args.pin + ", OUTPUT);";'
                                             },
                                             {
                                                 key: 'code',
@@ -2348,22 +2380,59 @@ class CustomExtensionModal extends React.Component {
                                                     '// e.g. digitalRead({pin}) == LOW (or {callback})' :
                                                     (currentBlock.shape === 'statement' ?
                                                         '// e.g. digitalWrite({pin}, {state});' :
-                                                        '// e.g. analogRead({pin})')
+                                                        '// e.g. analogRead({pin})'),
+                                                jsPlaceholder: '// JS: if (Number(args.val) > 0)\n' +
+                                                    '//   return "LedController_" + args.pin + ".start();";\n' +
+                                                    '// return "LedController_" + args.pin + ".stop();";'
                                             },
                                             {
                                                 key: 'loop',
                                                 label: 'loop (runs repeatedly in loop() / repeat())',
-                                                placeholder: '// Optional C++ code executed inside loop()'
+                                                placeholder: '// Optional C++ code executed inside loop()',
+                                                jsPlaceholder: '// JS: return "LedController_" + args.pin + ".loop();";'
                                             }
                                         ].map(fieldCfg => {
                                             const fieldVal = currentBlock[fieldCfg.key] || '';
                                             const hasCode = Boolean(fieldVal.trim());
+                                            const fieldMode = (currentBlock.codeModes &&
+                                                currentBlock.codeModes[fieldCfg.key] === 'js') ? 'js' : 'text';
+                                            const placeholderText = fieldMode === 'js' ?
+                                                fieldCfg.jsPlaceholder :
+                                                fieldCfg.placeholder;
                                             return (
                                                 <div
                                                     className={styles.field}
                                                     key={fieldCfg.key}
                                                 >
-                                                    <label className={styles.label}>{fieldCfg.label}</label>
+                                                    <div className={styles.labelRow}>
+                                                        <label className={styles.label}>{fieldCfg.label}</label>
+                                                        <div className={styles.fieldModeSwitch}>
+                                                            <button
+                                                                className={fieldMode === 'text' ?
+                                                                    `${styles.fieldModeBtn} ` +
+                                                                    `${styles.fieldModeBtnActive}` :
+                                                                    styles.fieldModeBtn}
+                                                                data-cpp-field={fieldCfg.key}
+                                                                data-mode="text"
+                                                                type="button"
+                                                                onClick={this.handleToggleCppFieldMode}
+                                                            >
+                                                                Text
+                                                            </button>
+                                                            <button
+                                                                className={fieldMode === 'js' ?
+                                                                    `${styles.fieldModeBtn} ` +
+                                                                    `${styles.fieldModeBtnActiveJs}` :
+                                                                    styles.fieldModeBtn}
+                                                                data-cpp-field={fieldCfg.key}
+                                                                data-mode="js"
+                                                                type="button"
+                                                                onClick={this.handleToggleCppFieldMode}
+                                                            >
+                                                                JS
+                                                            </button>
+                                                        </div>
+                                                    </div>
                                                     <button
                                                         className={styles.codePreviewBox}
                                                         data-cpp-field={fieldCfg.key}
@@ -2371,8 +2440,15 @@ class CustomExtensionModal extends React.Component {
                                                         type="button"
                                                         onClick={this.handleOpenCppCodeEditor}
                                                     >
-                                                        <span className={styles.codePreviewBadge}>
-                                                            Edit in VSCode
+                                                        <span
+                                                            className={fieldMode === 'js' ?
+                                                                `${styles.codePreviewBadge} ` +
+                                                                `${styles.codePreviewBadgeJs}` :
+                                                                styles.codePreviewBadge}
+                                                        >
+                                                            {fieldMode === 'js' ?
+                                                                'JS · Edit in VSCode' :
+                                                                'Text · Edit in VSCode'}
                                                         </span>
                                                         <pre
                                                             className={hasCode ?
@@ -2380,7 +2456,7 @@ class CustomExtensionModal extends React.Component {
                                                                 `${styles.codePreviewPre} ` +
                                                                 `${styles.codePreviewPlaceholder}`}
                                                         >
-                                                            {hasCode ? fieldVal : fieldCfg.placeholder}
+                                                            {hasCode ? fieldVal : placeholderText}
                                                         </pre>
                                                     </button>
                                                 </div>
@@ -2822,17 +2898,22 @@ class CustomExtensionModal extends React.Component {
                     </div>
                     {this.state.codeEditorModal ? (
                         <CodeEditModal
+                            allowModeSwitch={Boolean(this.state.codeEditorModal.allowModeSwitch)}
                             key={`${this.state.codeEditorModal.kind}-${this.state.codeEditorModal.subtitle}`}
                             language={this.state.codeEditorModal.language}
-                            params={this.state.codeEditorModal.useBlockParams ? (
-                                (
+                            mode={this.state.codeEditorModal.mode}
+                            params={this.state.codeEditorModal.useBlockParams ? (() => {
+                                const activeBlk = (
                                     this.state.project.categories[this.state.selectedCategoryIndex] &&
                                     this.state.project.categories[this.state.selectedCategoryIndex]
-                                        .blocks[this.state.selectedBlockIndex] &&
-                                    this.state.project.categories[this.state.selectedCategoryIndex]
-                                        .blocks[this.state.selectedBlockIndex].params
-                                ) || []
-                            ) : []}
+                                        .blocks[this.state.selectedBlockIndex]
+                                ) || null;
+                                const baseParams = ((activeBlk && activeBlk.params) || [])
+                                    .filter(p => p && p.type !== 'image');
+                                return (activeBlk && activeBlk.shape === 'hat') ?
+                                    baseParams.concat([{name: 'callback'}]) :
+                                    baseParams;
+                            })() : []}
                             readOnly={Boolean(this.state.codeEditorModal.readOnly)}
                             subtitle={this.state.codeEditorModal.subtitle}
                             title="Code edit"

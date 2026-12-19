@@ -88,6 +88,42 @@
     margin-right: 0.25rem;
 }
 
+.mode-switch {
+    display: inline-flex;
+    align-items: center;
+    background-color: #0f172a;
+    border: 1px solid #475569;
+    border-radius: 0.3rem;
+    padding: 2px;
+    gap: 2px;
+    margin-left: auto;
+}
+
+.mode-btn {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.16rem 0.52rem;
+    border-radius: 0.22rem;
+    cursor: pointer;
+}
+
+.mode-btn:hover {
+    color: #e2e8f0;
+}
+
+.mode-btn-active {
+    background-color: #2563eb;
+    color: #ffffff;
+}
+
+.mode-btn-active-js {
+    background-color: #d97706;
+    color: #ffffff;
+}
+
 .param-chip {
     padding: 0.18rem 0.52rem;
     border-radius: 0.25rem;

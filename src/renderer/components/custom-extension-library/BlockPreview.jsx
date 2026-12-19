@@ -1,8 +1,16 @@
 import PropTypes from 'prop-types';
 import React from 'react';
 
-import {darkenHexColor} from '../../../common/extensionBuilder';
+import {
+    darkenHexColor,
+    normalizeHexColor
+} from '../../../common/extensionBuilder';
 import styles from './CustomExtensionModal.css';
+
+const START_HAT_PATH = 'c 25,-22 71,-22 96,0';
+const NOTCH_PATH_LEFT = 'c 2,0 3,1 4,2 l 4,4 c 1,1 2,2 4,2 h 12 c 2,0 3,-1 4,-2 l 4,-4 c 1,-1 2,-2 4,-2';
+const NOTCH_PATH_RIGHT =
+    'c -2,0 -3,1 -4,2 l -4,4 c -1,1 -2,2 -4,2 h -12 c -2,0 -3,-1 -4,-2 l -4,-4 c -1,-1 -2,-2 -4,-2';
 
 /**
  * Parse block content template into text and parameter segments for visual preview.
@@ -44,103 +52,294 @@ const tokenizeContent = (content, params) => {
     return tokens;
 };
 
-const BlockPreview = ({block, color}) => {
-    const bgColor = color || '#00BFA5';
-    const borderColor = darkenHexColor(bgColor, 0.22);
+/**
+ * Build real Scratch 3.0 SVG outline geometry for a given block shape and body dimensions.
+ * @param {string} shape - `'statement' | 'hat' | 'number' | 'string' | 'boolean'`.
+ * @param {number} width - outer block body width.
+ * @param {number} bodyHeight - block body height excluding hat dome & bottom notch.
+ * @returns {{path: string, svgW: number, svgH: number, bodyTop: number, bodyH: number}} SVG metrics.
+ */
+const buildScratchBlockSvg = (shape, width, bodyHeight) => {
+    const w = Math.max(108, Math.round(width));
+    const h = Math.max(36, Math.round(bodyHeight));
 
-    if (!block) {
-        return null;
+    if (shape === 'hat') {
+        const hatTop = 18;
+        const hatW = Math.max(w, 120);
+        const path = [
+            `M 0,${hatTop}`,
+            START_HAT_PATH,
+            `H ${hatW - 4}`,
+            `a 4,4 0 0,1 4,4`,
+            `V ${hatTop + h - 4}`,
+            `a 4,4 0 0,1 -4,4`,
+            `H 48`,
+            NOTCH_PATH_RIGHT,
+            `H 4`,
+            `a 4,4 0 0,1 -4,-4`,
+            `Z`
+        ].join(' ');
+        return {
+            path,
+            svgW: hatW + 2,
+            svgH: hatTop + h + 10,
+            bodyTop: hatTop,
+            bodyH: h
+        };
     }
 
-    if (block.shape === 'label') {
+    if (shape === 'number' || shape === 'string') {
+        const r = h / 2;
+        const pillW = Math.max(w, h + 16);
+        const path = [
+            `M ${r},0`,
+            `H ${pillW - r}`,
+            `A ${r},${r} 0 0,1 ${pillW - r},${h}`,
+            `H ${r}`,
+            `A ${r},${r} 0 0,1 ${r},0`,
+            `Z`
+        ].join(' ');
+        return {
+            path,
+            svgW: pillW + 2,
+            svgH: h + 2,
+            bodyTop: 0,
+            bodyH: h
+        };
+    }
+
+    if (shape === 'boolean') {
+        const r = h / 2;
+        const hexW = Math.max(w, h + 24);
+        const path = [
+            `M ${r},0`,
+            `H ${hexW - r}`,
+            `L ${hexW},${r}`,
+            `L ${hexW - r},${h}`,
+            `H ${r}`,
+            `L 0,${r}`,
+            `Z`
+        ].join(' ');
+        return {
+            path,
+            svgW: hexW + 2,
+            svgH: h + 2,
+            bodyTop: 0,
+            bodyH: h
+        };
+    }
+
+    // Default: statement (command) block with Scratch top & bottom puzzle notches
+    const path = [
+        `M 0,4`,
+        `A 4,4 0 0,1 4,0`,
+        `H 12`,
+        NOTCH_PATH_LEFT,
+        `H ${w - 4}`,
+        `a 4,4 0 0,1 4,4`,
+        `V ${h - 4}`,
+        `a 4,4 0 0,1 -4,4`,
+        `H 48`,
+        NOTCH_PATH_RIGHT,
+        `H 4`,
+        `a 4,4 0 0,1 -4,-4`,
+        `Z`
+    ].join(' ');
+    return {
+        path,
+        svgW: w + 2,
+        svgH: h + 10,
+        bodyTop: 6,
+        bodyH: h - 6
+    };
+};
+
+class BlockPreview extends React.Component {
+    constructor (props) {
+        super(props);
+        this._rowRef = React.createRef();
+        this.state = {
+            contentWidth: 120,
+            contentHeight: 24
+        };
+    }
+
+    componentDidMount () {
+        this.measureContent();
+    }
+
+    componentDidUpdate () {
+        this.measureContent();
+    }
+
+    measureContent () {
+        const el = this._rowRef.current;
+        if (!el) {
+            return;
+        }
+        const nextW = Math.ceil(el.scrollWidth || el.offsetWidth || 100);
+        const nextH = Math.ceil(el.offsetHeight || 24);
+        if (Math.abs(nextW - this.state.contentWidth) > 1 || Math.abs(nextH - this.state.contentHeight) > 1) {
+            this.setState({
+                contentWidth: nextW,
+                contentHeight: nextH
+            });
+        }
+    }
+
+    render () {
+        const {block, color} = this.props;
+        const bgColor = normalizeHexColor(color, '#00BFA5');
+        const borderColor = darkenHexColor(bgColor, 0.22);
+
+        if (!block) {
+            return null;
+        }
+
+        if (block.shape === 'label') {
+            return (
+                <div className={styles.previewWrap}>
+                    <div className={styles.previewLabel}>
+                        {block.content || 'Section Label'}
+                    </div>
+                </div>
+            );
+        }
+
+        const shape = block.shape || 'statement';
+        const tokens = tokenizeContent(block.content || 'my block', block.params || []);
+        const padX = shape === 'boolean' ? 24 : (shape === 'number' || shape === 'string' ? 18 : 14);
+        const padY = shape === 'statement' ? 16 : 12;
+        const metrics = buildScratchBlockSvg(
+            shape,
+            this.state.contentWidth + (padX * 2),
+            this.state.contentHeight + padY
+        );
+
         return (
             <div className={styles.previewWrap}>
-                <div className={styles.previewLabel}>
-                    {block.content || 'Section Label'}
+                <div
+                    className={styles.previewSvgStage}
+                    style={{
+                        width: `${metrics.svgW}px`,
+                        height: `${metrics.svgH}px`
+                    }}
+                >
+                    <svg
+                        className={styles.previewSvgBg}
+                        height={metrics.svgH}
+                        viewBox={`0 0 ${metrics.svgW} ${metrics.svgH}`}
+                        width={metrics.svgW}
+                    >
+                        <path
+                            d={metrics.path}
+                            fill={bgColor}
+                            stroke={borderColor}
+                            strokeLinejoin="round"
+                            strokeWidth="1"
+                            transform="translate(1, 1)"
+                        />
+                    </svg>
+                    <div
+                        className={styles.previewSvgContent}
+                        style={{
+                            top: `${metrics.bodyTop + 1}px`,
+                            height: `${metrics.bodyH}px`
+                        }}
+                    >
+                        <div
+                            className={styles.previewTokenRow}
+                            ref={this._rowRef}
+                        >
+                            {tokens.map((tok, idx) => {
+                                if (tok.kind === 'text') {
+                                    return (
+                                        <span
+                                            className={styles.previewText}
+                                            key={`txt-${idx}`}
+                                        >
+                                            {tok.value}
+                                        </span>
+                                    );
+                                }
+                                const p = tok.param;
+                                if (p.type === 'dropdown') {
+                                    const firstOpt = (p.options && p.options[0]) ?
+                                        p.options[0].label :
+                                        p.defaultValue;
+                                    return (
+                                        <span
+                                            className={styles.previewDropdown}
+                                            key={`prm-${idx}`}
+                                            style={{backgroundColor: borderColor}}
+                                        >
+                                            {firstOpt || p.name} ▾
+                                        </span>
+                                    );
+                                }
+                                if (p.type === 'image') {
+                                    const imgSize = Math.max(14, Math.min(32, Number(p.size) || 20));
+                                    const isLeading = idx === 0;
+                                    const wrapStyle = isLeading ? {
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        paddingRight: '7px',
+                                        marginRight: '2px',
+                                        borderRight: '1px solid rgba(255, 255, 255, 0.35)'
+                                    } : {
+                                        display: 'inline-flex',
+                                        alignItems: 'center'
+                                    };
+                                    return (
+                                        <span
+                                            key={`prm-${idx}`}
+                                            style={wrapStyle}
+                                        >
+                                            {p.imageDataUri ? (
+                                                <img
+                                                    alt={p.name}
+                                                    src={p.imageDataUri}
+                                                    style={{
+                                                        width: `${imgSize}px`,
+                                                        height: `${imgSize}px`,
+                                                        objectFit: 'contain'
+                                                    }}
+                                                />
+                                            ) : (
+                                                <span className={styles.previewInputSlot}>
+                                                    [icon]
+                                                </span>
+                                            )}
+                                        </span>
+                                    );
+                                }
+                                if (p.type === 'boolean') {
+                                    return (
+                                        <span
+                                            className={styles.previewBooleanSlot}
+                                            key={`prm-${idx}`}
+                                            style={{backgroundColor: borderColor}}
+                                        >
+                                            {p.name}
+                                        </span>
+                                    );
+                                }
+                                return (
+                                    <span
+                                        className={styles.previewInputSlot}
+                                        key={`prm-${idx}`}
+                                    >
+                                        {p.defaultValue || (p.type === 'string' ? 'abc' : '0')}
+                                    </span>
+                                );
+                            })}
+                        </div>
+                    </div>
                 </div>
             </div>
         );
     }
-
-    const tokens = tokenizeContent(block.content || 'my block', block.params || []);
-    let shapeClass = styles.previewBlockStatement;
-    if (block.shape === 'number' || block.shape === 'string') {
-        shapeClass = styles.previewBlockReporter;
-    } else if (block.shape === 'boolean') {
-        shapeClass = styles.previewBlockBoolean;
-    }
-
-    return (
-        <div className={styles.previewWrap}>
-            <div
-                className={`${styles.previewBlock} ${shapeClass}`}
-                style={{backgroundColor: bgColor, borderColor: borderColor}}
-            >
-                {tokens.map((tok, idx) => {
-                    if (tok.kind === 'text') {
-                        return (
-                            <span
-                                className={styles.previewText}
-                                key={`txt-${idx}`}
-                            >
-                                {tok.value}
-                            </span>
-                        );
-                    }
-                    const p = tok.param;
-                    if (p.type === 'dropdown') {
-                        const firstOpt = (p.options && p.options[0]) ? p.options[0].label : p.defaultValue;
-                        return (
-                            <span
-                                className={styles.previewDropdown}
-                                key={`prm-${idx}`}
-                                style={{backgroundColor: borderColor}}
-                            >
-                                {firstOpt || p.name} ▾
-                            </span>
-                        );
-                    }
-                    if (p.type === 'image') {
-                        return p.imageDataUri ? (
-                            <img
-                                alt={p.name}
-                                key={`prm-${idx}`}
-                                src={p.imageDataUri}
-                                style={{width: '16px', height: '16px', objectFit: 'contain'}}
-                            />
-                        ) : (
-                            <span
-                                className={styles.previewInputSlot}
-                                key={`prm-${idx}`}
-                            >
-                                [img]
-                            </span>
-                        );
-                    }
-                    if (p.type === 'boolean') {
-                        return (
-                            <span
-                                className={styles.previewBooleanSlot}
-                                key={`prm-${idx}`}
-                                style={{backgroundColor: borderColor}}
-                            >
-                                {p.name}
-                            </span>
-                        );
-                    }
-                    return (
-                        <span
-                            className={styles.previewInputSlot}
-                            key={`prm-${idx}`}
-                        >
-                            {p.defaultValue || (p.type === 'string' ? 'abc' : '0')}
-                        </span>
-                    );
-                })}
-            </div>
-        </div>
-    );
-};
+}
 
 BlockPreview.propTypes = {
     block: PropTypes.shape({
@@ -149,6 +348,7 @@ BlockPreview.propTypes = {
             defaultValue: PropTypes.string,
             imageDataUri: PropTypes.string,
             name: PropTypes.string,
+            size: PropTypes.number,
             type: PropTypes.string
         })),
         shape: PropTypes.string

@@ -8,6 +8,7 @@ const BUILDER_LOCALES = ['en', 'vi', 'zh-cn'];
 
 const BLOCK_SHAPES = [
     {value: 'statement', label: 'Command (Statement)'},
+    {value: 'hat', label: 'Event (Hat)'},
     {value: 'number', label: 'Number Reporter'},
     {value: 'string', label: 'String Reporter'},
     {value: 'boolean', label: 'Boolean'},
@@ -34,13 +35,36 @@ const CATEGORY_COLORS = [
 ];
 
 /**
+ * Normalize a hex color string to `#RRGGBB`, falling back safely on incomplete input.
+ * @param {string} rawHex - user-provided hex color (`#RGB` or `#RRGGBB`).
+ * @param {string} [fallback] - fallback `#RRGGBB` color.
+ * @returns {string} normalized `#RRGGBB` string.
+ */
+const normalizeHexColor = (rawHex, fallback = '#00BFA5') => {
+    const clean = String(rawHex || '').trim();
+    const match6 = /^#?([0-9a-fA-F]{6})$/.exec(clean);
+    if (match6) {
+        return `#${match6[1].toUpperCase()}`;
+    }
+    const match3 = /^#?([0-9a-fA-F]{3})$/.exec(clean);
+    if (match3) {
+        const exp = match3[1]
+            .split('')
+            .map(ch => ch + ch)
+            .join('');
+        return `#${exp.toUpperCase()}`;
+    }
+    return fallback;
+};
+
+/**
  * Darken a hex color by a percentage for Blockly secondaryColour.
  * @param {string} hex - hex color string like '#4C97FF'.
  * @param {number} [amount] - darkening factor 0..1.
  * @returns {string} darkened hex color.
  */
 const darkenHexColor = (hex, amount = 0.18) => {
-    const match = /^#?([0-9a-fA-F]{6})$/.exec(String(hex || '').trim());
+    const match = /^#([0-9a-fA-F]{6})$/.exec(normalizeHexColor(hex, '#3373CC'));
     if (!match) {
         return '#3373CC';
     }
@@ -145,6 +169,16 @@ const syncParamsWithContent = (content, existingParams = []) => {
                 name: name,
                 type: 'string',
                 defaultValue: 'hello',
+                options: []
+            };
+        }
+        if (lower.includes('icon') || lower.includes('img')) {
+            return {
+                name: name,
+                type: 'image',
+                defaultValue: '',
+                imageDataUri: '',
+                size: 20,
                 options: []
             };
         }
@@ -399,7 +433,7 @@ const compileBuilderProject = (project, options = {}) => {
     categories.forEach((cat, catIdx) => {
         const catKey = sanitizeIdentifier(cat.id || cat.name, `cat${catIdx + 1}`);
         const catMsgKey = `${prefix}_CAT_${catKey.toUpperCase()}`;
-        const catColor = cat.color || CATEGORY_COLORS[catIdx % CATEGORY_COLORS.length];
+        const catColor = normalizeHexColor(cat.color, CATEGORY_COLORS[catIdx % CATEGORY_COLORS.length]);
         const catSecondary = darkenHexColor(catColor);
 
         enMessages[catMsgKey] = cat.name || `Category ${catIdx + 1}`;
@@ -479,13 +513,14 @@ const compileBuilderProject = (project, options = {}) => {
                 }
                 if (param.type === 'image') {
                     const imgSrc = escapeSingleQuote(param.imageDataUri || '');
+                    const imgSize = Math.max(12, Math.min(48, Number(param.size) || 20));
                     return [
                         `                {`,
                         `                    type: 'field_image',`,
                         `                    name: '${escapeSingleQuote(param.name)}',`,
                         `                    src: '${imgSrc}',`,
-                        `                    width: 16,`,
-                        `                    height: 16,`,
+                        `                    width: ${imgSize},`,
+                        `                    height: ${imgSize},`,
                         `                    alt: '*'`,
                         `                }`
                     ].join('\n');
@@ -508,7 +543,9 @@ const compileBuilderProject = (project, options = {}) => {
             });
 
             let shapeExtension = 'shape_statement';
-            if (blk.shape === 'number') {
+            if (blk.shape === 'hat') {
+                shapeExtension = 'shape_hat';
+            } else if (blk.shape === 'number') {
                 shapeExtension = 'output_number';
             } else if (blk.shape === 'string') {
                 shapeExtension = 'output_string';
@@ -599,28 +636,96 @@ const compileBuilderProject = (project, options = {}) => {
                 null;
 
             const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
+            const isHat = blk.shape === 'hat';
             const codeRaw = (blk.code || '').trim();
-            let returnLine;
-            if (isReporter) {
-                const expr = codeRaw ? compileCppTemplateToJsExpr(codeRaw, paramVarMap) : `'0'`;
-                returnLine = `        return [${expr}, Blockly.Arduino.ORDER_ATOMIC];`;
-            } else {
-                returnLine = codeRaw ?
-                    `        return ${compileCppTemplateToJsExpr(`${codeRaw}\n`, paramVarMap)};` :
-                    `        return '';`;
-            }
 
-            generatorLines.push(
-                `    Blockly.Arduino['${opcode}'] = function (block) {`,
-                ...paramExtractLines,
-                ...includeLines,
-                declareExpr,
-                setupExpr,
-                loopExpr,
-                returnLine,
-                `    };`,
-                ``
-            );
+            if (isHat) {
+                const fnExpr = `const fnName = '${opcode}_evt_' + ` +
+                    `Object.keys(Blockly.Arduino.customFunctions_ || {}).length;`;
+                const branchLines = [
+                    `        const nextBlock = block.nextConnection && block.nextConnection.targetBlock();`,
+                    `        const rawBranch = nextBlock ? Blockly.Arduino.blockToCode(nextBlock) : '';`,
+                    `        const branch = Blockly.Arduino.prefixLines(rawBranch, Blockly.Arduino.INDENT);`,
+                    `        ${fnExpr}`,
+                    `        Blockly.Arduino.customFunctions_[fnName] = \`void \${fnName}() {\\n\${branch}}\\n\`;`
+                ];
+
+                const dynamicKey = buildDynamicKeySuffix(codeRaw || loopTrimmed);
+                let hatPollLine = null;
+                if (codeRaw) {
+                    const codeWithoutTokens = codeRaw.replace(/\{[a-zA-Z_][a-zA-Z0-9_]*\}/g, '');
+                    const hasStatements = /[;{}]/.test(codeWithoutTokens);
+                    const hasCallbackToken = /\{callback\}/i.test(codeRaw);
+                    const condVarMap = new Map(paramVarMap);
+                    condVarMap.set('callback', 'fnName');
+                    const loopKeyExpr = `'${extensionId}_evt_' + fnName + ${dynamicKey}`;
+                    if (hasCallbackToken || hasStatements) {
+                        const compiledExpr = compileCppTemplateToJsExpr(codeRaw, condVarMap);
+                        hatPollLine = `        Blockly.Arduino.loops_[${loopKeyExpr}] = ${compiledExpr};`;
+                    } else {
+                        const wrappedExpr = compileCppTemplateToJsExpr(
+                            `if (${codeRaw}) { {callback}(); }`,
+                            condVarMap
+                        );
+                        hatPollLine = `        Blockly.Arduino.loops_[${loopKeyExpr}] = ${wrappedExpr};`;
+                    }
+                } else if (!loopTrimmed) {
+                    hatPollLine = `        Blockly.Arduino.loops_['${extensionId}_evt_' + fnName] = ` +
+                        `\`\${fnName}();\`;`;
+                }
+
+                const hatSetupVarMap = new Map(paramVarMap);
+                hatSetupVarMap.set('callback', 'fnName');
+                const hatSetupExpr = setupTrimmed ?
+                    `        Blockly.Arduino.setups_['${extensionId}_setup_${shortHash(setupTrimmed)}' + ` +
+                    `${buildDynamicKeySuffix(setupTrimmed)}] = ` +
+                    `${compileCppTemplateToJsExpr(setupTrimmed, hatSetupVarMap)};` :
+                    null;
+
+                const hatLoopVarMap = new Map(paramVarMap);
+                hatLoopVarMap.set('callback', 'fnName');
+                const hatLoopExpr = loopTrimmed ?
+                    `        Blockly.Arduino.loops_['${extensionId}_loop_${shortHash(loopTrimmed)}' + ` +
+                    `${buildDynamicKeySuffix(loopTrimmed)}] = ` +
+                    `${compileCppTemplateToJsExpr(loopTrimmed, hatLoopVarMap)};` :
+                    null;
+
+                generatorLines.push(
+                    `    Blockly.Arduino['${opcode}'] = function (block) {`,
+                    ...paramExtractLines,
+                    ...includeLines,
+                    declareExpr,
+                    ...branchLines,
+                    hatSetupExpr,
+                    hatLoopExpr,
+                    hatPollLine,
+                    `        return null;`,
+                    `    };`,
+                    ``
+                );
+            } else {
+                let returnLine;
+                if (isReporter) {
+                    const expr = codeRaw ? compileCppTemplateToJsExpr(codeRaw, paramVarMap) : `'0'`;
+                    returnLine = `        return [${expr}, Blockly.Arduino.ORDER_ATOMIC];`;
+                } else {
+                    returnLine = codeRaw ?
+                        `        return ${compileCppTemplateToJsExpr(`${codeRaw}\n`, paramVarMap)};` :
+                        `        return '';`;
+                }
+
+                generatorLines.push(
+                    `    Blockly.Arduino['${opcode}'] = function (block) {`,
+                    ...paramExtractLines,
+                    ...includeLines,
+                    declareExpr,
+                    setupExpr,
+                    loopExpr,
+                    returnLine,
+                    `    };`,
+                    ``
+                );
+            }
 
             // Build Toolbox XML for this block
             const valueShadowXmls = params
@@ -737,5 +842,6 @@ module.exports = {
     createDefaultBuilderProject,
     darkenHexColor,
     extractParamNamesFromContent,
+    normalizeHexColor,
     syncParamsWithContent
 };

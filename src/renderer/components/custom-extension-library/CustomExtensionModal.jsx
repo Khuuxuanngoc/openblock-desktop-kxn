@@ -5,6 +5,7 @@ import React from 'react';
 import {FormattedMessage} from 'react-intl';
 
 import Modal from 'openblock-gui/src/containers/modal.jsx';
+import {createAddonSlotComponent} from '../../addonRuntime';
 
 import {
     EXTENSION_TAGS,
@@ -17,6 +18,7 @@ import {
     PARAM_TYPES,
     compileBuilderProject,
     createDefaultBuilderProject,
+    normalizeHexColor,
     syncParamsWithContent
 } from '../../../common/extensionBuilder';
 import {getCachedUserCustomExtensionsInfo} from '../../customExtensionsRuntime';
@@ -71,10 +73,13 @@ class CustomExtensionModal extends React.Component {
             'handleStopEditCategory',
             'handleCategoryNameChange',
             'handleCategoryColorClick',
+            'handleCategoryColorTextChange',
+            'handleMoveCategory',
             'handleDeleteCategory',
             'handleSelectBlock',
             'handleAddBlock',
             'handleDuplicateBlock',
+            'handleMoveBlock',
             'handleDeleteBlock',
             'handleBlockFieldChange',
             'handleBlockContentChange',
@@ -85,6 +90,9 @@ class CustomExtensionModal extends React.Component {
             'handleParamNameChange',
             'handleParamTypeChange',
             'handleParamDefaultChange',
+            'handlePickParamImage',
+            'handleClearParamImage',
+            'handleParamSizeChange',
             'handleAddDropdownOption',
             'handleToggleBatchDropdown',
             'handleBatchDropdownTextChange',
@@ -400,6 +408,48 @@ class CustomExtensionModal extends React.Component {
         });
     }
 
+    handleCategoryColorTextChange (e) {
+        const value = e.target.value;
+        const catIdx = this.state.editingCategoryIndex === null ?
+            this.state.selectedCategoryIndex :
+            this.state.editingCategoryIndex;
+        this.updateProject(proj => {
+            if (proj.categories[catIdx]) {
+                proj.categories[catIdx].color = value;
+            }
+        });
+    }
+
+    handleMoveCategory (e) {
+        e.stopPropagation();
+        const index = Number(e.currentTarget.getAttribute('data-cat-index'));
+        const dir = e.currentTarget.getAttribute('data-dir');
+        const targetIndex = dir === 'up' ? index - 1 : index + 1;
+        const cats = this.state.project.categories || [];
+        if (targetIndex < 0 || targetIndex >= cats.length) {
+            return;
+        }
+        const remapIndex = curr => {
+            if (curr === index) {
+                return targetIndex;
+            }
+            if (curr === targetIndex) {
+                return index;
+            }
+            return curr;
+        };
+        this.updateProject(proj => {
+            const moved = proj.categories[index];
+            proj.categories[index] = proj.categories[targetIndex];
+            proj.categories[targetIndex] = moved;
+        }, {
+            selectedCategoryIndex: remapIndex(this.state.selectedCategoryIndex),
+            editingCategoryIndex: this.state.editingCategoryIndex === null ?
+                null :
+                remapIndex(this.state.editingCategoryIndex)
+        });
+    }
+
     handleDeleteCategory (e) {
         e.stopPropagation();
         const index = Number(e.currentTarget.getAttribute('data-cat-index'));
@@ -475,6 +525,35 @@ class CustomExtensionModal extends React.Component {
         });
     }
 
+    handleMoveBlock (e) {
+        e.stopPropagation();
+        const index = Number(e.currentTarget.getAttribute('data-blk-index'));
+        const dir = e.currentTarget.getAttribute('data-dir');
+        const cat = this.getCurrentCategory();
+        const blocks = (cat && cat.blocks) || [];
+        const targetIndex = dir === 'up' ? index - 1 : index + 1;
+        if (targetIndex < 0 || targetIndex >= blocks.length) {
+            return;
+        }
+        let nextSelected = this.state.selectedBlockIndex;
+        if (nextSelected === index) {
+            nextSelected = targetIndex;
+        } else if (nextSelected === targetIndex) {
+            nextSelected = index;
+        }
+        this.updateProject(proj => {
+            const targetCat = proj.categories[this.state.selectedCategoryIndex];
+            if (!targetCat || !targetCat.blocks[index] || !targetCat.blocks[targetIndex]) {
+                return;
+            }
+            const moved = targetCat.blocks[index];
+            targetCat.blocks[index] = targetCat.blocks[targetIndex];
+            targetCat.blocks[targetIndex] = moved;
+        }, {
+            selectedBlockIndex: nextSelected
+        });
+    }
+
     handleDeleteBlock (e) {
         e.stopPropagation();
         const index = Number(e.currentTarget.getAttribute('data-blk-index'));
@@ -540,7 +619,9 @@ class CustomExtensionModal extends React.Component {
                 return;
             }
             const existingNames = new Set((blk.params || []).map(p => p.name));
-            const base = paramType === 'dropdown' ? 'option' : (paramType === 'string' ? 'text' : 'val');
+            const base = paramType === 'dropdown' ?
+                'option' :
+                (paramType === 'string' ? 'text' : (paramType === 'image' ? 'icon' : 'val'));
             let idx = 1;
             let candidate = base;
             while (existingNames.has(candidate)) {
@@ -551,6 +632,9 @@ class CustomExtensionModal extends React.Component {
             const rawContent = String(blk.content || '');
             if (typeof replaceAtPos === 'number' && replaceAtPos > 0 && rawContent.charAt(replaceAtPos - 1) === '@') {
                 blk.content = rawContent.slice(0, replaceAtPos - 1) + token + rawContent.slice(replaceAtPos);
+            } else if (paramType === 'image') {
+                // Place block icons at the left edge by default, matching Upload Mode Broadcast styling.
+                blk.content = rawContent ? `${token} ${rawContent}` : token;
             } else {
                 blk.content = rawContent ? `${rawContent} ${token}` : token;
             }
@@ -558,7 +642,11 @@ class CustomExtensionModal extends React.Component {
             const newParam = {
                 name: candidate,
                 type: paramType,
-                defaultValue: paramType === 'string' ? 'hello' : (paramType === 'boolean' ? 'true' : '1'),
+                defaultValue: paramType === 'string' ?
+                    'hello' :
+                    (paramType === 'boolean' ? 'true' : (paramType === 'image' ? '' : '1')),
+                imageDataUri: '',
+                size: 20,
                 options: paramType === 'dropdown' ? [
                     {label: 'Option 1', value: '1'},
                     {label: 'Option 2', value: '0'}
@@ -628,6 +716,11 @@ class CustomExtensionModal extends React.Component {
                 ];
                 param.defaultValue = '1';
             }
+            if (nextType === 'image') {
+                param.imageDataUri = param.imageDataUri || '';
+                param.size = Number(param.size) || 20;
+                param.defaultValue = '';
+            }
         });
     }
 
@@ -639,6 +732,54 @@ class CustomExtensionModal extends React.Component {
             const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
             if (param) {
                 param.defaultValue = value;
+            }
+        });
+    }
+
+    handlePickParamImage (e) {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) {
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            const dataUri = typeof reader.result === 'string' ? reader.result : '';
+            if (!dataUri) {
+                return;
+            }
+            this.updateProject(proj => {
+                const cat = proj.categories[this.state.selectedCategoryIndex];
+                const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+                const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+                if (param) {
+                    param.imageDataUri = dataUri;
+                    param.size = Number(param.size) || 20;
+                }
+            });
+        };
+        reader.readAsDataURL(file);
+    }
+
+    handleClearParamImage () {
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.imageDataUri = '';
+            }
+        });
+    }
+
+    handleParamSizeChange (e) {
+        const nextSize = Math.max(12, Math.min(48, Number(e.target.value) || 20));
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.size = nextSize;
             }
         });
     }
@@ -1588,11 +1729,33 @@ class CustomExtensionModal extends React.Component {
                                     <div className={styles.catItemMain}>
                                         <span
                                             className={styles.colorDot}
-                                            style={{backgroundColor: cat.color || '#00BFA5'}}
+                                            style={{backgroundColor: normalizeHexColor(cat.color, '#00BFA5')}}
                                         />
                                         <span className={styles.itemLabel}>{cat.name || 'Category'}</span>
                                     </div>
                                     <div className={styles.itemActions}>
+                                        <button
+                                            className={styles.iconBtn}
+                                            data-cat-index={idx}
+                                            data-dir="up"
+                                            disabled={idx === 0}
+                                            title="Move category up"
+                                            type="button"
+                                            onClick={this.handleMoveCategory}
+                                        >
+                                            ↑
+                                        </button>
+                                        <button
+                                            className={styles.iconBtn}
+                                            data-cat-index={idx}
+                                            data-dir="down"
+                                            disabled={idx === categories.length - 1}
+                                            title="Move category down"
+                                            type="button"
+                                            onClick={this.handleMoveCategory}
+                                        >
+                                            ↓
+                                        </button>
                                         <button
                                             className={styles.iconBtn}
                                             data-cat-index={idx}
@@ -1625,7 +1788,7 @@ class CustomExtensionModal extends React.Component {
                                         <div className={styles.colorPalette}>
                                             {CATEGORY_COLORS.map(colorHex => (
                                                 <button
-                                                    className={cat.color === colorHex ?
+                                                    className={normalizeHexColor(cat.color, '') === colorHex ?
                                                         `${styles.colorSwatch} ${styles.colorSwatchActive}` :
                                                         styles.colorSwatch}
                                                     data-color={colorHex}
@@ -1635,6 +1798,24 @@ class CustomExtensionModal extends React.Component {
                                                     onClick={this.handleCategoryColorClick}
                                                 />
                                             ))}
+                                        </div>
+                                        <div className={styles.customColorRow}>
+                                            <input
+                                                className={styles.colorPickerInput}
+                                                title="Pick custom category color"
+                                                type="color"
+                                                value={normalizeHexColor(cat.color, '#00BFA5')}
+                                                onChange={this.handleCategoryColorTextChange}
+                                            />
+                                            <input
+                                                className={styles.hexColorInput}
+                                                maxLength={7}
+                                                placeholder="#00BFA5"
+                                                title="Custom Hex color (#RRGGBB)"
+                                                type="text"
+                                                value={cat.color || '#00BFA5'}
+                                                onChange={this.handleCategoryColorTextChange}
+                                            />
                                         </div>
                                         <button
                                             className={`${styles.button} ${styles.buttonSmall}`}
@@ -1683,6 +1864,28 @@ class CustomExtensionModal extends React.Component {
                                     </span>
                                 </div>
                                 <div className={styles.itemActions}>
+                                    <button
+                                        className={styles.iconBtn}
+                                        data-blk-index={idx}
+                                        data-dir="up"
+                                        disabled={idx === 0}
+                                        title="Move block up"
+                                        type="button"
+                                        onClick={this.handleMoveBlock}
+                                    >
+                                        ↑
+                                    </button>
+                                    <button
+                                        className={styles.iconBtn}
+                                        data-blk-index={idx}
+                                        data-dir="down"
+                                        disabled={idx === blocks.length - 1}
+                                        title="Move block down"
+                                        type="button"
+                                        onClick={this.handleMoveBlock}
+                                    >
+                                        ↓
+                                    </button>
                                     <button
                                         className={styles.iconBtn}
                                         data-blk-index={idx}
@@ -1796,6 +1999,14 @@ class CustomExtensionModal extends React.Component {
                                             >
                                                 + Boolean
                                             </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="image"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Icon
+                                            </button>
                                         </div>
                                     )}
                                 </div>
@@ -1811,7 +2022,7 @@ class CustomExtensionModal extends React.Component {
                                 {this.state.atMenuOpen && currentBlock.shape !== 'label' ? (
                                     <div className={styles.atMenu}>
                                         <div className={styles.atMenuHeader}>Select Parameter Type</div>
-                                        {PARAM_TYPES.filter(pt => pt.value !== 'image').map(pt => (
+                                        {PARAM_TYPES.map(pt => (
                                             <button
                                                 className={styles.atMenuItem}
                                                 data-param-type={pt.value}
@@ -1961,6 +2172,70 @@ class CustomExtensionModal extends React.Component {
                                                     </div>
                                                 ))}
                                             </div>
+                                        ) : (activeParam.type === 'image' ? (
+                                            <div className={styles.field}>
+                                                <label className={styles.label}>Block Icon (PNG / SVG)</label>
+                                                <div className={styles.iconParamRow}>
+                                                    <div
+                                                        className={styles.iconParamThumb}
+                                                        style={{
+                                                            backgroundColor: normalizeHexColor(
+                                                                currentCategory ? currentCategory.color : '#00BFA5',
+                                                                '#00BFA5'
+                                                            )
+                                                        }}
+                                                    >
+                                                        {activeParam.imageDataUri ? (
+                                                            <img
+                                                                alt={activeParam.name}
+                                                                src={activeParam.imageDataUri}
+                                                                style={{
+                                                                    width: `${Math.max(14, Math.min(28, Number(activeParam.size) || 20))}px`, // eslint-disable-line max-len
+                                                                    height: `${Math.max(14, Math.min(28, Number(activeParam.size) || 20))}px`, // eslint-disable-line max-len
+                                                                    objectFit: 'contain'
+                                                                }}
+                                                            />
+                                                        ) : (
+                                                            <span style={{color: '#ffffff', fontSize: '0.68rem'}}>
+                                                                icon
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <label className={styles.iconFileLabel}>
+                                                        Choose Icon...
+                                                        <input
+                                                            accept="image/png,image/jpeg,image/svg+xml,image/gif"
+                                                            style={{display: 'none'}}
+                                                            type="file"
+                                                            onChange={this.handlePickParamImage}
+                                                        />
+                                                    </label>
+                                                    <select
+                                                        className={styles.iconSizeSelect}
+                                                        title="Icon size inside block"
+                                                        value={String(Number(activeParam.size) || 20)}
+                                                        onChange={this.handleParamSizeChange}
+                                                    >
+                                                        <option value="16">16 x 16</option>
+                                                        <option value="20">20 x 20</option>
+                                                        <option value="24">24 x 24</option>
+                                                        <option value="28">28 x 28</option>
+                                                    </select>
+                                                    {activeParam.imageDataUri ? (
+                                                        <button
+                                                            className={`${styles.button} ${styles.buttonSmall}`}
+                                                            type="button"
+                                                            onClick={this.handleClearParamImage}
+                                                        >
+                                                            Clear
+                                                        </button>
+                                                    ) : null}
+                                                </div>
+                                                <span className={styles.hint}>
+                                                    Mẹo: Đặt <code>{`{${activeParam.name}}`}</code> ở đầu
+                                                    {' '}Content để hiển thị icon bên trái khối.
+                                                </span>
+                                            </div>
                                         ) : (
                                             <div className={styles.field}>
                                                 <label className={styles.label}>Default value</label>
@@ -1971,7 +2246,7 @@ class CustomExtensionModal extends React.Component {
                                                     onChange={this.handleParamDefaultChange}
                                                 />
                                             </div>
-                                        )}
+                                        ))}
                                     </div>
                                 </div>
                             ) : null}
@@ -1980,9 +2255,9 @@ class CustomExtensionModal extends React.Component {
                                 <div className={styles.paramBox}>
                                     <div className={styles.columnHeader}>
                                         <span>Upload transcode (Arduino C++)</span>
-                                        {params.length > 0 ? (
+                                        {(params.some(p => p.type !== 'image') || currentBlock.shape === 'hat') ? (
                                             <div className={styles.chipBar}>
-                                                {params.map(p => (
+                                                {params.filter(p => p.type !== 'image').map(p => (
                                                     <button
                                                         className={styles.chipBtn}
                                                         data-param-name={p.name}
@@ -1994,6 +2269,18 @@ class CustomExtensionModal extends React.Component {
                                                         {`+ {${p.name}}`}
                                                     </button>
                                                 ))}
+                                                {currentBlock.shape === 'hat' ? (
+                                                    <button
+                                                        className={styles.chipBtn}
+                                                        data-param-name="callback"
+                                                        key="ins-callback"
+                                                        title="Insert generated event handler function name {callback}"
+                                                        type="button"
+                                                        onClick={this.handleInsertParamIntoCpp}
+                                                    >
+                                                        + {'{callback}'}
+                                                    </button>
+                                                ) : null}
                                             </div>
                                         ) : null}
                                     </div>
@@ -2052,12 +2339,16 @@ class CustomExtensionModal extends React.Component {
                                             },
                                             {
                                                 key: 'code',
-                                                label: currentBlock.shape === 'statement' ?
-                                                    'code (statement body)' :
-                                                    'code (C++ return expression)',
-                                                placeholder: currentBlock.shape === 'statement' ?
-                                                    '// e.g. digitalWrite({pin}, {state});' :
-                                                    '// e.g. analogRead({pin})'
+                                                label: currentBlock.shape === 'hat' ?
+                                                    'event condition (checked in repeat(), calls attached blocks)' :
+                                                    (currentBlock.shape === 'statement' ?
+                                                        'code (statement body)' :
+                                                        'code (C++ return expression)'),
+                                                placeholder: currentBlock.shape === 'hat' ?
+                                                    '// e.g. digitalRead({pin}) == LOW (or {callback})' :
+                                                    (currentBlock.shape === 'statement' ?
+                                                        '// e.g. digitalWrite({pin}, {state});' :
+                                                        '// e.g. analogRead({pin})')
                                             },
                                             {
                                                 key: 'loop',
@@ -2563,4 +2854,22 @@ CustomExtensionModal.propTypes = {
     onRequestClose: PropTypes.func.isRequired
 };
 
-export default CustomExtensionModal;
+const ExtensionBuilderSlot = createAddonSlotComponent('ExtensionBuilder', CustomExtensionModal);
+
+/**
+ * OTA-overridable Extension Builder host forwarding built-in `CustomExtensionModal` component as fallback.
+ * @param {object} props - modal props forwarded from ExtensionLibrary.
+ * @returns {React.Element} Extension Builder modal or OTA addon override.
+ */
+const CustomExtensionModalHost = props => (
+    <ExtensionBuilderSlot
+        {...props}
+        BuiltInExtensionBuilder={CustomExtensionModal}
+    />
+);
+
+export {
+    CustomExtensionModal as BuiltInExtensionBuilder
+};
+
+export default CustomExtensionModalHost;

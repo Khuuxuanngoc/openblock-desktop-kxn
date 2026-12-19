@@ -23,6 +23,7 @@ import {
     removeStyle,
     resetAllLayoutOverrides
 } from './addonLayoutBridge';
+import * as extensionBuilderUtils from '../common/extensionBuilder';
 import {
     configureUploadBroadcast,
     resetUploadBroadcastOverrides
@@ -36,6 +37,7 @@ import {
 const ADDON_SLOT_NAMES = [
     'DeviceLibrary',
     'ExtensionLibrary',
+    'ExtensionBuilder',
     'TipsLibrary',
     'Cards',
     'BlockExportModal',
@@ -216,7 +218,8 @@ const initAddonHost = async (libs = {}) => {
         const mergedLibs = Object.assign({
             React,
             PropTypes,
-            ipcRenderer
+            ipcRenderer,
+            extensionBuilder: extensionBuilderUtils
         }, libs);
         mergedLibs.electronCompat = {ipcRenderer: mergedLibs.ipcRenderer};
         mergedLibs.reactReduxCompat = {connect: mergedLibs.connect};

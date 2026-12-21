@@ -148,6 +148,44 @@ const patchOpenBlockLinkArduinoBuild = () => {
 
 patchOpenBlockLinkArduinoBuild();
 
+const activeSerialSessions = new Set();
+
+const patchOpenBlockLinkSerialSessions = () => {
+    const cache = Module._cache || {};
+    const serialModuleKey = Object.keys(cache).find(key =>
+        /[\\/]openblock-link[\\/]src[\\/]session[\\/]serialport\.js$/i.test(key)
+    );
+    const SerialSessionClass = serialModuleKey && cache[serialModuleKey] && cache[serialModuleKey].exports;
+    if (!SerialSessionClass || !SerialSessionClass.prototype || SerialSessionClass.prototype.__mkeSessionTracked) {
+        return;
+    }
+
+    SerialSessionClass.prototype.__mkeSessionTracked = true;
+    const origConnect = SerialSessionClass.prototype.connect;
+    const origDisconnect = SerialSessionClass.prototype.disconnect;
+    const origDispose = SerialSessionClass.prototype.dispose;
+
+    SerialSessionClass.prototype.connect = async function (...args) {
+        const res = await origConnect.apply(this, args);
+        if (this.peripheral && this.peripheral.isOpen) {
+            activeSerialSessions.add(this);
+        }
+        return res;
+    };
+
+    SerialSessionClass.prototype.disconnect = function (...args) {
+        activeSerialSessions.delete(this);
+        return origDisconnect.apply(this, args);
+    };
+
+    SerialSessionClass.prototype.dispose = function (...args) {
+        activeSerialSessions.delete(this);
+        return origDispose.apply(this, args);
+    };
+};
+
+patchOpenBlockLinkSerialSessions();
+
 class OpenblockDesktopLink {
     constructor () {
         this._resourceServer = null;
@@ -182,6 +220,49 @@ class OpenblockDesktopLink {
 
     get resourceServer () {
         return this._resourceServer;
+    }
+
+    /**
+     * List serial port paths currently held open by active MKEBlock Link sessions.
+     * @returns {Array.<string>} open serial port paths.
+     */
+    getConnectedPorts () {
+        const ports = [];
+        activeSerialSessions.forEach(session => {
+            if (session && session.peripheral && session.peripheral.isOpen && session.peripheral.path) {
+                ports.push(session.peripheral.path);
+            }
+        });
+        return ports;
+    }
+
+    /**
+     * Disconnect and release an open serial port held by MKEBlock Link so external tools (e.g. `esptool`)
+     * can access the port without Access Denied errors.
+     * @param {?string} [targetPort] - optional port path to match; releases first open session if omitted.
+     * @returns {Promise<?string>} released port path or null if none matched.
+     */
+    async releasePort (targetPort = null) {
+        const cleanTarget = targetPort ? String(targetPort).trim()
+            .toLowerCase() : '';
+        for (const session of Array.from(activeSerialSessions)) {
+            const pPath = session && session.peripheral && session.peripheral.path;
+            if (!pPath || !session.peripheral.isOpen) {
+                continue;
+            }
+            if (!cleanTarget || pPath.toLowerCase() === cleanTarget) {
+                try {
+                    await session.disconnect();
+                    if (typeof session.sendRemoteRequest === 'function') {
+                        session.sendRemoteRequest('peripheralUnplug', null);
+                    }
+                } catch (err) {
+                    // Best-effort close before external flash.
+                }
+                return pPath;
+            }
+        }
+        return null;
     }
 
     installDriver (callback = null) {

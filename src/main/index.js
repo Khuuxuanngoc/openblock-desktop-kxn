@@ -34,6 +34,7 @@ import {
     saveCustomExtension
 } from './customExtensionsStore';
 import {
+    addOrActivateBoardRegistry,
     fetchOnlineBoardsRegistry,
     getOfficialBoardBuyUrls,
     getOnlineBoardConfig,
@@ -43,6 +44,7 @@ import {
     seedBundledDefaultBoards
 } from './onlineBoardManager';
 import {
+    addOrActivateRegistry,
     fetchOnlineRegistry,
     getOfficialExtensionBuyUrls,
     getOnlineExtensionConfig,
@@ -51,12 +53,20 @@ import {
     removeRegistryUrl
 } from './onlineExtensionManager';
 import {
+    addOrActivateTutorialRegistry,
     fetchOnlineTutorialsRegistry,
     getOnlineTutorialConfig,
     importLocalTutorialsManifest,
     loadTutorialSampleProject,
     removeTutorialRegistryUrl
 } from './onlineTutorialManager';
+import {
+    abortFirmwareFlash,
+    downloadFirmwareToCache,
+    flashMicroPythonFirmware,
+    listSerialPorts
+} from './firmwareFlasher';
+import {normalizeGitHubFileUrl} from './githubRegistryClient';
 import {
     checkAddonUpdates,
     clearAddonBundle,
@@ -1553,6 +1563,148 @@ ipcMain.handle('addons:sync-silent', async () => {
         return {ok: false, updated: false, error: err.message};
     }
 });
+
+const resolveAddonRegistryUrl = (rawInput, defaultFile) => {
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) {
+        return '';
+    }
+    if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(trimmed)) {
+        return `https://raw.githubusercontent.com/${trimmed}/main/${defaultFile}`;
+    }
+    return normalizeGitHubFileUrl(trimmed);
+};
+
+const applyRegistryDescriptor = (entry, defaultFile, applyFn, getCurrentFn) => {
+    if (!entry) {
+        return getCurrentFn(storage);
+    }
+    const items = [];
+    if (typeof entry === 'string') {
+        items.push({url: entry, activate: true});
+    } else if (typeof entry === 'object') {
+        if (Array.isArray(entry.extraUrls)) {
+            entry.extraUrls.forEach(item => {
+                if (typeof item === 'string') {
+                    items.push({url: item, activate: false});
+                } else if (item && item.url) {
+                    items.push({url: item.url, name: item.name, activate: Boolean(item.activate)});
+                }
+            });
+        }
+        if (entry.url) {
+            items.push({url: entry.url, name: entry.name, activate: entry.activate !== false});
+        }
+    }
+    const prevActive = (getCurrentFn(storage) || {}).activeRegistryUrl;
+    let updated = getCurrentFn(storage);
+    items.forEach(item => {
+        const resolvedUrl = resolveAddonRegistryUrl(item.url, defaultFile);
+        if (resolvedUrl) {
+            updated = applyFn(storage, resolvedUrl, item.name);
+        }
+    });
+    const wantActivate = items.some(item => item.activate);
+    if (!wantActivate && prevActive && prevActive !== (updated && updated.activeRegistryUrl)) {
+        applyFn(storage, prevActive);
+        updated = getCurrentFn(storage);
+    }
+    return updated;
+};
+
+ipcMain.handle('addons:get-registries', () => ({
+    ok: true,
+    extensions: getOnlineExtensionConfig(storage),
+    boards: getOnlineBoardConfig(storage),
+    tutorials: getOnlineTutorialConfig(storage)
+}));
+
+ipcMain.handle('addons:configure-registries', (event, payload = {}) => {
+    try {
+        const cfg = (payload && typeof payload === 'object') ? payload : {};
+        const extensions = cfg.extensions ?
+            applyRegistryDescriptor(
+                cfg.extensions,
+                'registry.json',
+                addOrActivateRegistry,
+                getOnlineExtensionConfig
+            ) :
+            getOnlineExtensionConfig(storage);
+        const boards = cfg.boards ?
+            applyRegistryDescriptor(
+                cfg.boards,
+                'boards.json',
+                addOrActivateBoardRegistry,
+                getOnlineBoardConfig
+            ) :
+            getOnlineBoardConfig(storage);
+        const tutorials = cfg.tutorials ?
+            applyRegistryDescriptor(
+                cfg.tutorials,
+                'tutorials.json',
+                addOrActivateTutorialRegistry,
+                getOnlineTutorialConfig
+            ) :
+            getOnlineTutorialConfig(storage);
+
+        return {
+            ok: true,
+            extensions,
+            boards,
+            tutorials
+        };
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+const sendFirmwareProgress = (sender, payload) => {
+    try {
+        if (sender && !sender.isDestroyed()) {
+            sender.send('firmware:progress', payload);
+        }
+    } catch (err) {
+        // Ignore progress emission if window already closed.
+    }
+};
+
+ipcMain.handle('firmware:list-ports', async () => {
+    try {
+        const ports = await listSerialPorts();
+        return {
+            ok: true,
+            ports,
+            connectedPorts: desktopLink.getConnectedPorts()
+        };
+    } catch (err) {
+        return {ok: false, error: err.message, ports: [], connectedPorts: []};
+    }
+});
+
+ipcMain.handle('firmware:download', async (event, options = {}) => {
+    try {
+        return await downloadFirmwareToCache(options || {});
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('firmware:flash', async (event, options = {}) => {
+    try {
+        return await flashMicroPythonFirmware(
+            options || {},
+            desktopLink,
+            progress => sendFirmwareProgress(event.sender, progress)
+        );
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('firmware:abort', () => ({
+    ok: true,
+    aborted: abortFirmwareFlash()
+}));
 
 ipcMain.handle('app:open-external', async (event, rawUrl) => {
     try {

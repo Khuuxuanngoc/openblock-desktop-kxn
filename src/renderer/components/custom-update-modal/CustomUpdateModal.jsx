@@ -2,6 +2,9 @@ import React from 'react';
 import {IntlProvider, injectIntl, intlShape} from 'react-intl';
 import OriginalUpdateModal from 'openblock-gui/src/components/update-modal/update-modal.jsx';
 
+import {createAddonSlotComponent} from '../../addonRuntime';
+import {getTranslationOverrides} from '../../customTranslationsBridge';
+
 /**
  * Rebrand update-modal messages (including `gui.updateModel.alreadyLatestTips`) from OpenBlock to MKEBlock
  * across all locales without duplicating upstream `update-modal.jsx` layout.
@@ -27,6 +30,8 @@ const CustomUpdateModal = props => {
             'MKEBlock đang ở phiên bản mới nhất.' :
             'MKEBlock is already the latest version.';
     }
+
+    Object.assign(patchedMessages, getTranslationOverrides(intl.locale));
 
     const wrappedIntl = Object.assign({}, intl, {
         messages: patchedMessages,
@@ -58,4 +63,4 @@ CustomUpdateModal.propTypes = {
     intl: intlShape
 };
 
-export default injectIntl(CustomUpdateModal);
+export default createAddonSlotComponent('UpdateModal', injectIntl(CustomUpdateModal));

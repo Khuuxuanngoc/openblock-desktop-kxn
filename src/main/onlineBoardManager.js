@@ -1050,6 +1050,7 @@ export {
     DEFAULT_BOARD_POLICY,
     DEFAULT_BOARDS_URL,
     SAMPLE_BOARDS_JSON,
+    addOrActivateBoardRegistry,
     fetchOnlineBoardsRegistry,
     getOfficialBoardBuyUrls,
     getOnlineBoardConfig,

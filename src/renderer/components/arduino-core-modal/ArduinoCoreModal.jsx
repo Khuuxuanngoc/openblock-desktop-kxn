@@ -4,6 +4,7 @@ import classNames from 'classnames';
 import PropTypes from 'prop-types';
 import React from 'react';
 
+import {createAddonSlotComponent} from '../../addonRuntime';
 import styles from './ArduinoCoreModal.css';
 
 class ArduinoCoreModal extends React.Component {
@@ -648,4 +649,4 @@ ArduinoCoreModal.propTypes = {
     visible: PropTypes.bool
 };
 
-export default ArduinoCoreModal;
+export default createAddonSlotComponent('ArduinoCoreModal', ArduinoCoreModal);

@@ -3,6 +3,7 @@ const layoutListeners = new Set();
 
 let menuBarConfig = {};
 let layoutConfig = {};
+let hardwareToolsConfig = {};
 
 const LAYOUT_STYLE_ID = '__mke_layout_config__';
 const MENUBAR_STYLE_ID = '__mke_menubar_theme__';
@@ -14,6 +15,7 @@ const emitLayoutChanged = () => {
     const snapshot = {
         menuBarConfig: Object.assign({}, menuBarConfig),
         layoutConfig: Object.assign({}, layoutConfig),
+        hardwareToolsConfig: Object.assign({}, hardwareToolsConfig),
         styleCount: injectedStyles.size
     };
     layoutListeners.forEach(listener => {
@@ -174,17 +176,41 @@ const getMenuBarConfig = () => Object.assign({}, menuBarConfig);
 const getLayoutConfig = () => Object.assign({}, layoutConfig);
 
 /**
+ * Configure declarative toolbars & quick action buttons on the Hardware Code Editor,
+ * Serial Monitor, and Hardware Header (`{codeButtons, serialButtons, headerButtons, quickBaudrates, showCopyCode}`).
+ * @param {object} [config] - hardware tools configuration.
+ */
+const configureHardwareTools = (config = {}) => {
+    if (!config || typeof config !== 'object') {
+        return;
+    }
+    hardwareToolsConfig = Object.assign({}, config);
+    emitLayoutChanged();
+};
+
+/**
+ * Return current active Hardware Tools configuration object.
+ * @returns {object} shallow copy of hardware tools config.
+ */
+const getHardwareToolsConfig = () => Object.assign({}, hardwareToolsConfig);
+
+/**
  * Return count summary of active Phase 2 layout & MenuBar overrides for diagnostics.
  * @returns {{styleCount: number, extraButtonCount: number, hasMenuBarConfig: boolean, hasLayoutConfig: boolean}} stats.
  */
 const getLayoutAddonStats = () => ({
     styleCount: injectedStyles.size,
     extraButtonCount: Array.isArray(menuBarConfig.extraButtons) ? menuBarConfig.extraButtons.length : 0,
+    hardwareButtonCount: (
+        (Array.isArray(hardwareToolsConfig.codeButtons) ? hardwareToolsConfig.codeButtons.length : 0) +
+        (Array.isArray(hardwareToolsConfig.serialButtons) ? hardwareToolsConfig.serialButtons.length : 0) +
+        (Array.isArray(hardwareToolsConfig.headerButtons) ? hardwareToolsConfig.headerButtons.length : 0)
+    ),
     settingsItemCount: (menuBarConfig.settingsMenu && Array.isArray(menuBarConfig.settingsMenu.extraItems)) ?
         menuBarConfig.settingsMenu.extraItems.length :
         0,
     hasMenuBarConfig: Object.keys(menuBarConfig).length > 0,
-    hasLayoutConfig: Object.keys(layoutConfig).length > 0
+    hasLayoutConfig: Object.keys(layoutConfig).length > 0 || Object.keys(hardwareToolsConfig).length > 0
 });
 
 /**
@@ -202,12 +228,15 @@ const resetAllLayoutOverrides = () => {
     injectedStyles.clear();
     menuBarConfig = {};
     layoutConfig = {};
+    hardwareToolsConfig = {};
     emitLayoutChanged();
 };
 
 export {
+    configureHardwareTools,
     configureLayout,
     configureMenuBar,
+    getHardwareToolsConfig,
     getLayoutAddonStats,
     getLayoutConfig,
     getMenuBarConfig,

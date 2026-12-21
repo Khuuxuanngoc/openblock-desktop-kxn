@@ -7,6 +7,7 @@ import React from 'react';
 import {
     ADDON_SLOT_NAMES,
     clearAllSlotOverrides,
+    createAddonSlotComponent,
     executeAddonBundleCode,
     getAddonHostRuntimeState,
     subscribeAddonHost
@@ -479,4 +480,4 @@ AddonManagerModal.propTypes = {
     visible: PropTypes.bool
 };
 
-export default AddonManagerModal;
+export default createAddonSlotComponent('AddonManagerModal', AddonManagerModal);

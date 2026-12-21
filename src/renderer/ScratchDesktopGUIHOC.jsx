@@ -25,6 +25,9 @@ import {
 } from 'openblock-gui/src/reducers/modals';
 import {setUpdate} from 'openblock-gui/src/reducers/update';
 import {setDeviceData} from 'openblock-gui/src/reducers/device-data';
+import {setDeviceId, setDeviceName, setDeviceType} from 'openblock-gui/src/reducers/device';
+import {setLocales} from 'openblock-gui/src/reducers/locales';
+import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
 
 import analytics, {initialAnalytics} from 'openblock-gui/src/lib/analytics';
 import MessageBoxType from 'openblock-gui/src/lib/message-box.js';
@@ -43,9 +46,11 @@ import {
     patchVmUploadSpriteRuntime
 } from './uploadSpriteRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
-import {setActiveProjectFile} from './projectFileBridge';
+import {getActiveProjectFile, setActiveProjectFile} from './projectFileBridge';
 import {patchBlockContextCapture} from './blockContextCapture';
 import {patchVmBuiltinBugfixes} from './vmBugfixes';
+import {notifyProjectLifecycle} from './addonRuntime';
+import {initTranslationsBridge} from './customTranslationsBridge';
 import menuLogo from '../icon/MKEBlockMenuLogo.svg';
 
 /**
@@ -58,12 +63,14 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         constructor (props) {
             super(props);
             bindAll(this, [
+                'handleDesktopProjectLoaded',
                 'handleProjectTelemetryEvent',
                 'handleSetTitleFromSave',
                 'handleShowMessageBox',
                 'handleStorageInit',
                 'handleUpdateProjectTitle'
             ]);
+            this._hasInitialProjectFile = false;
             patchVmBuiltinBugfixes(this.props.vm);
             patchBlockContextCapture();
             patchVmExtensionManager(this.props.vm);
@@ -73,6 +80,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             this.props.onLoadingStarted();
             ipcRenderer.invoke('get-initial-project-data').then(async initialProjectData => {
                 const hasInitialProject = initialProjectData && (initialProjectData.length > 0);
+                this._hasInitialProjectFile = Boolean(hasInitialProject);
                 this.props.onHasInitialProject(hasInitialProject, this.props.loadingState);
                 if (!hasInitialProject) {
                     this.props.onLoadingCompleted();
@@ -144,6 +152,11 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             } catch (err) {
                 // Ignore storage quota issues.
             }
+            initTranslationsBridge({
+                messagesByLocale: this.props.messagesByLocale,
+                setLocales: this.props.onSetLocales,
+                getLocale: () => this.props.locale
+            });
         }
         componentDidUpdate (prevProps) {
             if (prevProps.locale !== this.props.locale && this.props.locale) {
@@ -157,6 +170,20 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         }
         componentWillUnmount () {
             ipcRenderer.removeListener('setTitleFromSave', this.handleSetTitleFromSave);
+        }
+        handleDesktopProjectLoaded () {
+            const activeFile = getActiveProjectFile();
+            notifyProjectLifecycle({
+                vm: this.props.vm,
+                hasInitialProject: this._hasInitialProjectFile || Boolean(activeFile && activeFile.filePath),
+                isInitialEmpty: !this._hasInitialProjectFile && !(activeFile && activeFile.filePath),
+                filePath: (activeFile && activeFile.filePath) || '',
+                selectDevice: this.props.onSelectDefaultDevice,
+                setProjectTitle: nextTitle => {
+                    this.props.onSetReduxProjectTitle(nextTitle);
+                    this.handleUpdateProjectTitle(nextTitle);
+                }
+            });
         }
         handleClickAbout () {
             ipcRenderer.send('open-about-window');
@@ -265,6 +292,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 onAbortUpdate={this.handleAbortUpdate}
                 onClickInstallDriver={this.handleClickInstallDriver}
                 onClickClearCache={this.handleClickClearCache}
+                onProjectLoaded={this.handleDesktopProjectLoaded}
                 onProjectTelemetryEvent={this.handleProjectTelemetryEvent}
                 onShowMessageBox={this.handleShowMessageBox}
                 onShowPrivacyPolicy={showPrivacyPolicy}
@@ -280,13 +308,17 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
     ScratchDesktopGUIComponent.propTypes = {
         loadingState: PropTypes.oneOf(LoadingStates),
         locale: PropTypes.string.isRequired,
+        messagesByLocale: PropTypes.shape({}),
         onFetchedInitialProjectData: PropTypes.func,
         onHasInitialProject: PropTypes.func,
         onLoadedProject: PropTypes.func,
         onLoadingCompleted: PropTypes.func,
         onLoadingStarted: PropTypes.func,
         onRequestNewProject: PropTypes.func,
+        onSelectDefaultDevice: PropTypes.func,
         onSetDeviceData: PropTypes.func.isRequired,
+        onSetLocales: PropTypes.func,
+        onSetReduxProjectTitle: PropTypes.func,
         onSetUpdate: PropTypes.func,
         // using PropTypes.instanceOf(VM) here will cause prop type warnings due to VM mismatch
         vm: GUIComponent.WrappedComponent.propTypes.vm
@@ -296,6 +328,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         return {
             loadingState: loadingState,
             locale: state.locales.locale,
+            messagesByLocale: state.locales.messagesByLocale,
             vm: state.scratchGui.vm
         };
     };
@@ -319,7 +352,17 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             return dispatch(onLoadedProject(loadingState, canSaveToServer, loadSuccess));
         },
         onRequestNewProject: () => dispatch(requestNewProject(false)),
+        onSelectDefaultDevice: device => {
+            if (!device || !device.deviceId) {
+                return;
+            }
+            dispatch(setDeviceId(device.deviceId));
+            dispatch(setDeviceName(device.name || device.deviceId));
+            dispatch(setDeviceType(device.type || 'arduino'));
+        },
         onSetDeviceData: data => dispatch(setDeviceData(data)),
+        onSetLocales: localesMessages => dispatch(setLocales(localesMessages)),
+        onSetReduxProjectTitle: title => dispatch(setProjectTitle(title)),
         onSetUpdate: arg => {
             dispatch(setUpdate(arg));
             dispatch(openUpdateModal());

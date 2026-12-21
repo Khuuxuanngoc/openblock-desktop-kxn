@@ -2,6 +2,7 @@ import React from 'react';
 import {productName} from '../../package.json';
 
 import logo from '../icon/MKEBlockLoading.svg';
+import createLiteAddonSlot from './liteAddonSlot';
 import styles from './loading.css';
 
 const LoadingElement = () => (
@@ -16,4 +17,6 @@ const LoadingElement = () => (
     </div>
 );
 
-export default <LoadingElement />;
+const LoadingWindowSlot = createLiteAddonSlot('LoadingWindow', LoadingElement);
+
+export default <LoadingWindowSlot />;

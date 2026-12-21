@@ -478,6 +478,35 @@ const removeTutorialRegistryUrl = (storage, urlToRemove) => {
 };
 
 /**
+ * Add or activate a tutorial registry URL in ElectronStore.
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} registryUrl - `tutorials.json` URL.
+ * @param {string} [displayName] - optional human-friendly label.
+ * @returns {object} updated configuration.
+ */
+const addOrActivateTutorialRegistry = (storage, registryUrl, displayName) => {
+    const config = getOnlineTutorialConfig(storage);
+    const cleanUrl = String(registryUrl || '').trim();
+    if (!cleanUrl) {
+        return config;
+    }
+    const existing = config.registries.find(item => item.url === cleanUrl);
+    if (existing) {
+        if (displayName && !existing.isDefault) {
+            existing.name = displayName;
+        }
+    } else {
+        config.registries.push({
+            name: displayName || cleanUrl,
+            url: cleanUrl,
+            isDefault: cleanUrl === DEFAULT_TUTORIALS_URL
+        });
+    }
+    config.activeRegistryUrl = cleanUrl;
+    return saveOnlineTutorialConfig(storage, config);
+};
+
+/**
  * Fetch and cache tutorials from `Khuuxuanngoc/myBlockTutorial` (or another custom GitHub/URL registry).
  * @param {?string} registryUrl - URL or `owner/repo` shorthand (null uses active/default URL).
  * @param {object} storage - ElectronStore instance.
@@ -751,6 +780,7 @@ export {
     DEFAULT_TUTORIALS_URL,
     SAMPLE_TUTORIALS_JSON,
     STORE_KEY,
+    addOrActivateTutorialRegistry,
     cacheTutorialAssets,
     fetchOnlineTutorialsRegistry,
     getOnlineTutorialConfig,

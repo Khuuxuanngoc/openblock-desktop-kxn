@@ -343,7 +343,9 @@ const buildPackCategoryXml = pack => {
 const refreshBlocksAndCode = () => {
     toolboxRefreshRevision += 1;
     if (activeVm && activeVm.runtime) {
-        activeVm.runtime.emit('DEVICE_EXTENSION_REMOVED');
+        if (typeof activeVm.runtime.getTargetForStage === 'function' && activeVm.runtime.getTargetForStage()) {
+            activeVm.runtime.emit('DEVICE_EXTENSION_REMOVED');
+        }
         activeVm.runtime.emit('CODE_NEED_UPDATE');
     }
 };

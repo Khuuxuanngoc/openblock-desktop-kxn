@@ -2,6 +2,7 @@ import React from 'react';
 import {productName, version} from '../../package.json';
 
 import logo from '../icon/MKEBlockDesktop.svg';
+import createLiteAddonSlot from './liteAddonSlot';
 import styles from './about.css';
 
 const AboutElement = () => (
@@ -34,4 +35,6 @@ const AboutElement = () => (
     </div>
 );
 
-export default <AboutElement />;
+const AboutWindowSlot = createLiteAddonSlot('AboutWindow', AboutElement);
+
+export default <AboutWindowSlot />;

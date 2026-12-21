@@ -6,6 +6,7 @@ import {FormattedMessage} from 'react-intl';
 
 import Modal from 'openblock-gui/src/containers/modal.jsx';
 
+import {createAddonSlotComponent} from '../../addonRuntime';
 import {
     appendHexSuffix,
     createTimestampHex
@@ -1167,4 +1168,4 @@ CustomBoardModal.propTypes = {
     onRequestClose: PropTypes.func.isRequired
 };
 
-export default CustomBoardModal;
+export default createAddonSlotComponent('CustomBoardModal', CustomBoardModal);

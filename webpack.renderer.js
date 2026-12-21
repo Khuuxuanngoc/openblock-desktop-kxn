@@ -342,6 +342,59 @@ module.exports = defaultConfig =>
                     }
                 ),
                 new webpack.NormalModuleReplacementPlugin(
+                    /hardware\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers && resource.request === '../components/hardware/hardware.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-hardware',
+                                'CustomHardware.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /hardware-console\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers &&
+                            resource.request === '../components/hardware-console/hardware-console.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-hardware',
+                                'CustomHardwareConsole.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /hardware-header\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiContainers = /[\\/]openblock-gui[\\/]src[\\/]containers$/.test(ctx);
+                        if (isGuiContainers &&
+                            resource.request === '../components/hardware-header/hardware-header.jsx') {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-hardware',
+                                'CustomHardwareHeader.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
                     /^openblock-l10n$/,
                     resource => {
                         const ctx = resource.context || '';

@@ -28,7 +28,8 @@ const uploadBroadcastOverrides = {
     colors: null,
     messages: null,
     runtimeCpp: null,
-    generators: null
+    generators: null,
+    sprite: null
 };
 let activeVmForUmb = null;
 
@@ -184,6 +185,27 @@ class UploadModeBroadcastExtension {
         if (!this.runtime || !this.runtime.getLoadedScratchExtension().includes(UPLOAD_BROADCAST_EXTENSION_ID)) {
             return;
         }
+        const spriteOv = uploadBroadcastOverrides.sprite;
+        if (spriteOv && typeof spriteOv.onPeripheralData === 'function') {
+            spriteOv.onPeripheralData(chunk, {
+                runtime: this.runtime,
+                extension: this,
+                parseLine: parseUmbLine,
+                encodeLine: encodeUmbLine,
+                dispatch: (msg, val) => this._dispatchUmbMessage(msg, val),
+                writeLine: line => this._writeUmbLine(line),
+                defaultHandler: rawChunk => this._defaultHandlePeripheralData(rawChunk)
+            });
+            return;
+        }
+        this._defaultHandlePeripheralData(chunk);
+    }
+
+    /**
+     * Built-in UTF-8 line-buffered Serial decoder for Upload Mode Broadcast.
+     * @param {Uint8Array|Buffer|string} chunk - incoming serial bytes.
+     */
+    _defaultHandlePeripheralData (chunk) {
         let text = '';
         if (typeof chunk === 'string') {
             text = chunk;
@@ -196,12 +218,15 @@ class UploadModeBroadcastExtension {
             return;
         }
 
+        const spriteOv = uploadBroadcastOverrides.sprite;
         this._lineBuffer += text;
         let newlineIdx = this._lineBuffer.indexOf('\n');
         while (newlineIdx !== -1) {
             const line = this._lineBuffer.slice(0, newlineIdx);
             this._lineBuffer = this._lineBuffer.slice(newlineIdx + 1);
-            const parsed = parseUmbLine(line);
+            const parsed = (spriteOv && typeof spriteOv.parseLine === 'function') ?
+                spriteOv.parseLine(line, parseUmbLine) :
+                parseUmbLine(line);
             if (parsed && parsed.message) {
                 this._dispatchUmbMessage(parsed.message, parsed.value);
             }
@@ -351,20 +376,66 @@ class UploadModeBroadcastExtension {
         }];
     }
 
+    _buildSpriteContext (args, util) {
+        return {
+            args,
+            util,
+            runtime: this.runtime,
+            extension: this,
+            encodeLine: encodeUmbLine,
+            parseLine: parseUmbLine,
+            dispatch: (msg, val) => this._dispatchUmbMessage(msg, val),
+            writeLine: line => this._writeUmbLine(line),
+            activeMessage: this._activeMessage,
+            activeValue: this._activeValue,
+            lastValue: this._lastValue,
+            threadValues: this._threadValues,
+            valuesByMessage: this._valuesByMessage
+        };
+    }
+
     /**
      * Send an Upload Mode Broadcast message key without value from Sprite to Device.
      * @param {object} args - block arguments `{MESSAGE}`.
+     * @param {object} [util] - block utility.
      */
-    sendMessage (args) {
-        this._writeUmbLine(encodeUmbLine(args.MESSAGE, '', false));
+    sendMessage (args, util) {
+        const spriteOv = uploadBroadcastOverrides.sprite;
+        const doDefault = () => {
+            const line = (spriteOv && typeof spriteOv.encodeLine === 'function') ?
+                spriteOv.encodeLine(args.MESSAGE, '', false, encodeUmbLine) :
+                encodeUmbLine(args.MESSAGE, '', false);
+            this._writeUmbLine(line);
+        };
+        if (spriteOv && typeof spriteOv.sendMessage === 'function') {
+            spriteOv.sendMessage(args, Object.assign(this._buildSpriteContext(args, util), {
+                defaultHandler: doDefault
+            }));
+            return;
+        }
+        doDefault();
     }
 
     /**
      * Send an Upload Mode Broadcast key-value message from Sprite to Device.
      * @param {object} args - block arguments `{MESSAGE, VALUE}`.
+     * @param {object} [util] - block utility.
      */
-    sendMessageWithValue (args) {
-        this._writeUmbLine(encodeUmbLine(args.MESSAGE, args.VALUE, true));
+    sendMessageWithValue (args, util) {
+        const spriteOv = uploadBroadcastOverrides.sprite;
+        const doDefault = () => {
+            const line = (spriteOv && typeof spriteOv.encodeLine === 'function') ?
+                spriteOv.encodeLine(args.MESSAGE, args.VALUE, true, encodeUmbLine) :
+                encodeUmbLine(args.MESSAGE, args.VALUE, true);
+            this._writeUmbLine(line);
+        };
+        if (spriteOv && typeof spriteOv.sendMessageWithValue === 'function') {
+            spriteOv.sendMessageWithValue(args, Object.assign(this._buildSpriteContext(args, util), {
+                defaultHandler: doDefault
+            }));
+            return;
+        }
+        doDefault();
     }
 
     /**
@@ -374,15 +445,24 @@ class UploadModeBroadcastExtension {
      * @returns {boolean} true if incoming key matches `[MESSAGE]`.
      */
     whenReceiveMessage (args, util) {
-        const expected = String(args.MESSAGE === null || typeof args.MESSAGE === 'undefined' ? '' : args.MESSAGE)
-            .trim();
-        if (!expected || expected !== this._activeMessage) {
-            return false;
+        const spriteOv = uploadBroadcastOverrides.sprite;
+        const doDefault = () => {
+            const expected = String(args.MESSAGE === null || typeof args.MESSAGE === 'undefined' ? '' : args.MESSAGE)
+                .trim();
+            if (!expected || expected !== this._activeMessage) {
+                return false;
+            }
+            if (util && util.thread) {
+                this._threadValues.set(util.thread, this._activeValue);
+            }
+            return true;
+        };
+        if (spriteOv && typeof spriteOv.whenReceiveMessage === 'function') {
+            return Boolean(spriteOv.whenReceiveMessage(args, Object.assign(this._buildSpriteContext(args, util), {
+                defaultHandler: doDefault
+            })));
         }
-        if (util && util.thread) {
-            this._threadValues.set(util.thread, this._activeValue);
-        }
-        return true;
+        return doDefault();
     }
 
     /**
@@ -392,10 +472,19 @@ class UploadModeBroadcastExtension {
      * @returns {string} received message value.
      */
     getMessageValue (args, util) {
-        if (util && util.thread && this._threadValues.has(util.thread)) {
-            return this._threadValues.get(util.thread);
+        const spriteOv = uploadBroadcastOverrides.sprite;
+        const doDefault = () => {
+            if (util && util.thread && this._threadValues.has(util.thread)) {
+                return this._threadValues.get(util.thread);
+            }
+            return this._lastValue;
+        };
+        if (spriteOv && typeof spriteOv.getMessageValue === 'function') {
+            return spriteOv.getMessageValue(args, Object.assign(this._buildSpriteContext(args, util), {
+                defaultHandler: doDefault
+            }));
         }
-        return this._lastValue;
+        return doDefault();
     }
 }
 
@@ -784,6 +873,13 @@ const configureUploadBroadcast = (overrides = {}) => {
         overrides.runtimeCpp :
         null;
     uploadBroadcastOverrides.generators = overrides.generators ? Object.assign({}, overrides.generators) : null;
+    const rawSprite = overrides.sprite && typeof overrides.sprite === 'object' ?
+        Object.assign({}, overrides.sprite) :
+        {};
+    if (typeof overrides.onSpriteSerialData === 'function' && !rawSprite.onPeripheralData) {
+        rawSprite.onPeripheralData = overrides.onSpriteSerialData;
+    }
+    uploadBroadcastOverrides.sprite = Object.keys(rawSprite).length > 0 ? rawSprite : null;
     refreshLiveUploadBroadcast();
 };
 
@@ -796,6 +892,7 @@ const resetUploadBroadcastOverrides = () => {
     uploadBroadcastOverrides.messages = null;
     uploadBroadcastOverrides.runtimeCpp = null;
     uploadBroadcastOverrides.generators = null;
+    uploadBroadcastOverrides.sprite = null;
     refreshLiveUploadBroadcast();
 };
 

@@ -14,8 +14,10 @@ import {
     resetAllBlockOverrides
 } from './addonBlocksBridge';
 import {
+    configureHardwareTools,
     configureLayout,
     configureMenuBar,
+    getHardwareToolsConfig,
     getLayoutAddonStats,
     getLayoutConfig,
     getMenuBarConfig,
@@ -24,6 +26,16 @@ import {
     resetAllLayoutOverrides
 } from './addonLayoutBridge';
 import * as extensionBuilderUtils from '../common/extensionBuilder';
+import {
+    clearBlockContextMenus,
+    configureBlockContextCapture,
+    registerBlockContextMenu,
+    unregisterBlockContextMenu
+} from './blockContextCapture';
+import {
+    patchTranslations,
+    resetTranslations
+} from './customTranslationsBridge';
 import {
     configureUploadBroadcast,
     resetUploadBroadcastOverrides
@@ -38,18 +50,36 @@ const ADDON_SLOT_NAMES = [
     'DeviceLibrary',
     'ExtensionLibrary',
     'ExtensionBuilder',
+    'OnlineExtensionManagerModal',
+    'BoardManagerModal',
+    'CustomBoardModal',
+    'AddonManagerModal',
+    'ArduinoCoreModal',
+    'UpdateModal',
     'TipsLibrary',
     'Cards',
     'BlockExportModal',
+    'HardwareHeader',
+    'HardwarePanel',
+    'CodeEditorToolbar',
+    'SerialMonitorToolbar',
     'WorkspaceOverlay',
     'MenuBar',
     'MenuBarTail',
-    'AppLayout'
+    'AppLayout',
+    'AboutWindow',
+    'LoadingWindow'
 ];
 
 const slotOverrides = new Map();
 const registeredCommands = new Map();
 const hostListeners = new Set();
+const projectLoadedListeners = new Set();
+
+let defaultProjectHook = null;
+let defaultProjectHookApplied = false;
+let latestProjectLifecycle = null;
+let hostSharedLibs = {};
 
 const hostRuntimeState = {
     initialized: false,
@@ -129,13 +159,159 @@ const unregisterSlotOverride = slotName => {
 const clearAllSlotOverrides = () => {
     slotOverrides.clear();
     registeredCommands.clear();
+    projectLoadedListeners.clear();
+    defaultProjectHook = null;
+    defaultProjectHookApplied = false;
     resetUploadBroadcastOverrides();
     resetAllBlockOverrides();
     resetAllLayoutOverrides();
+    clearBlockContextMenus();
+    resetTranslations();
     clearAddonBoardPolicy();
     hostRuntimeState.loadedManifest = null;
     hostRuntimeState.lastError = '';
     emitHostChanged();
+};
+
+const isWorkspaceEmptyOfUserBlocks = vm => {
+    if (!vm || !vm.runtime || !Array.isArray(vm.runtime.targets)) {
+        return true;
+    }
+    return vm.runtime.targets.every(target => {
+        const blocksObj = (target && target.blocks && target.blocks._blocks) || {};
+        return Object.keys(blocksObj).length === 0;
+    });
+};
+
+const runDefaultProjectHook = async lifecycle => {
+    if (!defaultProjectHook || defaultProjectHookApplied || !lifecycle || !lifecycle.vm) {
+        return;
+    }
+    if (lifecycle.hasInitialProject || !isWorkspaceEmptyOfUserBlocks(lifecycle.vm)) {
+        return;
+    }
+    defaultProjectHookApplied = true;
+    const vm = lifecycle.vm;
+    const hookCfg = defaultProjectHook;
+    const loadDevice = async (deviceId, deviceName, deviceType) => {
+        if (!deviceId || !vm.extensionManager) {
+            return;
+        }
+        const deviceObj = {
+            deviceId,
+            name: deviceName || deviceId,
+            type: deviceType || 'arduino'
+        };
+        await vm.extensionManager.loadDeviceURL(deviceObj);
+        if (typeof lifecycle.selectDevice === 'function') {
+            lifecycle.selectDevice(deviceObj);
+        }
+    };
+    const loadExtension = async extId => {
+        if (!extId || !vm.extensionManager) {
+            return;
+        }
+        await vm.extensionManager.loadExtensionURL(extId);
+    };
+    const loadDeviceExtension = async extId => {
+        if (!extId || !vm.extensionManager) {
+            return;
+        }
+        await vm.extensionManager.loadDeviceExtension(extId);
+    };
+
+    try {
+        if (typeof hookCfg === 'function') {
+            await hookCfg({
+                vm,
+                isInitialEmpty: Boolean(lifecycle.isInitialEmpty),
+                loadDevice,
+                loadExtension,
+                loadDeviceExtension,
+                setProjectTitle: lifecycle.setProjectTitle
+            });
+            return;
+        }
+        if (hookCfg && typeof hookCfg === 'object') {
+            if (hookCfg.projectTitle && typeof lifecycle.setProjectTitle === 'function') {
+                lifecycle.setProjectTitle(String(hookCfg.projectTitle));
+            }
+            if (hookCfg.deviceId) {
+                await loadDevice(hookCfg.deviceId, hookCfg.deviceName, hookCfg.deviceType);
+            }
+            if (Array.isArray(hookCfg.deviceExtensions)) {
+                for (const devExtId of hookCfg.deviceExtensions) {
+                    await loadDeviceExtension(devExtId);
+                }
+            }
+            if (Array.isArray(hookCfg.extensions)) {
+                for (const extId of hookCfg.extensions) {
+                    await loadExtension(extId);
+                }
+            }
+            if (typeof hookCfg.onReady === 'function') {
+                await hookCfg.onReady({
+                    vm,
+                    isInitialEmpty: Boolean(lifecycle.isInitialEmpty),
+                    loadDevice,
+                    loadExtension,
+                    loadDeviceExtension,
+                    setProjectTitle: lifecycle.setProjectTitle
+                });
+            }
+        }
+    } catch (err) {
+        // Keep app usable even if an OTA default project hook fails.
+    }
+};
+
+/**
+ * Configure default device / extensions / callback applied when MKEBlock opens into an empty project.
+ * @param {object|Function} configOrFn - config `{deviceId, extensions, deviceExtensions, projectTitle, onReady}`
+ * or callback function.
+ */
+const configureDefaultProject = configOrFn => {
+    if (!configOrFn || (typeof configOrFn !== 'object' && typeof configOrFn !== 'function')) {
+        return;
+    }
+    defaultProjectHook = configOrFn;
+    defaultProjectHookApplied = false;
+    if (latestProjectLifecycle) {
+        runDefaultProjectHook(latestProjectLifecycle);
+    }
+};
+
+/**
+ * Subscribe to project-loaded lifecycle events in `myBlockAddon`.
+ * @param {Function} listener - callback receiving `{vm, hasInitialProject, isInitialEmpty, filePath}`.
+ * @returns {Function} unsubscribe callback.
+ */
+const onProjectLoaded = listener => {
+    if (typeof listener !== 'function') {
+        return () => {};
+    }
+    projectLoadedListeners.add(listener);
+    return () => projectLoadedListeners.delete(listener);
+};
+
+/**
+ * Notify `addonRuntime` when initial or user-opened project completes loading in `ScratchDesktopGUIHOC`.
+ * @param {object} lifecycle - `{vm, hasInitialProject, isInitialEmpty, filePath, selectDevice, setProjectTitle}`.
+ */
+const notifyProjectLifecycle = lifecycle => {
+    latestProjectLifecycle = Object.assign({}, lifecycle || {});
+    if (latestProjectLifecycle.hasInitialProject) {
+        defaultProjectHookApplied = true;
+    } else {
+        runDefaultProjectHook(latestProjectLifecycle);
+    }
+    projectLoadedListeners.forEach(fn => {
+        try {
+            fn(latestProjectLifecycle);
+        } catch (err) {
+            // Keep notifying other subscribers cleanly.
+        }
+    });
 };
 
 /**
@@ -215,12 +391,13 @@ const executeAddonBundleCode = async (code, manifest = null) => {
  */
 const initAddonHost = async (libs = {}) => {
     if (typeof window !== 'undefined') {
+        hostSharedLibs = Object.assign({}, hostSharedLibs, libs);
         const mergedLibs = Object.assign({
             React,
             PropTypes,
             ipcRenderer,
             extensionBuilder: extensionBuilderUtils
-        }, libs);
+        }, hostSharedLibs);
         mergedLibs.electronCompat = {ipcRenderer: mergedLibs.ipcRenderer};
         mergedLibs.reactReduxCompat = {connect: mergedLibs.connect};
         mergedLibs.reactIntlCompat = {
@@ -231,7 +408,7 @@ const initAddonHost = async (libs = {}) => {
             attachVmToBlocksBridge(mergedLibs.vm);
         }
         window.MKEBlockAddonHost = {
-            apiVersion: 1,
+            apiVersion: 2,
             libs: mergedLibs,
             slotNames: ADDON_SLOT_NAMES.slice(),
             registerSlot: registerSlotOverride,
@@ -274,6 +451,11 @@ const initAddonHost = async (libs = {}) => {
                 configureLayout(config);
                 emitHostChanged();
             },
+            configureHardwareTools: config => {
+                configureHardwareTools(config);
+                emitHostChanged();
+            },
+            getHardwareToolsConfig,
             injectStyle: (id, cssText) => {
                 const ok = injectStyle(id, cssText);
                 emitHostChanged();
@@ -296,12 +478,43 @@ const initAddonHost = async (libs = {}) => {
                 emitHostChanged();
             },
             getBoardPolicy: getCachedBoardPolicy,
+            configureRegistries: config => ipcRenderer.invoke('addons:configure-registries', config || {}),
+            getRegistries: () => ipcRenderer.invoke('addons:get-registries'),
+            registerBlockContextMenu: (idOrDesc, maybeDesc) => registerBlockContextMenu(idOrDesc, maybeDesc),
+            unregisterBlockContextMenu: id => unregisterBlockContextMenu(id),
+            clearBlockContextMenus,
+            configureBlockContextCapture,
+            patchTranslations: (localeOrMap, entries) => {
+                const applied = patchTranslations(localeOrMap, entries);
+                emitHostChanged();
+                return applied;
+            },
+            resetTranslations: () => {
+                resetTranslations();
+                emitHostChanged();
+            },
+            configureDefaultProject,
+            onProjectLoaded,
             openCoreManager: () => {
-                if (typeof mergedLibs.openCoreManager === 'function') {
-                    mergedLibs.openCoreManager();
+                if (typeof hostSharedLibs.openCoreManager === 'function') {
+                    hostSharedLibs.openCoreManager();
                     return true;
                 }
                 return false;
+            },
+            firmware: {
+                listPorts: () => ipcRenderer.invoke('firmware:list-ports'),
+                download: options => ipcRenderer.invoke('firmware:download', options || {}),
+                flash: options => ipcRenderer.invoke('firmware:flash', options || {}),
+                abort: () => ipcRenderer.invoke('firmware:abort'),
+                onProgress: listener => {
+                    if (typeof listener !== 'function') {
+                        return () => {};
+                    }
+                    const handler = (event, payload) => listener(payload);
+                    ipcRenderer.on('firmware:progress', handler);
+                    return () => ipcRenderer.removeListener('firmware:progress', handler);
+                }
             },
             arduinoCore: {
                 getStatus: () => ipcRenderer.invoke('arduino-core:get-status'),
@@ -430,11 +643,14 @@ const createAddonSlotComponent = (slotName, FallbackComponent) => {
 export {
     ADDON_SLOT_NAMES,
     clearAllSlotOverrides,
+    configureDefaultProject,
     createAddonSlotComponent,
     executeAddonBundleCode,
     getAddonHostRuntimeState,
     getSlotOverride,
     initAddonHost,
+    notifyProjectLifecycle,
+    onProjectLoaded,
     registerCommand,
     registerSlotOverride,
     subscribeAddonHost,

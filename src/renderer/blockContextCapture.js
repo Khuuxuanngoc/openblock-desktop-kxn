@@ -1,21 +1,90 @@
 import ScratchBlocks from 'openblock-blocks';
 import {saveSvgAsPng} from './components/block-export-modal/saveSvgAsPngHook';
 
-/**
- * Resolve localized context-menu labels for single-block capture options.
- * @returns {{blockOnly: string, fromHereDown: string, badgeOnly: string, badgeStack: string}} localized labels.
- */
-const getCaptureMenuLabels = () => {
-    let locale = 'en';
+const customContextMenuEntries = new Map();
+const captureMenuConfig = {
+    hideBuiltinCapture: false
+};
+
+const getCurrentBlockLocale = () => {
     try {
-        locale = String(
+        return String(
             (ScratchBlocks && ScratchBlocks.ScratchMsgs && ScratchBlocks.ScratchMsgs.currentLocale_) ||
             (typeof window !== 'undefined' && window.localStorage && window.localStorage.getItem('mkeblock.locale')) ||
             'en'
         ).toLowerCase();
     } catch (err) {
-        locale = 'en';
+        return 'en';
     }
+};
+
+const resolveMenuText = (labelDef, block, ctx) => {
+    let raw = labelDef;
+    if (typeof raw === 'function') {
+        raw = raw(block, ctx);
+    }
+    if (typeof raw === 'string') {
+        return raw;
+    }
+    if (raw && typeof raw === 'object') {
+        const locale = getCurrentBlockLocale();
+        const shortLoc = locale.split('-')[0];
+        return raw[locale] || raw[shortLoc] || raw.en || Object.values(raw)[0] || '';
+    }
+    return '';
+};
+
+/**
+ * Register a custom item in the right-click context menu on workspace blocks (used by `myBlockAddon`).
+ * @param {string|object} idOrDescriptor - unique menu item ID or full descriptor object.
+ * @param {object} [maybeDescriptor] - `{label|text, callback, enabled, visible, order}`.
+ * @returns {Function} unregister callback.
+ */
+const registerBlockContextMenu = (idOrDescriptor, maybeDescriptor) => {
+    const descriptor = (typeof idOrDescriptor === 'string') ?
+        Object.assign({id: idOrDescriptor}, maybeDescriptor || {}) :
+        Object.assign({}, idOrDescriptor || {});
+    const cleanId = String(descriptor.id || '').trim();
+    if (!cleanId || typeof descriptor.callback !== 'function') {
+        return () => {};
+    }
+    customContextMenuEntries.set(cleanId, Object.assign({}, descriptor, {id: cleanId}));
+    return () => {
+        customContextMenuEntries.delete(cleanId);
+    };
+};
+
+/**
+ * Remove a registered custom block context menu entry by ID.
+ * @param {string} id - registered item ID.
+ * @returns {boolean} true if removed.
+ */
+const unregisterBlockContextMenu = id => customContextMenuEntries.delete(String(id || '').trim());
+
+/**
+ * Clear all OTA-registered block context menu entries and restore built-in capture items.
+ */
+const clearBlockContextMenus = () => {
+    customContextMenuEntries.clear();
+    captureMenuConfig.hideBuiltinCapture = false;
+};
+
+/**
+ * Configure built-in block context capture visibility (`{hideBuiltinCapture}`).
+ * @param {object} [config] - capture config overrides.
+ */
+const configureBlockContextCapture = (config = {}) => {
+    if (config && Object.prototype.hasOwnProperty.call(config, 'hideBuiltinCapture')) {
+        captureMenuConfig.hideBuiltinCapture = Boolean(config.hideBuiltinCapture);
+    }
+};
+
+/**
+ * Resolve localized context-menu labels for single-block capture options.
+ * @returns {{blockOnly: string, fromHereDown: string, badgeOnly: string, badgeStack: string}} localized labels.
+ */
+const getCaptureMenuLabels = () => {
+    const locale = getCurrentBlockLocale();
     if (locale.startsWith('vi')) {
         return {
             blockOnly: 'Capture khối này (chỉ phần thân)',
@@ -61,7 +130,8 @@ const triggerBlockCapture = (block, {includeNext, nextBlockId}) => {
 
 /**
  * Patch `ScratchBlocks.BlockSvg.prototype.showContextMenu_` idempotently to add
- * Option A (capture selected block + inner body) and Option B (capture from selected block down).
+ * Option A (capture selected block + inner body), Option B (capture from selected block down),
+ * and any addon-registered custom context menu items.
  */
 const patchBlockContextCapture = () => {
     const proto = ScratchBlocks && ScratchBlocks.BlockSvg && ScratchBlocks.BlockSvg.prototype;
@@ -87,23 +157,60 @@ const patchBlockContextCapture = () => {
             }
             if (!injected && Array.isArray(menuOptions)) {
                 injected = true;
-                const labels = getCaptureMenuLabels();
-                const nextBlock = typeof block.getNextBlock === 'function' ? block.getNextBlock() : null;
-                menuOptions.push({
-                    text: labels.blockOnly,
-                    enabled: true,
-                    callback: () => triggerBlockCapture(block, {
-                        includeNext: false,
-                        nextBlockId: nextBlock ? nextBlock.id : null
-                    })
-                });
-                menuOptions.push({
-                    text: labels.fromHereDown,
-                    enabled: true,
-                    callback: () => triggerBlockCapture(block, {
-                        includeNext: true,
-                        nextBlockId: null
-                    })
+                if (!captureMenuConfig.hideBuiltinCapture) {
+                    const labels = getCaptureMenuLabels();
+                    const nextBlock = typeof block.getNextBlock === 'function' ? block.getNextBlock() : null;
+                    menuOptions.push({
+                        text: labels.blockOnly,
+                        enabled: true,
+                        callback: () => triggerBlockCapture(block, {
+                            includeNext: false,
+                            nextBlockId: nextBlock ? nextBlock.id : null
+                        })
+                    });
+                    menuOptions.push({
+                        text: labels.fromHereDown,
+                        enabled: true,
+                        callback: () => triggerBlockCapture(block, {
+                            includeNext: true,
+                            nextBlockId: null
+                        })
+                    });
+                }
+
+                const ctx = {
+                    block,
+                    blockId: block.id,
+                    blockType: block.type,
+                    workspace: block.workspace,
+                    locale: getCurrentBlockLocale()
+                };
+                const sortedEntries = Array.from(customContextMenuEntries.values())
+                    .sort((a, b) => (Number(a.order) || 100) - (Number(b.order) || 100));
+
+                sortedEntries.forEach(entry => {
+                    try {
+                        if (typeof entry.visible === 'function' && entry.visible(block, ctx) === false) {
+                            return;
+                        }
+                        if (entry.visible === false) {
+                            return;
+                        }
+                        const label = resolveMenuText(entry.label || entry.text || entry.id, block, ctx);
+                        if (!label) {
+                            return;
+                        }
+                        const enabled = typeof entry.enabled === 'function' ?
+                            Boolean(entry.enabled(block, ctx)) :
+                            entry.enabled !== false;
+                        menuOptions.push({
+                            text: label,
+                            enabled,
+                            callback: () => entry.callback(block, ctx)
+                        });
+                    } catch (err) {
+                        // Never break Scratch context menu if an addon entry predicate throws.
+                    }
                 });
             }
         };
@@ -123,5 +230,9 @@ const patchBlockContextCapture = () => {
 };
 
 export {
-    patchBlockContextCapture
+    clearBlockContextMenus,
+    configureBlockContextCapture,
+    patchBlockContextCapture,
+    registerBlockContextMenu,
+    unregisterBlockContextMenu
 };

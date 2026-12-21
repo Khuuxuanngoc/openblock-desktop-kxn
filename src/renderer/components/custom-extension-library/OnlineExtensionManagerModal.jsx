@@ -6,6 +6,7 @@ import React from 'react';
 import Modal from 'openblock-gui/src/containers/modal.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
+import {createAddonSlotComponent} from '../../addonRuntime';
 import CardExternalLinks from '../custom-library-item/CardExternalLinks.jsx';
 import styles from './OnlineExtensionManagerModal.css';
 
@@ -670,4 +671,4 @@ OnlineExtensionManagerModal.propTypes = {
     onRequestClose: PropTypes.func.isRequired
 };
 
-export default OnlineExtensionManagerModal;
+export default createAddonSlotComponent('OnlineExtensionManagerModal', OnlineExtensionManagerModal);

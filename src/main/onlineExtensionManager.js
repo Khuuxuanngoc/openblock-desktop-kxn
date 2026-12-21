@@ -724,6 +724,7 @@ export {
     DEFAULT_REGISTRY_REPO,
     DEFAULT_REGISTRY_URL,
     SAMPLE_REGISTRY_JSON,
+    addOrActivateRegistry,
     compareVersions,
     fetchOnlineRegistry,
     getOfficialExtensionBuyUrls,

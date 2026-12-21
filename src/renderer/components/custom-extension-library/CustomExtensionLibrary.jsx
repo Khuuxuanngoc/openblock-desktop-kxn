@@ -294,9 +294,13 @@ class ExtensionLibrary extends React.PureComponent {
     render () {
         let extensionLibraryThumbnailData = [];
         const device = this.props.deviceData.find(dev => dev.deviceId === this.props.deviceId);
+        const realDevId = (this.props.deviceId && this.props.deviceId.indexOf('_') !== -1) ?
+            this.props.deviceId.split('_')[1] :
+            this.props.deviceId;
         const filterAndSort = extensions => extensions.filter(extension => {
             if (extension.supportDevice) {
                 return extension.supportDevice.includes(this.props.deviceId) ||
+                    (realDevId && extension.supportDevice.includes(realDevId)) ||
                     Boolean(device && extension.supportDevice.includes(device.deviceExtensionsCompatible)) ||
                     extension.supportDevice.includes('*');
             }

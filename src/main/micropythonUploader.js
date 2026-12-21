@@ -4,6 +4,7 @@ import path from 'path';
 import ansi from 'ansi-string';
 
 import {
+    abortFirmwareFlash,
     flashMicroPythonFirmware,
     getFirmwareFlasherPaths
 } from './firmwareFlasher';
@@ -54,6 +55,7 @@ class MicroPythonUploader {
 
     abortUpload () {
         this._abort = true;
+        abortFirmwareFlash();
         if (this._activeChild) {
             try {
                 this._activeChild.kill();

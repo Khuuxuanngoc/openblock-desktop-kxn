@@ -254,7 +254,12 @@ const patchOpenBlockLinkSerialSessions = () => {
             await this.disconnect();
             this.sendstd(`${ansi.clear}Disconnected successfully, flashing MicroPython firmware...\n`);
             const exitCode = await this.tool.flashFirmware();
-            await this.connect(this.peripheralParams, true);
+            await new Promise(resolve => setTimeout(resolve, 600));
+            try {
+                await this.connect(this.peripheralParams, true);
+            } catch (reconnectErr) {
+                this.sendstd(`${ansi.yellow_dark}Reconnect skipped (${reconnectErr.message}). Please reconnect COM port if needed.\n`); // eslint-disable-line max-len
+            }
             this.sendRemoteRequest('uploadSuccess', {aborted: exitCode === 'Aborted'});
         } catch (err) {
             this.sendRemoteRequest('uploadError', {

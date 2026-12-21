@@ -186,7 +186,7 @@ class DeviceLibrary extends React.PureComponent {
     }
 
     async handleItemSelect (item) {
-        if (item && !item.disabled && (item.fqbn || item.coreId)) {
+        if (item && !item.disabled && item.type !== 'microPython' && (item.fqbn || item.coreId)) {
             try {
                 const checkRes = await ipcRenderer.invoke(
                     'arduino-core:check-fqbn',

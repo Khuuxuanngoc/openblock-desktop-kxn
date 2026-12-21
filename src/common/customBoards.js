@@ -249,6 +249,80 @@ const BASE_BOARDS = {
         pnpidList: [
             'USB\\VID_0D28&PID_0204'
         ]
+    },
+    microPython: {
+        baseBoard: 'microPython',
+        deviceExtensionsCompatible: 'microPython',
+        type: 'microPython',
+        label: 'MicroPython (Generic Board)',
+        defaultBaudRate: '115200',
+        programMode: ['upload'],
+        programLanguage: ['block', 'microPython'],
+        tags: ['microPython'],
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            rts: false,
+            dtr: false
+        },
+        pnpidList: [
+            'USB\\VID_1A86&PID_7523',
+            'USB\\VID_1A86&PID_55D3',
+            'USB\\VID_1A86&PID_55D4',
+            'USB\\VID_10C4&PID_EA60',
+            'USB\\VID_303A&PID_1001'
+        ]
+    },
+    microPythonEsp32: {
+        baseBoard: 'microPythonEsp32',
+        deviceExtensionsCompatible: 'microPython',
+        type: 'microPython',
+        chip: 'esp32',
+        flashAddress: '0x1000',
+        label: 'ESP32 (MicroPython)',
+        defaultBaudRate: '115200',
+        programMode: ['upload'],
+        programLanguage: ['block', 'microPython'],
+        tags: ['microPython'],
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            rts: false,
+            dtr: false
+        },
+        pnpidList: [
+            'USB\\VID_1A86&PID_7523',
+            'USB\\VID_1A86&PID_55D4',
+            'USB\\VID_10C4&PID_EA60'
+        ]
+    },
+    microPythonEsp32S3: {
+        baseBoard: 'microPythonEsp32S3',
+        deviceExtensionsCompatible: 'microPython',
+        type: 'microPython',
+        chip: 'esp32s3',
+        flashAddress: '0x0',
+        label: 'ESP32-S3 (MicroPython)',
+        defaultBaudRate: '115200',
+        programMode: ['upload'],
+        programLanguage: ['block', 'microPython'],
+        tags: ['microPython'],
+        serialConfig: {
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            rts: false,
+            dtr: false
+        },
+        pnpidList: [
+            'USB\\VID_1A86&PID_7523',
+            'USB\\VID_1A86&PID_55D3',
+            'USB\\VID_1A86&PID_55D4',
+            'USB\\VID_10C4&PID_EA60',
+            'USB\\VID_303A&PID_1001'
+        ]
     }
 };
 
@@ -432,6 +506,9 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
         tags.push('custom');
     }
 
+    const deviceType = rawConfig.type || baseTemplate.type ||
+        (baseBoard.startsWith('microPython') ? 'microPython' : (baseBoard.startsWith('microbit') ? 'microbit' : null));
+
     const iconURL = meta.iconDataURL || rawConfig.iconURL ||
         (typeof rawConfig.icon === 'string' && rawConfig.icon.startsWith('data:') ? rawConfig.icon : null);
 
@@ -458,6 +535,9 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
         isBuiltInCustom: Boolean(meta.isBuiltIn)
     };
 
+    if (deviceType) {
+        normalized.type = deviceType;
+    }
     if (fqbn) {
         normalized.fqbn = typeof fqbn === 'object' ? Object.assign({}, fqbn) : fqbn;
     }
@@ -472,6 +552,24 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     }
     if (rawConfig.firmware || baseTemplate.firmware) {
         normalized.firmware = rawConfig.firmware || baseTemplate.firmware;
+    }
+    if (typeof rawConfig.firmwareUrl === 'string' && rawConfig.firmwareUrl.trim()) {
+        normalized.firmwareUrl = rawConfig.firmwareUrl.trim();
+    }
+    if (rawConfig.chip || baseTemplate.chip) {
+        normalized.chip = String(rawConfig.chip || baseTemplate.chip).trim();
+    }
+    if (rawConfig.flashAddress || baseTemplate.flashAddress) {
+        normalized.flashAddress = String(rawConfig.flashAddress || baseTemplate.flashAddress).trim();
+    }
+    if (rawConfig.flashBaud || baseTemplate.flashBaud) {
+        normalized.flashBaud = String(rawConfig.flashBaud || baseTemplate.flashBaud).trim();
+    }
+    if (Object.prototype.hasOwnProperty.call(rawConfig, 'eraseFlash')) {
+        normalized.eraseFlash = Boolean(rawConfig.eraseFlash);
+    }
+    if (rawConfig.obmpyOptions && typeof rawConfig.obmpyOptions === 'object') {
+        normalized.obmpyOptions = Object.assign({}, rawConfig.obmpyOptions);
     }
     if (rawConfig.postUploadDelay || baseTemplate.postUploadDelay) {
         normalized.postUploadDelay = rawConfig.postUploadDelay || baseTemplate.postUploadDelay;
@@ -534,6 +632,9 @@ const toSerializableBoardConfig = board => {
         pnpidList: normalized.pnpidList
     };
 
+    if (normalized.type) {
+        out.type = normalized.type;
+    }
     if (normalized.deviceExtensionsCompatible && normalized.deviceExtensionsCompatible !== normalized.baseBoard) {
         out.deviceExtensionsCompatible = normalized.deviceExtensionsCompatible;
     }
@@ -551,6 +652,24 @@ const toSerializableBoardConfig = board => {
     }
     if (normalized.firmware) {
         out.firmware = normalized.firmware;
+    }
+    if (normalized.firmwareUrl) {
+        out.firmwareUrl = normalized.firmwareUrl;
+    }
+    if (normalized.chip) {
+        out.chip = normalized.chip;
+    }
+    if (normalized.flashAddress) {
+        out.flashAddress = normalized.flashAddress;
+    }
+    if (normalized.flashBaud) {
+        out.flashBaud = normalized.flashBaud;
+    }
+    if (normalized.eraseFlash) {
+        out.eraseFlash = normalized.eraseFlash;
+    }
+    if (normalized.obmpyOptions) {
+        out.obmpyOptions = normalized.obmpyOptions;
     }
     if (normalized.postUploadDelay) {
         out.postUploadDelay = normalized.postUploadDelay;
@@ -633,11 +752,18 @@ const applyBoardOverride = (board, override) => {
     if (override.connectionSmallIconURL) {
         merged.connectionSmallIconURL = override.connectionSmallIconURL;
     }
-    ['learnMore', 'helpLink', 'corePackageUrl', 'coreId'].forEach(field => {
-        if (typeof override[field] === 'string') {
-            merged[field] = override[field].trim();
-        }
-    });
+    ['learnMore', 'helpLink', 'corePackageUrl', 'coreId', 'firmwareUrl', 'chip', 'flashAddress', 'flashBaud', 'type']
+        .forEach(field => {
+            if (typeof override[field] === 'string') {
+                merged[field] = override[field].trim();
+            }
+        });
+    if (Object.prototype.hasOwnProperty.call(override, 'eraseFlash')) {
+        merged.eraseFlash = Boolean(override.eraseFlash);
+    }
+    if (override.obmpyOptions && typeof override.obmpyOptions === 'object') {
+        merged.obmpyOptions = Object.assign({}, board.obmpyOptions || {}, override.obmpyOptions);
+    }
     const rawOverrideBuy = typeof override.buyUrl === 'string' ? override.buyUrl : override.buyLink;
     if (typeof rawOverrideBuy === 'string') {
         merged.buyUrl = rawOverrideBuy.trim();

@@ -1,6 +1,7 @@
 .hardware-shell {
     position: relative;
-    width: 100%;
+    flex: 0 0 auto;
+    width: auto;
     height: 100%;
 }
 

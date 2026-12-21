@@ -6,11 +6,13 @@ import Module from 'module';
 import fs from 'fs-extra';
 
 import sudo from 'sudo-prompt';
+import ansi from 'ansi-string';
 import {productName} from '../../package.json';
 
 import OpenBlockLink from 'openblock-link';
 import OpenblockResourceServer from 'openblock-resource';
 import {resolveArduinoConfigForFqbn} from './arduinoCoreManager';
+import MicroPythonUploader from './micropythonUploader';
 
 /**
  * Locate a bundled subfolder library matching a slash `#include` path (e.g. `MKL-S01/UltraSonicDistanceSensor.h`).
@@ -164,6 +166,8 @@ const patchOpenBlockLinkSerialSessions = () => {
     const origConnect = SerialSessionClass.prototype.connect;
     const origDisconnect = SerialSessionClass.prototype.disconnect;
     const origDispose = SerialSessionClass.prototype.dispose;
+    const origUpload = SerialSessionClass.prototype.upload;
+    const origUploadFirmware = SerialSessionClass.prototype.uploadFirmware;
 
     SerialSessionClass.prototype.connect = async function (...args) {
         const res = await origConnect.apply(this, args);
@@ -181,6 +185,84 @@ const patchOpenBlockLinkSerialSessions = () => {
     SerialSessionClass.prototype.dispose = function (...args) {
         activeSerialSessions.delete(this);
         return origDispose.apply(this, args);
+    };
+
+    SerialSessionClass.prototype.upload = async function (params = {}) {
+        const config = (params && params.config) || {};
+        if (String(config.type || '').toLowerCase() !== 'micropython') {
+            return origUpload.call(this, params);
+        }
+
+        const {message = '', encoding = 'base64'} = params;
+        const code = Buffer.from(message, encoding).toString('utf8');
+        const configuredBaud = (
+            this.peripheralParams &&
+            this.peripheralParams.peripheralConfig &&
+            this.peripheralParams.peripheralConfig.config &&
+            this.peripheralParams.peripheralConfig.config.baudRate
+        ) || 115200;
+
+        this.tool = new MicroPythonUploader(
+            this.peripheral.path,
+            config,
+            this.userDataPath,
+            this.toolsPath,
+            this.sendstd.bind(this),
+            this.sendRemoteRequest.bind(this)
+        );
+
+        try {
+            this.sendRemoteRequest('setUploadAbortEnabled', true);
+            this.sendstd(`${ansi.clear}Disconnect serial port\n`);
+            await this.disconnect();
+            const exitCode = await this.tool.flash(code);
+            await this.connect(this.peripheralParams, true);
+            await this.updateBaudrate({baudRate: 115200});
+            this.sendstd(`${ansi.clear}Soft-resetting device to run main.py...\n`);
+            await this.write({message: '04', encoding: 'hex'});
+            if (configuredBaud !== 115200) {
+                await this.updateBaudrate({baudRate: configuredBaud});
+            }
+            this.sendRemoteRequest('uploadSuccess', {aborted: exitCode === 'Aborted'});
+        } catch (err) {
+            this.sendRemoteRequest('uploadError', {
+                message: ansi.red + err.message
+            });
+            this.sendRemoteRequest('peripheralUnplug', null);
+        } finally {
+            this.tool = null;
+        }
+    };
+
+    SerialSessionClass.prototype.uploadFirmware = async function (params = {}) {
+        if (String((params && params.type) || '').toLowerCase() !== 'micropython') {
+            return origUploadFirmware.call(this, params);
+        }
+
+        this.tool = new MicroPythonUploader(
+            this.peripheral.path,
+            params,
+            this.userDataPath,
+            this.toolsPath,
+            this.sendstd.bind(this),
+            this.sendRemoteRequest.bind(this)
+        );
+
+        try {
+            this.sendRemoteRequest('setUploadAbortEnabled', true);
+            this.sendstd(`${ansi.clear}Disconnect serial port\n`);
+            await this.disconnect();
+            this.sendstd(`${ansi.clear}Disconnected successfully, flashing MicroPython firmware...\n`);
+            const exitCode = await this.tool.flashFirmware();
+            await this.connect(this.peripheralParams, true);
+            this.sendRemoteRequest('uploadSuccess', {aborted: exitCode === 'Aborted'});
+        } catch (err) {
+            this.sendRemoteRequest('uploadError', {
+                message: ansi.red + err.message
+            });
+        } finally {
+            this.tool = null;
+        }
     };
 };
 

@@ -1,0 +1,33 @@
+{
+  "id": "makerEduEsp32S3MP",
+  "name": "MakerEdu ESP32-S3 (MicroPython)",
+  "version": "1.0.0",
+  "baseBoard": "microPythonEsp32S3",
+  "deviceExtensionsCompatible": "microPython",
+  "type": "microPython",
+  "chip": "esp32s3",
+  "flashAddress": "0x0",
+  "firmwareUrl": "https://micropython.org/resources/firmware/ESP32_GENERIC_S3-20260824-v1.29.0.bin",
+  "manufactor": "MakerEdu.vn",
+  "description": "ESP32-S3 running MicroPython (flash firmware .bin & upload main.py via obmpy).",
+  "defaultBaudRate": "115200",
+  "programMode": ["upload"],
+  "programLanguage": ["block", "microPython"],
+  "tags": ["microPython", "custom"],
+  "serialConfig": {
+    "baudRate": 115200,
+    "dataBits": 8,
+    "stopBits": 1,
+    "rts": false,
+    "dtr": false
+  },
+  "pnpidList": [
+    "USB\\VID_1A86&PID_7523",
+    "USB\\VID_1A86&PID_55D3",
+    "USB\\VID_1A86&PID_55D4",
+    "USB\\VID_10C4&PID_EA60",
+    "USB\\VID_303A&PID_1001"
+  ],
+  "learnMore": "https://micropython.org/download/ESP32_GENERIC_S3/",
+  "helpLink": "https://makeredu.vn"
+}

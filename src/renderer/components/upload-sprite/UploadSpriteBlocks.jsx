@@ -5,7 +5,10 @@ import ScratchBlocks from 'openblock-blocks';
 import viBlockMessages from 'openblock-l10n/editor/blocks/vi.json';
 import OriginalBlocksContainer from 'openblock-gui/src/containers/blocks.jsx';
 import {attachVmToBlocksBridge} from '../../addonBlocksBridge';
-import {createEffectiveRealtimeStore} from '../../uploadSpriteRuntime';
+import {
+    createEffectiveRealtimeStore,
+    subscribeWorkspaceScope
+} from '../../uploadSpriteRuntime';
 
 const CUSTOM_VI_BLOCK_MESSAGES = {
     EVENT_WHENARDUINOBEGIN: 'khi Arduino bắt đầu',
@@ -44,6 +47,26 @@ class UploadSpriteBlocks extends React.Component {
     componentDidMount () {
         if (this.props && this.props.vm) {
             attachVmToBlocksBridge(this.props.vm);
+        }
+        this._unsubscribeScope = subscribeWorkspaceScope(() => {
+            if (this._resizeRaf) {
+                cancelAnimationFrame(this._resizeRaf);
+            }
+            this._resizeRaf = requestAnimationFrame(() => {
+                this._resizeRaf = 0;
+                window.dispatchEvent(new Event('resize'));
+            });
+        });
+    }
+
+    componentWillUnmount () {
+        if (this._resizeRaf) {
+            cancelAnimationFrame(this._resizeRaf);
+            this._resizeRaf = 0;
+        }
+        if (this._unsubscribeScope) {
+            this._unsubscribeScope();
+            this._unsubscribeScope = null;
         }
     }
 

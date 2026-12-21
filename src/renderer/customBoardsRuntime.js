@@ -9,6 +9,12 @@ import makerEduUnoPlusConfig from '../custom-boards/makerEduUnoPlus.json';
 import makerEduUnoPlusIconURL from '../custom-boards/makerEduUnoPlus.svg';
 import makerEduEsp32S3PlusConfig from '../custom-boards/makerEduEsp32S3Plus.json';
 import makerEduEsp32S3PlusIconURL from '../custom-boards/makerEduEsp32S3Plus.svg';
+import makerEduEsp32S3MicroPythonConfig from '../custom-boards/makerEduEsp32S3MicroPython.json';
+import {
+    OpenBlockMicroPythonDevice,
+    registerMicroPythonPythonGenerators
+} from './micropythonDeviceExtension';
+import {getScratchBlocksInstance} from './addonBlocksBridge';
 
 const BUILTIN_CUSTOM_BOARDS = [
     normalizeCustomBoardConfig(makerEduUnoPlusConfig, {
@@ -16,6 +22,10 @@ const BUILTIN_CUSTOM_BOARDS = [
         iconDataURL: makerEduUnoPlusIconURL
     }),
     normalizeCustomBoardConfig(makerEduEsp32S3PlusConfig, {
+        isBuiltIn: true,
+        iconDataURL: makerEduEsp32S3PlusIconURL
+    }),
+    normalizeCustomBoardConfig(makerEduEsp32S3MicroPythonConfig, {
         isBuiltIn: true,
         iconDataURL: makerEduEsp32S3PlusIconURL
     })
@@ -364,13 +374,39 @@ const applyCustomPeripheralConfig = (vm, device) => {
         peripheral.pnpidList = device.pnpidList.slice();
     }
 
-    if (device.fqbn || device.firmware || device.postUploadDelay) {
+    const optionKeys = [
+        'type', 'fqbn', 'firmware', 'firmwareUrl', 'chip',
+        'flashAddress', 'flashBaud', 'eraseFlash', 'obmpyOptions', 'postUploadDelay'
+    ];
+    if (optionKeys.some(k => Object.prototype.hasOwnProperty.call(device, k) &&
+        typeof device[k] !== 'undefined' && device[k] !== null && device[k] !== '')) {
         const nextOpt = Object.assign({}, peripheral.diveceOpt);
+        if (device.type) {
+            nextOpt.type = device.type;
+        }
         if (device.fqbn) {
             nextOpt.fqbn = typeof device.fqbn === 'object' ? Object.assign({}, device.fqbn) : device.fqbn;
         }
         if (device.firmware) {
             nextOpt.firmware = device.firmware;
+        }
+        if (device.firmwareUrl) {
+            nextOpt.firmwareUrl = device.firmwareUrl;
+        }
+        if (device.chip) {
+            nextOpt.chip = device.chip;
+        }
+        if (device.flashAddress) {
+            nextOpt.flashAddress = device.flashAddress;
+        }
+        if (device.flashBaud) {
+            nextOpt.flashBaud = device.flashBaud;
+        }
+        if (Object.prototype.hasOwnProperty.call(device, 'eraseFlash')) {
+            nextOpt.eraseFlash = Boolean(device.eraseFlash);
+        }
+        if (device.obmpyOptions && typeof device.obmpyOptions === 'object') {
+            nextOpt.obmpyOptions = Object.assign({}, device.obmpyOptions);
         }
         if (device.postUploadDelay) {
             nextOpt.postUploadDelay = device.postUploadDelay;
@@ -398,6 +434,10 @@ const patchVmExtensionManager = vm => {
 
     const extensionManager = vm.extensionManager;
     extensionManager.__customBoardsPatched = true;
+    registerMicroPythonPythonGenerators(
+        getScratchBlocksInstance(),
+        () => (vm.runtime && vm.runtime.getDevice ? vm.runtime.getDevice() : null)
+    );
 
     const origGetDeviceList = extensionManager.getDeviceList.bind(extensionManager);
     const origLoadDeviceURL = extensionManager.loadDeviceURL.bind(extensionManager);
@@ -441,11 +481,48 @@ const patchVmExtensionManager = vm => {
         }
 
         resolvedDevice = applyBoardOverride(resolvedDevice, findBoardOverride(resolvedDevice, overrides));
+        registerMicroPythonPythonGenerators(
+            getScratchBlocksInstance(),
+            () => (vm.runtime && vm.runtime.getDevice ? vm.runtime.getDevice() : null)
+        );
+
+        const realDeviceId = vm.runtime.analysisRealDeviceId(resolvedDevice.deviceId);
+        const isGenericMicroPython = resolvedDevice.type === 'microPython' ||
+            (typeof realDeviceId === 'string' && realDeviceId.startsWith('microPython'));
+
+        if (isGenericMicroPython) {
+            if (extensionManager.isDeviceLoaded(resolvedDevice.deviceId)) {
+                return;
+            }
+            const oldDev = vm.runtime.getDevice();
+            if (oldDev && oldDev.deviceId) {
+                vm.runtime.disconnectPeripheral(oldDev.deviceId);
+            }
+            vm.runtime.setDevice({
+                deviceId: resolvedDevice.deviceId,
+                type: 'microPython',
+                pnpIdList: resolvedDevice.pnpidList || []
+            });
+            vm.runtime.clearMonitor();
+            const deviceInstance = new OpenBlockMicroPythonDevice(
+                vm.runtime,
+                resolvedDevice.deviceId,
+                resolvedDevice
+            );
+            const serviceName = extensionManager._registerInternalExtension(deviceInstance);
+            extensionManager._loadedDevice.clear();
+            extensionManager._loadedDevice.set(resolvedDevice.deviceId, serviceName);
+            extensionManager.clearExtensions();
+            extensionManager.clearDeviceExtension();
+            applyCustomPeripheralConfig(vm, resolvedDevice);
+            return;
+        }
 
         await origLoadDeviceURL(resolvedDevice);
 
         if (customBoard || findBoardOverride(resolvedDevice, overrides) ||
-            resolvedDevice.fqbn || resolvedDevice.firmware || resolvedDevice.serialConfig) {
+            resolvedDevice.fqbn || resolvedDevice.firmware || resolvedDevice.firmwareUrl ||
+            resolvedDevice.serialConfig) {
             applyCustomPeripheralConfig(vm, resolvedDevice);
         }
     };

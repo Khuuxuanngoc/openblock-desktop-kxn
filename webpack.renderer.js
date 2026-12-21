@@ -395,6 +395,24 @@ module.exports = defaultConfig =>
                     }
                 ),
                 new webpack.NormalModuleReplacementPlugin(
+                    /libraries[\\/]devices[\\/]index\.jsx$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isAppCaller = /[\\/]openblock-gui[\\/]src([\\/]|$)/.test(ctx) ||
+                            /[\\/]src[\\/]renderer([\\/]|$)/.test(ctx);
+                        if (isAppCaller) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'components',
+                                'custom-device-library',
+                                'CustomDeviceData.jsx'
+                            );
+                        }
+                    }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
                     /^openblock-l10n$/,
                     resource => {
                         const ctx = resource.context || '';

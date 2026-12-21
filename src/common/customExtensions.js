@@ -12,6 +12,9 @@ const SUPPORTED_DEVICE_OPTIONS = [
     {id: 'arduinoEsp8266NodeMCU', label: 'NodeMCU (ESP8266)'},
     {id: 'arduinoRaspberryPiPico', label: 'Raspberry Pi Pico'},
     {id: 'arduinoRaspberryPiPicoW', label: 'Raspberry Pi Pico W'},
+    {id: 'microPython', label: 'MicroPython (All)'},
+    {id: 'microPythonEsp32S3', label: 'ESP32-S3 (MicroPython)'},
+    {id: 'microPythonEsp32', label: 'ESP32 (MicroPython)'},
     {id: 'microbit', label: 'micro:bit'},
     {id: 'microbitV2', label: 'micro:bit V2'}
 ];

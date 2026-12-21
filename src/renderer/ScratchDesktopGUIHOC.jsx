@@ -28,6 +28,10 @@ import {setDeviceData} from 'openblock-gui/src/reducers/device-data';
 import {setDeviceId, setDeviceName, setDeviceType} from 'openblock-gui/src/reducers/device';
 import {setLocales} from 'openblock-gui/src/reducers/locales';
 import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
+import {
+    setCodeEditorValue,
+    toggleLock as toggleCodeEditorLock
+} from 'openblock-gui/src/reducers/code';
 
 import analytics, {initialAnalytics} from 'openblock-gui/src/lib/analytics';
 import MessageBoxType from 'openblock-gui/src/lib/message-box.js';
@@ -46,6 +50,10 @@ import {
     patchVmUploadSpriteRuntime
 } from './uploadSpriteRuntime';
 import showPrivacyPolicy from './showPrivacyPolicy';
+import {
+    applyRestoredCodeState,
+    extractUnlockedCodeFromProjectArchive
+} from './projectCodeArchive';
 import {getActiveProjectFile, setActiveProjectFile} from './projectFileBridge';
 import {patchBlockContextCapture} from './blockContextCapture';
 import {patchVmBuiltinBugfixes} from './vmBugfixes';
@@ -94,11 +102,18 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                     .catch(() => {
                         this.props.onSetDeviceData(applyPolicyToDeviceLibraryList(makeDeviceLibrary()));
                     });
+                const savedCodeMeta = await extractUnlockedCodeFromProjectArchive(initialProjectData)
+                    .catch(() => null);
                 this.props.vm.loadProject(initialProjectData).then(
                     () => {
                         this.props.onLoadingCompleted();
                         ipcRenderer.send('loading-completed');
                         this.props.onLoadedProject(this.props.loadingState, true);
+                        applyRestoredCodeState({
+                            getIsCodeEditorLocked: () => this.props.isCodeEditorLocked,
+                            setCodeEditorValue: this.props.onSetCodeEditorValue,
+                            toggleCodeEditorLock: this.props.onToggleCodeEditorLock
+                        }, savedCodeMeta);
                         ipcRenderer.invoke('project-file:get-initial-meta').then(meta => {
                             if (meta && meta.filePath) {
                                 setActiveProjectFile(meta);
@@ -306,6 +321,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
     }
 
     ScratchDesktopGUIComponent.propTypes = {
+        isCodeEditorLocked: PropTypes.bool,
         loadingState: PropTypes.oneOf(LoadingStates),
         locale: PropTypes.string.isRequired,
         messagesByLocale: PropTypes.shape({}),
@@ -316,16 +332,21 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         onLoadingStarted: PropTypes.func,
         onRequestNewProject: PropTypes.func,
         onSelectDefaultDevice: PropTypes.func,
+        onSetCodeEditorValue: PropTypes.func,
         onSetDeviceData: PropTypes.func.isRequired,
         onSetLocales: PropTypes.func,
         onSetReduxProjectTitle: PropTypes.func,
         onSetUpdate: PropTypes.func,
+        onToggleCodeEditorLock: PropTypes.func,
         // using PropTypes.instanceOf(VM) here will cause prop type warnings due to VM mismatch
         vm: GUIComponent.WrappedComponent.propTypes.vm
     };
     const mapStateToProps = state => {
         const loadingState = state.scratchGui.projectState.loadingState;
         return {
+            isCodeEditorLocked: state.scratchGui && state.scratchGui.code ?
+                state.scratchGui.code.isCodeEditorLocked !== false :
+                true,
             loadingState: loadingState,
             locale: state.locales.locale,
             messagesByLocale: state.locales.messagesByLocale,
@@ -361,12 +382,14 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             dispatch(setDeviceType(device.type || 'arduino'));
         },
         onSetDeviceData: data => dispatch(setDeviceData(data)),
+        onSetCodeEditorValue: val => dispatch(setCodeEditorValue(val)),
         onSetLocales: localesMessages => dispatch(setLocales(localesMessages)),
         onSetReduxProjectTitle: title => dispatch(setProjectTitle(title)),
         onSetUpdate: arg => {
             dispatch(setUpdate(arg));
             dispatch(openUpdateModal());
-        }
+        },
+        onToggleCodeEditorLock: () => dispatch(toggleCodeEditorLock())
     });
 
     return connect(mapStateToProps, mapDispatchToProps)(ScratchDesktopGUIComponent);

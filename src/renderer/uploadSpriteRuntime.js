@@ -293,7 +293,19 @@ const createEffectiveRealtimeStore = baseStore => {
     let lastProxiedState = null;
 
     const proxy = {
-        dispatch: baseStore.dispatch.bind(baseStore),
+        dispatch: action => {
+            // Preserve manually edited code while Code Editor is unlocked across Device <-> Sprites switches.
+            if (action && action.type === 'scratch-gui/code/UPDATE_CODE' && action.value === '') {
+                const rawState = baseStore.getState();
+                const isLocked = rawState && rawState.scratchGui && rawState.scratchGui.code ?
+                    rawState.scratchGui.code.isCodeEditorLocked !== false :
+                    true;
+                if (!isLocked) {
+                    return action;
+                }
+            }
+            return baseStore.dispatch(action);
+        },
         getState: () => {
             const rawState = baseStore.getState();
             const scope = getWorkspaceScope();

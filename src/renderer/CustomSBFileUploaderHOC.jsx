@@ -17,10 +17,18 @@ import {
 } from 'openblock-gui/src/reducers/project-state';
 import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
 import {
+    setCodeEditorValue,
+    toggleLock as toggleCodeEditorLock
+} from 'openblock-gui/src/reducers/code';
+import {
     openLoadingProject,
     closeLoadingProject
 } from 'openblock-gui/src/reducers/modals';
 import {closeFileMenu} from 'openblock-gui/src/reducers/menus';
+import {
+    applyRestoredCodeState,
+    extractUnlockedCodeFromProjectArchive
+} from './projectCodeArchive';
 import {setActiveProjectFile} from './projectFileBridge';
 
 const messages = defineMessages({
@@ -108,18 +116,24 @@ const CustomSBFileUploaderHOC = function (WrappedComponent) {
             const rawData = picked.data instanceof Uint8Array ? picked.data : new Uint8Array(picked.data);
             const arrayBuffer = rawData.buffer.slice(rawData.byteOffset, rawData.byteOffset + rawData.byteLength);
 
-            this.props.vm.loadProject(arrayBuffer)
-                .then(() => {
-                    const cleanTitle = String(picked.title || '').substring(0, 100);
-                    if (cleanTitle) {
-                        this.props.onSetProjectTitle(cleanTitle);
-                    }
-                    setActiveProjectFile({
-                        filePath: picked.filePath,
-                        title: cleanTitle
-                    });
-                    loadingSuccess = true;
-                })
+            extractUnlockedCodeFromProjectArchive(arrayBuffer)
+                .then(savedCodeMeta => this.props.vm.loadProject(arrayBuffer)
+                    .then(() => {
+                        const cleanTitle = String(picked.title || '').substring(0, 100);
+                        if (cleanTitle) {
+                            this.props.onSetProjectTitle(cleanTitle);
+                        }
+                        setActiveProjectFile({
+                            filePath: picked.filePath,
+                            title: cleanTitle
+                        });
+                        applyRestoredCodeState({
+                            getIsCodeEditorLocked: () => this.props.isCodeEditorLocked,
+                            setCodeEditorValue: this.props.onSetCodeEditorValue,
+                            toggleCodeEditorLock: this.props.onToggleCodeEditorLock
+                        }, savedCodeMeta);
+                        loadingSuccess = true;
+                    }))
                 .catch(error => {
                     log.warn(error);
                     this.props.onShowMessageBox(
@@ -142,11 +156,14 @@ const CustomSBFileUploaderHOC = function (WrappedComponent) {
                 cancelFileUpload,
                 closeFileMenu: closeFileMenuProp,
                 isLoadingUpload,
+                isCodeEditorLocked: _isCodeEditorLocked,
                 isShowingWithoutId,
                 loadingState,
                 onLoadingFinished,
                 onLoadingStarted,
+                onSetCodeEditorValue: _onSetCodeEditorValue,
                 onSetProjectTitle,
+                onToggleCodeEditorLock: _onToggleCodeEditorLock,
                 projectChanged,
                 requestProjectUpload: requestProjectUploadProp,
                 userOwnsProject,
@@ -167,13 +184,16 @@ const CustomSBFileUploaderHOC = function (WrappedComponent) {
         cancelFileUpload: PropTypes.func,
         closeFileMenu: PropTypes.func,
         intl: intlShape.isRequired,
+        isCodeEditorLocked: PropTypes.bool,
         isLoadingUpload: PropTypes.bool,
         isShowingWithoutId: PropTypes.bool,
         loadingState: PropTypes.oneOf(LoadingStates),
         onLoadingFinished: PropTypes.func,
         onLoadingStarted: PropTypes.func,
+        onSetCodeEditorValue: PropTypes.func,
         onSetProjectTitle: PropTypes.func,
         onShowMessageBox: PropTypes.func.isRequired,
+        onToggleCodeEditorLock: PropTypes.func,
         projectChanged: PropTypes.bool,
         requestProjectUpload: PropTypes.func,
         userOwnsProject: PropTypes.bool,
@@ -186,6 +206,9 @@ const CustomSBFileUploaderHOC = function (WrappedComponent) {
         const loadingState = state.scratchGui.projectState.loadingState;
         const user = state.session && state.session.session && state.session.session.user;
         return {
+            isCodeEditorLocked: state.scratchGui && state.scratchGui.code ?
+                state.scratchGui.code.isCodeEditorLocked !== false :
+                true,
             isLoadingUpload: getIsLoadingUpload(loadingState),
             isShowingWithoutId: getIsShowingWithoutId(loadingState),
             loadingState: loadingState,
@@ -205,7 +228,9 @@ const CustomSBFileUploaderHOC = function (WrappedComponent) {
             dispatch(closeFileMenu());
         },
         onLoadingStarted: () => dispatch(openLoadingProject()),
+        onSetCodeEditorValue: val => dispatch(setCodeEditorValue(val)),
         onSetProjectTitle: title => dispatch(setProjectTitle(title)),
+        onToggleCodeEditorLock: () => dispatch(toggleCodeEditorLock()),
         requestProjectUpload: loadingState => dispatch(requestProjectUpload(loadingState))
     });
 

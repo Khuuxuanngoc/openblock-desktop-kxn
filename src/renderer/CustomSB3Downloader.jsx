@@ -5,6 +5,7 @@ import React from 'react';
 import {connect} from 'react-redux';
 
 import {projectTitleInitialState, setProjectTitle} from 'openblock-gui/src/reducers/project-title';
+import {attachUnlockedCodeToProjectArchive} from './projectCodeArchive';
 import {
     getActiveProjectFile,
     notifySaveSuccess,
@@ -37,12 +38,16 @@ class CustomSB3Downloader extends React.Component {
     async saveWithOptions (forceSaveAs) {
         const contentBlob = await this.props.saveProjectSb3();
         const arrayBuffer = await contentBlob.arrayBuffer();
+        const payloadBytes = await attachUnlockedCodeToProjectArchive(arrayBuffer, {
+            isCodeEditorLocked: this.props.isCodeEditorLocked,
+            codeEditorValue: this.props.codeEditorValue
+        });
         const activeFile = getActiveProjectFile();
 
         const res = await ipcRenderer.invoke('project-file:save', {
             currentFilePath: activeFile.filePath || '',
             projectTitle: this.props.rawProjectTitle || projectTitleInitialState || 'MKEBlock Project',
-            data: new Uint8Array(arrayBuffer),
+            data: payloadBytes,
             forceSaveAs: Boolean(forceSaveAs)
         });
 
@@ -83,6 +88,8 @@ class CustomSB3Downloader extends React.Component {
 CustomSB3Downloader.propTypes = {
     children: PropTypes.func,
     className: PropTypes.string,
+    codeEditorValue: PropTypes.string,
+    isCodeEditorLocked: PropTypes.bool,
     onSaveFinished: PropTypes.func,
     onSetProjectTitle: PropTypes.func.isRequired,
     rawProjectTitle: PropTypes.string,
@@ -90,10 +97,16 @@ CustomSB3Downloader.propTypes = {
 };
 
 CustomSB3Downloader.defaultProps = {
-    className: ''
+    className: '',
+    codeEditorValue: '',
+    isCodeEditorLocked: true
 };
 
 const mapStateToProps = state => ({
+    codeEditorValue: state.scratchGui && state.scratchGui.code ? state.scratchGui.code.codeEditorValue : '',
+    isCodeEditorLocked: state.scratchGui && state.scratchGui.code ?
+        state.scratchGui.code.isCodeEditorLocked !== false :
+        true,
     saveProjectSb3: state.scratchGui.vm.saveProjectSb3.bind(state.scratchGui.vm),
     rawProjectTitle: state.scratchGui.projectTitle
 });

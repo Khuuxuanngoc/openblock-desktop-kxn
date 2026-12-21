@@ -1,6 +1,7 @@
 import {ipcRenderer} from 'electron';
 import PropTypes from 'prop-types';
 import React from 'react';
+import {connect} from 'react-redux';
 import OriginalHardwareHeaderComponent from 'openblock-gui/src/components/hardware-header/hardware-header.jsx';
 import {STAGE_DISPLAY_SIZES} from 'openblock-gui/src/lib/layout-constants';
 import {getStageDimensions} from 'openblock-gui/src/lib/screen-utils';
@@ -61,6 +62,7 @@ class BuiltInHardwareHeaderWrapper extends React.Component {
         this._confirmingFlash = false;
         this.handleHeaderButtonClick = this.handleHeaderButtonClick.bind(this);
         this.handleFlashFirmwareClick = this.handleFlashFirmwareClick.bind(this);
+        this.handleSmartUpload = this.handleSmartUpload.bind(this);
     }
 
     componentDidMount () {
@@ -88,7 +90,43 @@ class BuiltInHardwareHeaderWrapper extends React.Component {
             [];
         const btn = headerButtons[idx];
         if (btn && typeof btn.onClick === 'function') {
-            btn.onClick({onUpload: this.props.onUpload});
+            btn.onClick({onUpload: this.handleSmartUpload});
+        }
+    }
+
+    handleSmartUpload () {
+        const {
+            codeEditorValue,
+            deviceId,
+            isCodeEditorLocked,
+            onNoPeripheralIsConnected,
+            onOpenUploadProgress,
+            onUpload,
+            peripheralName,
+            vm
+        } = this.props;
+        if (!peripheralName) {
+            if (typeof onNoPeripheralIsConnected === 'function') {
+                onNoPeripheralIsConnected();
+            } else if (typeof onUpload === 'function') {
+                onUpload();
+            }
+            return;
+        }
+        const blocklyBlockCanvas = typeof document === 'undefined' ?
+            null :
+            document.querySelector('.blocklyWorkspace .blocklyBlockCanvas');
+        const hasBlocks = Boolean(blocklyBlockCanvas && blocklyBlockCanvas.childNodes.length > 0);
+        const hasManualCode = !isCodeEditorLocked && String(codeEditorValue || '').trim().length > 0;
+        if (hasBlocks || !hasManualCode || !vm || typeof vm.uploadToPeripheral !== 'function') {
+            if (typeof onUpload === 'function') {
+                onUpload();
+            }
+            return;
+        }
+        vm.uploadToPeripheral(deviceId, codeEditorValue);
+        if (typeof onOpenUploadProgress === 'function') {
+            onOpenUploadProgress();
         }
     }
 
@@ -175,12 +213,27 @@ class BuiltInHardwareHeaderWrapper extends React.Component {
             right: `${stageDimensions.width + 18}px`
         };
 
+        const {
+            codeEditorValue: _codeEditorValue,
+            isCodeEditorLocked: _isCodeEditorLocked,
+            onUpload: _onUpload,
+            ...headerProps
+        } = this.props;
+
         if (!showFlashBtn && headerButtons.length === 0) {
-            return <OriginalHardwareHeaderComponent {...this.props} />;
+            return (
+                <OriginalHardwareHeaderComponent
+                    {...headerProps}
+                    onUpload={this.handleSmartUpload}
+                />
+            );
         }
         return (
             <React.Fragment>
-                <OriginalHardwareHeaderComponent {...this.props} />
+                <OriginalHardwareHeaderComponent
+                    {...headerProps}
+                    onUpload={this.handleSmartUpload}
+                />
                 <div
                     className={styles.headerExtraBar}
                     style={extraBarStyle}
@@ -217,10 +270,12 @@ class BuiltInHardwareHeaderWrapper extends React.Component {
 }
 
 BuiltInHardwareHeaderWrapper.propTypes = {
+    codeEditorValue: PropTypes.string,
     deviceId: PropTypes.string,
     intl: PropTypes.shape({
         locale: PropTypes.string
     }),
+    isCodeEditorLocked: PropTypes.bool,
     onNoPeripheralIsConnected: PropTypes.func,
     onOpenUploadProgress: PropTypes.func,
     onUpload: PropTypes.func,
@@ -230,8 +285,19 @@ BuiltInHardwareHeaderWrapper.propTypes = {
         runtime: PropTypes.shape({
             getDevice: PropTypes.func
         }),
-        uploadFirmwareToPeripheral: PropTypes.func
+        uploadFirmwareToPeripheral: PropTypes.func,
+        uploadToPeripheral: PropTypes.func
     })
 };
 
-export default createAddonSlotComponent('HardwareHeader', BuiltInHardwareHeaderWrapper);
+const mapStateToProps = state => ({
+    codeEditorValue: state.scratchGui && state.scratchGui.code ? state.scratchGui.code.codeEditorValue : '',
+    isCodeEditorLocked: state.scratchGui && state.scratchGui.code ?
+        state.scratchGui.code.isCodeEditorLocked !== false :
+        true
+});
+
+export default createAddonSlotComponent(
+    'HardwareHeader',
+    connect(mapStateToProps)(BuiltInHardwareHeaderWrapper)
+);

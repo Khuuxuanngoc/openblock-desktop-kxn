@@ -2,6 +2,22 @@ name: Build Test App
 
 on:
   workflow_dispatch:
+    inputs:
+      build_windows:
+        description: 'Build Windows (.exe)'
+        required: false
+        type: boolean
+        default: true
+      build_mac:
+        description: 'Build macOS (.dmg)'
+        required: false
+        type: boolean
+        default: true
+      build_linux:
+        description: 'Build Linux (.deb)'
+        required: false
+        type: boolean
+        default: true
   push:
     branches: [ main ]
     paths-ignore:
@@ -12,6 +28,7 @@ on:
 
 jobs:
   build-windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.build_windows
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +70,7 @@ jobs:
           retention-days: 7
 
   build-mac:
+    if: github.event_name != 'workflow_dispatch' || inputs.build_mac
     runs-on: macos-15
     steps:
       - name: Free disk space on macOS runner
@@ -100,6 +118,7 @@ jobs:
           retention-days: 7
 
   build-linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.build_linux
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

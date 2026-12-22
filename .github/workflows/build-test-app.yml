@@ -55,6 +55,15 @@ jobs:
   build-mac:
     runs-on: macos-15
     steps:
+      - name: Free disk space on macOS runner
+        run: |
+          df -h
+          xcrun simctl delete all || true
+          sudo rm -rf /usr/local/lib/android /Users/runner/Library/Android || true
+          sudo rm -rf /usr/local/share/dotnet /Users/runner/.nuget || true
+          sudo rm -rf /Users/runner/Library/Caches/Homebrew || true
+          df -h
+
       - uses: actions/checkout@v4
 
       - name: Use Node.js
@@ -63,7 +72,9 @@ jobs:
           node-version: '16.x'
 
       - name: Npm Install
-        run: npm ci
+        run: |
+          npm ci
+          npm cache clean --force
 
       - name: Patch GitHub API token for fetch scripts
         run: node ./scripts/patch-ci-github-token.js
@@ -76,7 +87,9 @@ jobs:
           NODE_OPTIONS: --max_old_space_size=8192
           CSC_IDENTITY_AUTO_DISCOVERY: false
           USE_HARD_LINKS: false # To fix err in https://github.com/electron-userland/electron-builder/issues/3179
-        run: npm run dist
+        run: |
+          npm run dist
+          df -h
 
       - name: Archive production artifacts
         uses: actions/upload-artifact@v4

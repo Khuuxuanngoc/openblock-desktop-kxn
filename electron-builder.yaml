@@ -36,7 +36,7 @@ mac:
     # - mas
 dmg:
   title: "MKEBlock_${version}"
-  format: UDRO
+  format: UDZO
 # mas:
 #   category: public.app-category.education
 #   entitlements: buildResources/entitlements.mas.plist

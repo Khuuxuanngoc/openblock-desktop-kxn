@@ -27,7 +27,7 @@ const formatBytes = bytes => {
     return `${bytes} B`;
 };
 
-const extract7zFile = (filePath, fileName) => {
+const extract7zFile = (filePath, fileName) => new Promise((resolve, reject) => {
     const outputDir = path.join(extractPath);
     if (!fs.existsSync(outputDir)) {
         fs.mkdirSync(outputDir, {recursive: true});
@@ -54,12 +54,14 @@ const extract7zFile = (filePath, fileName) => {
     sevenStream.on('end', () => {
         bar.update(1);
         console.log(`Successfully extracted ${fileName} to ${outputDir}`);
+        resolve();
     });
 
     sevenStream.on('error', err => {
         console.error(`Error extracting ${fileName}:`, err);
+        reject(err);
     });
-};
+});
 
 const verifyChecksum = async (filePath, expectedChecksum) => new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
@@ -177,7 +179,8 @@ const downloadReleaseAssets = async () => {
                 const isValid = await verifyChecksum(filePath, expectedChecksum);
                 if (isValid) {
                     console.log(`File ${fileName} already exists and checksum matches. Skipping download.`);
-                    extract7zFile(filePath, fileName);
+                    await extract7zFile(filePath, fileName);
+                    fs.unlinkSync(filePath);
                     continue;
                 }
             }
@@ -188,7 +191,14 @@ const downloadReleaseAssets = async () => {
                 return false;
             }
 
-            extract7zFile(filePath, fileName);
+            await extract7zFile(filePath, fileName);
+            if (fs.existsSync(filePath)) {
+                fs.unlinkSync(filePath);
+            }
+        }
+
+        if (fs.existsSync(downloadPath)) {
+            fs.rmSync(downloadPath, {recursive: true, force: true});
         }
 
         return true;

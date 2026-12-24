@@ -1,8 +1,103 @@
 import {ipcRenderer} from 'electron';
+import formatMessage from 'format-message';
+import ArgumentType from 'openblock-vm/src/extension-support/argument-type';
+import BlockType from 'openblock-vm/src/extension-support/block-type';
+import Cast from 'openblock-vm/src/util/cast';
+
+const SPRITE_DEV_STORAGE_KEY = 'mke_internal_sprite_builder';
 
 let cachedUserCustomExtensions = [];
 let cachedExtensionsDir = '';
 let hasLoadedUserExtensions = false;
+let addonExtensionBuilderPolicy = {
+    allowSpriteBuilder: false
+};
+const extensionBuilderPolicyListeners = new Set();
+
+const readLocalSpriteBuilderFlag = () => {
+    try {
+        return typeof window !== 'undefined' &&
+            window.localStorage &&
+            window.localStorage.getItem(SPRITE_DEV_STORAGE_KEY) === '1';
+    } catch (err) {
+        return false;
+    }
+};
+
+const isSpriteExtensionBuilderEnabled = () => Boolean(
+    addonExtensionBuilderPolicy.allowSpriteBuilder || readLocalSpriteBuilderFlag()
+);
+
+const emitExtensionBuilderPolicyChanged = () => {
+    const enabled = isSpriteExtensionBuilderEnabled();
+    extensionBuilderPolicyListeners.forEach(fn => {
+        try {
+            fn({allowSpriteBuilder: enabled});
+        } catch (err) {
+            // Ignore listener errors.
+        }
+    });
+};
+
+/**
+ * Subscribe to Extension Builder policy updates (e.g. internal Sprite Builder toggle).
+ * @param {Function} listener - callback receiving `{allowSpriteBuilder: boolean}`.
+ * @returns {Function} unsubscribe callback.
+ */
+const subscribeExtensionBuilderPolicy = listener => {
+    if (typeof listener !== 'function') {
+        return () => {};
+    }
+    extensionBuilderPolicyListeners.add(listener);
+    return () => extensionBuilderPolicyListeners.delete(listener);
+};
+
+/**
+ * Configure Extension Builder policies from `myBlockAddon` (e.g. unlock Sprite JS builder internally).
+ * @param {object} [policy] - `{allowSpriteBuilder: boolean}`.
+ */
+const setAddonExtensionBuilderPolicy = (policy = {}) => {
+    addonExtensionBuilderPolicy = {
+        allowSpriteBuilder: Boolean(policy && policy.allowSpriteBuilder)
+    };
+    emitExtensionBuilderPolicyChanged();
+};
+
+/**
+ * Reset `myBlockAddon`-provided Extension Builder policy back to defaults.
+ */
+const clearAddonExtensionBuilderPolicy = () => {
+    if (addonExtensionBuilderPolicy.allowSpriteBuilder) {
+        addonExtensionBuilderPolicy = {allowSpriteBuilder: false};
+        emitExtensionBuilderPolicyChanged();
+    }
+};
+
+/**
+ * Toggle internal MKE Sprite Extension Builder mode in `localStorage` (dev shortcut `Ctrl+Shift+Alt+S`).
+ * @param {boolean} [explicitState] - optional explicit boolean state.
+ * @returns {boolean} resulting active state.
+ */
+const toggleSpriteExtensionBuilderInternal = explicitState => {
+    const next = typeof explicitState === 'boolean' ? explicitState : !readLocalSpriteBuilderFlag();
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            if (next) {
+                window.localStorage.setItem(SPRITE_DEV_STORAGE_KEY, '1');
+            } else {
+                window.localStorage.removeItem(SPRITE_DEV_STORAGE_KEY);
+            }
+        }
+    } catch (err) {
+        // Ignore storage errors.
+    }
+    emitExtensionBuilderPolicyChanged();
+    return isSpriteExtensionBuilderEnabled();
+};
+
+const getExtensionBuilderPolicy = () => ({
+    allowSpriteBuilder: isSpriteExtensionBuilderEnabled()
+});
 
 /**
  * Refresh the cached list of user-installed custom extensions from the main process.
@@ -43,6 +138,9 @@ const getCachedUserCustomExtensionsInfo = () => ({
 const mergeExternalAndCustomExtensions = (externalExtensions, customExtensions, extensionManager) => {
     const customMap = new Map();
     customExtensions.forEach(ext => {
+        if (!ext || ext.target === 'sprite') {
+            return;
+        }
         const cloned = Object.assign({}, ext, {
             isLoaded: extensionManager.isDeviceExtensionLoaded(ext.extensionId)
         });
@@ -165,9 +263,100 @@ const backfillMissingBlockMessages = (Blockly, beforeLocales) => {
     }
 };
 
+const buildSpriteExtensionInstance = (extensionId, scripts, runtime, locale) => {
+    let interfaceTranslations = {};
+    if (scripts && scripts.translations && scripts.translations.trim()) {
+        try {
+            const transModule = {exports: {}};
+            // eslint-disable-next-line no-new-func
+            const transFn = new Function('module', 'exports', `${scripts.translations}\nreturn module.exports;`);
+            const exported = transFn(transModule, transModule.exports);
+            if (exported && typeof exported.getInterfaceTranslations === 'function') {
+                interfaceTranslations = exported.getInterfaceTranslations() || {};
+            }
+        } catch (err) {
+            // Fall back to default English strings inside extension.js.
+        }
+    }
+
+    const localizedMap = interfaceTranslations[locale] || {};
+    const enMap = interfaceTranslations.en || {};
+    const extFormatMessage = desc => {
+        if (!desc || typeof desc !== 'object') {
+            return String(desc || '');
+        }
+        return localizedMap[desc.id] || enMap[desc.id] || desc.default || desc.id || formatMessage(desc);
+    };
+
+    const code = (scripts && scripts.extension) || '';
+    if (!code.trim()) {
+        throw new Error(`Sprite extension "${extensionId}" has an empty extension.js file.`);
+    }
+
+    const extModule = {exports: {}};
+    const exportsSlot = extModule.exports;
+    // eslint-disable-next-line no-new-func
+    const runner = new Function(
+        'module',
+        'exports',
+        'BlockType',
+        'ArgumentType',
+        'Cast',
+        'formatMessage',
+        `var exports = arguments[1];\n${code}\nreturn {moduleExports: module.exports, localExports: exports};`
+    );
+    const evalRes = runner(extModule, exportsSlot, BlockType, ArgumentType, Cast, extFormatMessage);
+    const exportedTarget = (evalRes && evalRes.moduleExports &&
+        (typeof evalRes.moduleExports === 'function' ||
+            Object.keys(evalRes.moduleExports).length > 0)) ?
+        evalRes.moduleExports :
+        (evalRes && evalRes.localExports);
+
+    const deps = {
+        BlockType,
+        ArgumentType,
+        Cast,
+        formatMessage: extFormatMessage
+    };
+
+    let instance;
+    if (typeof exportedTarget === 'function') {
+        if (exportedTarget.prototype && typeof exportedTarget.prototype.getInfo === 'function') {
+            instance = new exportedTarget(runtime, deps);
+        } else {
+            instance = exportedTarget(runtime, deps);
+        }
+    } else if (exportedTarget && typeof exportedTarget === 'object') {
+        instance = exportedTarget;
+    }
+
+    if (!instance || typeof instance.getInfo !== 'function') {
+        throw new Error(`Sprite extension "${extensionId}" extension.js must export an extension factory or class.`);
+    }
+    if (!instance.EXTENSION_ID) {
+        instance.EXTENSION_ID = extensionId;
+    }
+
+    const origGetInfo = instance.getInfo.bind(instance);
+    const cleanAlphaId = String(extensionId || 'customSpriteExt').replace(/[^a-zA-Z0-9]/g, '') || 'customSpriteExt';
+    instance.getInfo = () => {
+        const rawInfo = origGetInfo();
+        const rawCats = Array.isArray(rawInfo) ? rawInfo : (rawInfo ? [rawInfo] : []);
+        return rawCats.map((cat, idx) => {
+            const safeCat = Object.assign({}, cat);
+            const candidate = String(safeCat.id || `${cleanAlphaId}${idx > 0 ? idx + 1 : ''}`)
+                .replace(/[^a-zA-Z0-9]/g, '');
+            safeCat.id = candidate || `${cleanAlphaId}${idx + 1}`;
+            return safeCat;
+        });
+    };
+
+    return instance;
+};
+
 /**
  * Patch VM ExtensionManager so custom imported/created extensions appear in getDeviceExtensionsList()
- * and load cleanly from `<userData>/custom-extensions` in loadDeviceExtension().
+ * and Sprite getExtensionsList(), loading cleanly from `<userData>/custom-extensions`.
  * @param {object} vm - OpenBlock VM instance.
  * @param {Function} getLocale - callback returning current UI locale.
  */
@@ -178,6 +367,64 @@ const patchVmCustomExtensions = (vm, getLocale) => {
 
     const extensionManager = vm.extensionManager;
     extensionManager.__customExtensionsPatched = true;
+
+    const origGetExtensionsList = extensionManager.getExtensionsList.bind(extensionManager);
+    extensionManager.getExtensionsList = async (extensions = []) => {
+        const locale = typeof getLocale === 'function' ? getLocale() : 'en';
+        await refreshUserCustomExtensions(locale);
+        const spriteCustomExts = cachedUserCustomExtensions
+            .filter(ext => ext && ext.target === 'sprite')
+            .map(ext => {
+                const entry = Object.assign({}, ext, {
+                    isLoaded: extensionManager.isExtensionLoaded(ext.extensionId)
+                });
+                if (ext.iconURL && !entry.insetIconURL) {
+                    entry.insetIconURL = ext.iconURL;
+                }
+                return entry;
+            });
+
+        const baseList = Array.isArray(extensions) ? extensions.slice() : [];
+        const customMap = new Map(spriteCustomExts.map(item => [item.extensionId, item]));
+        const merged = baseList.map(item => {
+            if (item && customMap.has(item.extensionId)) {
+                const override = customMap.get(item.extensionId);
+                customMap.delete(item.extensionId);
+                return override;
+            }
+            return item;
+        }).concat(Array.from(customMap.values()));
+
+        return origGetExtensionsList(merged);
+    };
+
+    const origLoadExtensionURL = extensionManager.loadExtensionURL.bind(extensionManager);
+    extensionManager.loadExtensionURL = async extensionURL => {
+        const locale = typeof getLocale === 'function' ? getLocale() : 'en';
+        if (!hasLoadedUserExtensions) {
+            await refreshUserCustomExtensions(locale);
+        }
+
+        const customSpriteExt = cachedUserCustomExtensions.find(item =>
+            item && item.target === 'sprite' && item.extensionId === extensionURL
+        );
+        if (customSpriteExt) {
+            if (extensionManager.isExtensionLoaded(extensionURL)) {
+                return;
+            }
+            const res = await ipcRenderer.invoke('custom-extensions:get-scripts', extensionURL, locale);
+            if (!res || !res.ok || !res.scripts) {
+                throw new Error((res && res.error) || `Failed to load custom sprite extension "${extensionURL}".`);
+            }
+            const instance = buildSpriteExtensionInstance(extensionURL, res.scripts, extensionManager.runtime, locale);
+            const serviceName = extensionManager._registerInternalExtension(instance);
+            extensionManager._loadedExtensions.set(extensionURL, serviceName);
+            extensionManager.runtime.addScratchExtension(extensionURL);
+            return;
+        }
+
+        return origLoadExtensionURL(extensionURL);
+    };
 
     const origGetDeviceExtensionsList = extensionManager.getDeviceExtensionsList.bind(extensionManager);
     const origLoadDeviceExtension = extensionManager.loadDeviceExtension.bind(extensionManager);
@@ -265,7 +512,14 @@ const patchVmCustomExtensions = (vm, getLocale) => {
 };
 
 export {
+    buildSpriteExtensionInstance,
+    clearAddonExtensionBuilderPolicy,
     getCachedUserCustomExtensionsInfo,
+    getExtensionBuilderPolicy,
+    isSpriteExtensionBuilderEnabled,
     patchVmCustomExtensions,
-    refreshUserCustomExtensions
+    refreshUserCustomExtensions,
+    setAddonExtensionBuilderPolicy,
+    subscribeExtensionBuilderPolicy,
+    toggleSpriteExtensionBuilderInternal
 };

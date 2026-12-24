@@ -15,13 +15,21 @@ import {
 import {
     BLOCK_SHAPES,
     CATEGORY_COLORS,
+    EXTENSION_TARGETS,
     PARAM_TYPES,
     compileBuilderProject,
     createDefaultBuilderProject,
+    isPythonSupportDevices,
     normalizeHexColor,
+    resolveDeviceLanguageMode,
     syncParamsWithContent
 } from '../../../common/extensionBuilder';
-import {getCachedUserCustomExtensionsInfo} from '../../customExtensionsRuntime';
+import {
+    getCachedUserCustomExtensionsInfo,
+    isSpriteExtensionBuilderEnabled,
+    subscribeExtensionBuilderPolicy,
+    toggleSpriteExtensionBuilderInternal
+} from '../../customExtensionsRuntime';
 
 import BlockPreview from './BlockPreview.jsx';
 import {
@@ -46,6 +54,12 @@ const ADVANCED_FILE_TABS = [
     {key: 'indexJs', label: 'index.js'}
 ];
 
+const SPRITE_ADVANCED_FILE_TABS = [
+    {key: 'extensionJs', label: 'extension.js'},
+    {key: 'translationsJs', label: 'translations.js'},
+    {key: 'indexJs', label: 'index.js'}
+];
+
 const TRANS_LOCALES = [
     {code: 'vi', label: 'Tiếng Việt (vi)'},
     {code: 'zh-cn', label: '中文 (zh-cn)'}
@@ -61,6 +75,8 @@ class CustomExtensionModal extends React.Component {
             'handleToggleInfoDrawer',
             'handleToggleSavedDrawer',
             'handleNewProject',
+            'handleTargetModeChange',
+            'handleSwitchLangTab',
             'handleMetaFieldChange',
             'handleMetaNameChange',
             'handleMetaIdChange',
@@ -105,7 +121,9 @@ class CustomExtensionModal extends React.Component {
             'handleRemoveInclude',
             'handleCppFieldFocus',
             'handleInsertParamIntoCpp',
+            'handleInsertSpriteSnippet',
             'handleToggleCppFieldMode',
+            'handleKeyDown',
             'handleOpenCppCodeEditor',
             'handleOpenLibCodeEditor',
             'handleOpenRawCodeEditor',
@@ -137,7 +155,11 @@ class CustomExtensionModal extends React.Component {
             'handleDismissNotice'
         ]);
 
-        const initialProject = createDefaultBuilderProject();
+        const allowSprite = isSpriteExtensionBuilderEnabled();
+        const initialPreset = (props.defaultPreset === 'sprite' && allowSprite) ?
+            'sprite' :
+            (props.defaultPreset === 'micropython' ? 'micropython' : 'arduino');
+        const initialProject = createDefaultBuilderProject(initialPreset);
         const cached = getCachedUserCustomExtensionsInfo();
         const firstCat = initialProject.categories[0];
         const firstBlock = firstCat.blocks[0];
@@ -162,11 +184,13 @@ class CustomExtensionModal extends React.Component {
             batchDropdownText: '',
             includeInput: '',
             focusedCppField: 'code',
+            activeLangTab: initialPreset === 'micropython' ? 'python' : 'arduino',
             codeEditorModal: null,
-            advancedTab: 'blocksJs',
+            advancedTab: initialPreset === 'sprite' ? 'extensionJs' : 'blocksJs',
             activeTransLocale: 'vi',
             userExtensions: cached.extensions,
             extensionsDir: cached.extensionsDir,
+            allowSpriteBuilder: allowSprite,
             notice: null,
             isSaving: false
         };
@@ -176,7 +200,83 @@ class CustomExtensionModal extends React.Component {
     }
 
     componentDidMount () {
+        this._unsubBuilderPolicy = subscribeExtensionBuilderPolicy(policy => {
+            this.setState({allowSpriteBuilder: Boolean(policy && policy.allowSpriteBuilder)});
+        });
+        window.addEventListener('keydown', this.handleKeyDown);
         this.loadUserExtensions();
+    }
+
+    componentWillUnmount () {
+        window.removeEventListener('keydown', this.handleKeyDown);
+        if (this._unsubBuilderPolicy) {
+            this._unsubBuilderPolicy();
+        }
+    }
+
+    handleKeyDown (event) {
+        const isModifierMatch = (event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey;
+        if (isModifierMatch && event.code === 'KeyS') {
+            event.preventDefault();
+            event.stopPropagation();
+            const enabled = toggleSpriteExtensionBuilderInternal();
+            this.setState({
+                allowSpriteBuilder: enabled,
+                notice: {
+                    type: enabled ? 'success' : 'info',
+                    text: enabled ?
+                        'MKE Internal: Sprite (JavaScript) Builder mode is now UNLOCKED.' :
+                        'MKE Internal: Sprite (JavaScript) Builder mode hidden.'
+                }
+            });
+        }
+    }
+
+    isSpriteProject () {
+        const meta = (this.state.project && this.state.project.meta) || {};
+        return String(meta.extensionTarget || EXTENSION_TARGETS.DEVICE).toLowerCase() === EXTENSION_TARGETS.SPRITE;
+    }
+
+    getDeviceLangMode () {
+        if (this.isSpriteProject()) {
+            return 'sprite';
+        }
+        const proj = this.state.project || {};
+        return resolveDeviceLanguageMode(proj.meta || {}, proj.categories || []);
+    }
+
+    isPythonDeviceProject () {
+        return this.getDeviceLangMode() === 'python';
+    }
+
+    isDualDeviceProject () {
+        return this.getDeviceLangMode() === 'dual';
+    }
+
+    isEditingPythonFields () {
+        const langMode = this.getDeviceLangMode();
+        return langMode === 'python' || (langMode === 'dual' && this.state.activeLangTab === 'python');
+    }
+
+    mapBlockFieldKey (logicalKey) {
+        const usesPyDual = this.isDualDeviceProject() && this.state.activeLangTab === 'python';
+        if (!usesPyDual) {
+            return logicalKey;
+        }
+        const pyKeyMap = {
+            includes: 'pyIncludes',
+            declare: 'pyDeclare',
+            setup: 'pySetup',
+            code: 'pyCode',
+            loop: 'pyLoop',
+            codeModes: 'pyCodeModes'
+        };
+        return pyKeyMap[logicalKey] || logicalKey;
+    }
+
+    handleSwitchLangTab (e) {
+        const nextLang = e.currentTarget.getAttribute('data-lang-tab') === 'python' ? 'python' : 'arduino';
+        this.setState({activeLangTab: nextLang});
     }
 
     async loadUserExtensions () {
@@ -234,8 +334,9 @@ class CustomExtensionModal extends React.Component {
         }));
     }
 
-    handleNewProject () {
-        const fresh = createDefaultBuilderProject();
+    resetToPreset (preset) {
+        const normalized = String(preset || 'arduino').toLowerCase();
+        const fresh = createDefaultBuilderProject(normalized);
         this.autoHexSuffix = createTimestampHex();
         this.setState({
             mainTab: 'basic',
@@ -249,9 +350,68 @@ class CustomExtensionModal extends React.Component {
             selectedBlockIndex: 0,
             editingCategoryIndex: null,
             selectedParamIndex: 0,
+            advancedTab: normalized === 'sprite' ? 'extensionJs' : 'blocksJs',
+            activeLangTab: normalized === 'micropython' ? 'python' : 'arduino',
             infoDrawerOpen: true,
             savedDrawerOpen: false,
-            notice: {type: 'info', text: 'Started a new extension project.'}
+            notice: {type: 'info', text: `Started a new ${normalized} extension project.`}
+        });
+    }
+
+    handleNewProject () {
+        let preset = 'arduino';
+        if (this.isSpriteProject() && this.state.allowSpriteBuilder) {
+            preset = 'sprite';
+        } else if (this.isDualDeviceProject()) {
+            preset = 'hybrid';
+        } else if (this.isPythonDeviceProject()) {
+            preset = 'micropython';
+        }
+        this.resetToPreset(preset);
+    }
+
+    handleTargetModeChange (e) {
+        const mode = e.currentTarget.getAttribute('data-target-mode') || 'arduino';
+        this.updateProject(proj => {
+            if (mode === 'sprite') {
+                proj.meta.extensionTarget = EXTENSION_TARGETS.SPRITE;
+                proj.meta.deviceLanguage = 'arduino';
+                proj.meta.supportDevice = [];
+            } else if (mode === 'dual') {
+                proj.meta.extensionTarget = EXTENSION_TARGETS.DEVICE;
+                proj.meta.deviceLanguage = 'dual';
+                const hasPy = (proj.meta.supportDevice || []).some(d => /^(?:microPython|microbit)/i.test(d));
+                const hasAr = (proj.meta.supportDevice || []).some(d =>
+                    d !== '*' && !/^(?:microPython|microbit)/i.test(d)
+                );
+                if (!hasPy || !hasAr) {
+                    proj.meta.supportDevice = [
+                        'arduinoUno',
+                        'arduinoNano',
+                        'arduinoMega2560',
+                        'arduinoEsp32',
+                        'arduinoEsp32S3',
+                        'microPython',
+                        'microPythonEsp32S3',
+                        'microPythonEsp32'
+                    ];
+                }
+            } else if (mode === 'micropython') {
+                proj.meta.extensionTarget = EXTENSION_TARGETS.DEVICE;
+                proj.meta.deviceLanguage = 'python';
+                proj.meta.supportDevice = ['microPython', 'microPythonEsp32S3', 'microPythonEsp32'];
+            } else {
+                proj.meta.extensionTarget = EXTENSION_TARGETS.DEVICE;
+                proj.meta.deviceLanguage = 'arduino';
+                if (!Array.isArray(proj.meta.supportDevice) ||
+                    proj.meta.supportDevice.length === 0 ||
+                    isPythonSupportDevices(proj.meta.supportDevice)) {
+                    proj.meta.supportDevice = ['arduinoUno', 'arduinoNano', 'arduinoLeonardo', 'arduinoMega2560'];
+                }
+            }
+        }, {
+            advancedTab: mode === 'sprite' ? 'extensionJs' : 'blocksJs',
+            activeLangTab: mode === 'micropython' ? 'python' : 'arduino'
         });
     }
 
@@ -305,6 +465,7 @@ class CustomExtensionModal extends React.Component {
                 }
             }
             proj.meta.supportDevice = list;
+            proj.meta.deviceLanguage = 'auto';
         });
     }
 
@@ -891,26 +1052,28 @@ class CustomExtensionModal extends React.Component {
         if (!raw) {
             return;
         }
+        const incProp = this.mapBlockFieldKey('includes');
         this.updateProject(proj => {
             const cat = proj.categories[this.state.selectedCategoryIndex];
             const blk = cat && cat.blocks[this.state.selectedBlockIndex];
             if (!blk) {
                 return;
             }
-            blk.includes = blk.includes || [];
-            if (!blk.includes.includes(raw)) {
-                blk.includes.push(raw);
+            blk[incProp] = blk[incProp] || [];
+            if (!blk[incProp].includes(raw)) {
+                blk[incProp].push(raw);
             }
         }, {includeInput: ''});
     }
 
     handleRemoveInclude (e) {
         const idx = Number(e.currentTarget.getAttribute('data-inc-index'));
+        const incProp = this.mapBlockFieldKey('includes');
         this.updateProject(proj => {
             const cat = proj.categories[this.state.selectedCategoryIndex];
             const blk = cat && cat.blocks[this.state.selectedBlockIndex];
-            if (blk && Array.isArray(blk.includes)) {
-                blk.includes.splice(idx, 1);
+            if (blk && Array.isArray(blk[incProp])) {
+                blk[incProp].splice(idx, 1);
             }
         });
     }
@@ -921,17 +1084,37 @@ class CustomExtensionModal extends React.Component {
 
     handleInsertParamIntoCpp (e) {
         const paramName = e.currentTarget.getAttribute('data-param-name');
-        const targetField = this.state.focusedCppField || 'code';
+        const logicalField = this.state.focusedCppField || 'code';
+        const actualField = this.mapBlockFieldKey(logicalField);
+        const modesProp = this.mapBlockFieldKey('codeModes');
         this.updateProject(proj => {
             const cat = proj.categories[this.state.selectedCategoryIndex];
             const blk = cat && cat.blocks[this.state.selectedBlockIndex];
             if (!blk) {
                 return;
             }
-            const fieldMode = blk.codeModes && blk.codeModes[targetField];
-            const token = fieldMode === 'js' ? `args.${paramName}` : `{${paramName}}`;
+            const fieldMode = blk[modesProp] && blk[modesProp][logicalField];
+            const useJsToken = this.isSpriteProject() || fieldMode === 'js';
+            const token = useJsToken ? `args.${paramName}` : `{${paramName}}`;
+            const currentVal = blk[actualField] || '';
+            blk[actualField] = `${currentVal}${token}`;
+        });
+    }
+
+    handleInsertSpriteSnippet (e) {
+        const snippet = e.currentTarget.getAttribute('data-snippet') || '';
+        const targetField = this.state.focusedCppField || 'code';
+        if (!snippet) {
+            return;
+        }
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            if (!blk) {
+                return;
+            }
             const currentVal = blk[targetField] || '';
-            blk[targetField] = `${currentVal}${token}`;
+            blk[targetField] = `${currentVal}${snippet}`;
         });
     }
 
@@ -941,13 +1124,14 @@ class CustomExtensionModal extends React.Component {
         if (!fieldName) {
             return;
         }
+        const modesProp = this.mapBlockFieldKey('codeModes');
         this.updateProject(proj => {
             const cat = proj.categories[this.state.selectedCategoryIndex];
             const blk = cat && cat.blocks[this.state.selectedBlockIndex];
             if (!blk) {
                 return;
             }
-            blk.codeModes = Object.assign({}, blk.codeModes || {}, {
+            blk[modesProp] = Object.assign({}, blk[modesProp] || {}, {
                 [fieldName]: nextMode
             });
         });
@@ -955,23 +1139,37 @@ class CustomExtensionModal extends React.Component {
 
     handleOpenCppCodeEditor (e) {
         const fieldName = e.currentTarget.getAttribute('data-cpp-field');
+        const actualField = this.mapBlockFieldKey(fieldName);
+        const modesProp = this.mapBlockFieldKey('codeModes');
         const fieldLabel = e.currentTarget.getAttribute('data-cpp-label') || fieldName;
         const cat = this.state.project.categories[this.state.selectedCategoryIndex];
         const blk = cat && cat.blocks[this.state.selectedBlockIndex];
         if (!blk || !fieldName) {
             return;
         }
-        const fieldMode = (blk.codeModes && blk.codeModes[fieldName] === 'js') ? 'js' : 'text';
+        const isSprite = this.isSpriteProject();
+        const isPython = this.isEditingPythonFields();
+        const fieldMode = isSprite ?
+            'js' :
+            ((blk[modesProp] && blk[modesProp][fieldName] === 'js') ? 'js' : 'text');
+        let editorLang = 'cpp';
+        if (isSprite || fieldMode === 'js') {
+            editorLang = 'javascript';
+        } else if (isPython) {
+            editorLang = 'python';
+        }
         this.setState({
             focusedCppField: fieldName,
             codeEditorModal: {
                 kind: 'cppField',
                 fieldName: fieldName,
+                actualField: actualField,
+                modesProp: modesProp,
                 subtitle: fieldLabel,
-                language: fieldMode === 'js' ? 'javascript' : 'cpp',
+                language: editorLang,
                 mode: fieldMode,
-                allowModeSwitch: true,
-                value: blk[fieldName] || '',
+                allowModeSwitch: !isSprite,
+                value: blk[actualField] || '',
                 readOnly: false,
                 useBlockParams: true
             }
@@ -983,12 +1181,21 @@ class CustomExtensionModal extends React.Component {
         if (!activeFile) {
             return;
         }
+        const lowerPath = String(activeFile.path || '').toLowerCase();
+        let lang = 'cpp';
+        if (lowerPath.endsWith('.py')) {
+            lang = 'python';
+        } else if (lowerPath.endsWith('.js')) {
+            lang = 'javascript';
+        } else if (lowerPath.endsWith('.json')) {
+            lang = 'json';
+        }
         this.setState({
             codeEditorModal: {
                 kind: 'libFile',
                 libIndex: this.state.selectedLibIndex,
                 subtitle: activeFile.path,
-                language: 'cpp',
+                language: lang,
                 value: activeFile.content || '',
                 readOnly: false,
                 useBlockParams: false
@@ -998,14 +1205,16 @@ class CustomExtensionModal extends React.Component {
 
     handleOpenRawCodeEditor () {
         const {advancedTab, rawFiles, rawCodeMode} = this.state;
-        const tabMeta = ADVANCED_FILE_TABS.find(item => item.key === advancedTab);
+        const tabList = this.isSpriteProject() ? SPRITE_ADVANCED_FILE_TABS : ADVANCED_FILE_TABS;
+        const activeKey = tabList.some(t => t.key === advancedTab) ? advancedTab : tabList[0].key;
+        const tabMeta = tabList.find(item => item.key === activeKey);
         this.setState({
             codeEditorModal: {
                 kind: 'rawFile',
-                tabKey: advancedTab,
-                subtitle: (tabMeta && tabMeta.label) || advancedTab,
+                tabKey: activeKey,
+                subtitle: (tabMeta && tabMeta.label) || activeKey,
                 language: 'javascript',
-                value: rawFiles[advancedTab] || '',
+                value: rawFiles[activeKey] || '',
                 readOnly: !rawCodeMode,
                 useBlockParams: false
             }
@@ -1022,9 +1231,11 @@ class CustomExtensionModal extends React.Component {
                 const cat = proj.categories[this.state.selectedCategoryIndex];
                 const blk = cat && cat.blocks[this.state.selectedBlockIndex];
                 if (blk) {
-                    blk[modal.fieldName] = nextValue;
+                    const actualField = modal.actualField || modal.fieldName;
+                    const modesProp = modal.modesProp || 'codeModes';
+                    blk[actualField] = nextValue;
                     if (nextMode === 'js' || nextMode === 'text') {
-                        blk.codeModes = Object.assign({}, blk.codeModes || {}, {
+                        blk[modesProp] = Object.assign({}, blk[modesProp] || {}, {
                             [modal.fieldName]: nextMode
                         });
                     }
@@ -1106,14 +1317,31 @@ class CustomExtensionModal extends React.Component {
         });
     }
 
-    handleCreateLibFile () {
+    handleCreateLibFile (e) {
+        const requestedKind = e && e.currentTarget && e.currentTarget.getAttribute('data-lib-kind');
+        const isPython = requestedKind === 'py' || (!requestedKind && this.isEditingPythonFields());
+        const isSprite = this.isSpriteProject();
         this.setState(prev => {
             const nextNum = prev.libFiles.length + 1;
-            const newFile = {
-                path: `custom_lib_${nextNum}.h`,
-                content: `#ifndef CUSTOM_LIB_${nextNum}_H\n` +
-                    `#define CUSTOM_LIB_${nextNum}_H\n\n#include <Arduino.h>\n\n#endif\n`
-            };
+            let newFile;
+            if (isPython) {
+                newFile = {
+                    path: `custom_lib_${nextNum}.py`,
+                    content: `# MicroPython library module (imported via: import custom_lib_${nextNum})\n\n` +
+                        `def hello():\n    return "MKEBlock MicroPython"\n`
+                };
+            } else if (isSprite) {
+                newFile = {
+                    path: `helper_${nextNum}.json`,
+                    content: '{\n    "note": "Asset or helper data"\n}\n'
+                };
+            } else {
+                newFile = {
+                    path: `custom_lib_${nextNum}.h`,
+                    content: `#ifndef CUSTOM_LIB_${nextNum}_H\n` +
+                        `#define CUSTOM_LIB_${nextNum}_H\n\n#include <Arduino.h>\n\n#endif\n`
+                };
+            }
             const nextLib = prev.libFiles.concat([newFile]);
             const nextRaw = prev.rawCodeMode ?
                 prev.rawFiles :
@@ -1164,10 +1392,14 @@ class CustomExtensionModal extends React.Component {
 
     handleRawFileChange (e) {
         const value = e.target.value;
-        this.setState(prev => ({
-            rawCodeMode: true,
-            rawFiles: Object.assign({}, prev.rawFiles, {[prev.advancedTab]: value})
-        }));
+        const tabList = this.isSpriteProject() ? SPRITE_ADVANCED_FILE_TABS : ADVANCED_FILE_TABS;
+        this.setState(prev => {
+            const activeKey = tabList.some(t => t.key === prev.advancedTab) ? prev.advancedTab : tabList[0].key;
+            return {
+                rawCodeMode: true,
+                rawFiles: Object.assign({}, prev.rawFiles, {[activeKey]: value})
+            };
+        });
     }
 
     handleSwitchToManualCode () {
@@ -1383,19 +1615,26 @@ class CustomExtensionModal extends React.Component {
             'other';
 
         const hasBuilder = Boolean(result.builderProject && Array.isArray(result.builderProject.categories));
+        const isSprite = ext.target === EXTENSION_TARGETS.SPRITE ||
+            Boolean(result.builderProject &&
+                result.builderProject.meta &&
+                result.builderProject.meta.extensionTarget === EXTENSION_TARGETS.SPRITE);
         const project = hasBuilder ?
             result.builderProject :
-            Object.assign(createDefaultBuilderProject(), {
+            Object.assign(createDefaultBuilderProject(isSprite ? 'sprite' : 'arduino'), {
                 meta: {
                     name: ext.name || '',
                     extensionId: ext.extensionId || '',
+                    extensionTarget: isSprite ? EXTENSION_TARGETS.SPRITE : EXTENSION_TARGETS.DEVICE,
                     version: ext.version || '0.0.1',
                     author: ext.author || '',
                     description: ext.description || '',
                     tag: primaryTag,
                     learnMore: ext.learnMore || '',
                     helpLink: ext.helpLink || '',
-                    supportDevice: Array.isArray(ext.supportDevice) ? ext.supportDevice.slice() : ['*'],
+                    supportDevice: isSprite ?
+                        [] :
+                        (Array.isArray(ext.supportDevice) ? ext.supportDevice.slice() : ['*']),
                     iconDataUri: ext.iconURL && ext.iconURL.startsWith('data:') ? ext.iconURL : '',
                     iconRelPath: ext.rawIconRelPath || ''
                 }
@@ -1406,6 +1645,7 @@ class CustomExtensionModal extends React.Component {
             infoDrawerOpen: false,
             rawCodeMode: !hasBuilder,
             mainTab: hasBuilder ? 'basic' : 'advanced',
+            advancedTab: isSprite ? 'extensionJs' : 'blocksJs',
             originalExtensionId: ext.extensionId,
             project: project,
             rawFiles: result.files,
@@ -1461,10 +1701,13 @@ class CustomExtensionModal extends React.Component {
 
     renderInfoDrawer () {
         const {meta} = this.state.project;
+        const isSprite = this.isSpriteProject();
+        const langMode = this.getDeviceLangMode();
+        const showSpriteTargetOption = this.state.allowSpriteBuilder || isSprite;
         return (
             <div className={styles.drawerPanel}>
                 <div className={styles.drawerHeader}>
-                    <h4 className={styles.drawerTitle}>Extension Metadata & Supported Boards</h4>
+                    <h4 className={styles.drawerTitle}>Extension Metadata &amp; Target</h4>
                     <button
                         className={`${styles.button} ${styles.buttonSmall}`}
                         type="button"
@@ -1474,6 +1717,53 @@ class CustomExtensionModal extends React.Component {
                     </button>
                 </div>
                 <div className={styles.formGrid}>
+                    <div className={`${styles.field} ${styles.fieldFull}`}>
+                        <label className={styles.label}>Target Platform / Runtime</label>
+                        <div className={styles.chipBar}>
+                            <button
+                                className={(!isSprite && langMode === 'arduino') ?
+                                    `${styles.button} ${styles.buttonPrimary} ${styles.buttonSmall}` :
+                                    `${styles.button} ${styles.buttonSmall}`}
+                                data-target-mode="arduino"
+                                type="button"
+                                onClick={this.handleTargetModeChange}
+                            >
+                                Device · Arduino (C++)
+                            </button>
+                            <button
+                                className={(!isSprite && langMode === 'python') ?
+                                    `${styles.button} ${styles.buttonPrimary} ${styles.buttonSmall}` :
+                                    `${styles.button} ${styles.buttonSmall}`}
+                                data-target-mode="micropython"
+                                type="button"
+                                onClick={this.handleTargetModeChange}
+                            >
+                                Device · MicroPython
+                            </button>
+                            <button
+                                className={(!isSprite && langMode === 'dual') ?
+                                    `${styles.button} ${styles.buttonPrimary} ${styles.buttonSmall}` :
+                                    `${styles.button} ${styles.buttonSmall}`}
+                                data-target-mode="dual"
+                                type="button"
+                                onClick={this.handleTargetModeChange}
+                            >
+                                Device · Hybrid (C++ &amp; MicroPython)
+                            </button>
+                            {showSpriteTargetOption ? (
+                                <button
+                                    className={isSprite ?
+                                        `${styles.button} ${styles.buttonPrimary} ${styles.buttonSmall}` :
+                                        `${styles.button} ${styles.buttonSmall}`}
+                                    data-target-mode="sprite"
+                                    type="button"
+                                    onClick={this.handleTargetModeChange}
+                                >
+                                    Sprite / Stage (JavaScript · MKE Internal)
+                                </button>
+                            ) : null}
+                        </div>
+                    </div>
                     <div className={styles.field}>
                         <label className={styles.label}>Extension Name *</label>
                         <input
@@ -1585,25 +1875,35 @@ class CustomExtensionModal extends React.Component {
                             ) : null}
                         </div>
                     </div>
-                    <div className={`${styles.field} ${styles.fieldFull}`}>
-                        <label className={styles.label}>Supported Devices</label>
-                        <div className={styles.deviceGrid}>
-                            {SUPPORTED_DEVICE_OPTIONS.map(dev => (
-                                <label
-                                    className={styles.checkboxLabel}
-                                    key={dev.id}
-                                >
-                                    <input
-                                        checked={(meta.supportDevice || []).includes(dev.id)}
-                                        data-device-id={dev.id}
-                                        type="checkbox"
-                                        onChange={this.handleSupportDeviceToggle}
-                                    />
-                                    {dev.label}
-                                </label>
-                            ))}
+                    {isSprite ? (
+                        <div className={`${styles.field} ${styles.fieldFull}`}>
+                            <label className={styles.label}>Runtime Environment</label>
+                            <span className={styles.hint}>
+                                Sprite / Stage JavaScript VM extension (IoT HTTP/MQTT, AI APIs, Upload Mode
+                                Broadcast compatible). Saved to local extensions and shown in Sprite Add Extension.
+                            </span>
                         </div>
-                    </div>
+                    ) : (
+                        <div className={`${styles.field} ${styles.fieldFull}`}>
+                            <label className={styles.label}>Supported Devices</label>
+                            <div className={styles.deviceGrid}>
+                                {SUPPORTED_DEVICE_OPTIONS.map(dev => (
+                                    <label
+                                        className={styles.checkboxLabel}
+                                        key={dev.id}
+                                    >
+                                        <input
+                                            checked={(meta.supportDevice || []).includes(dev.id)}
+                                            data-device-id={dev.id}
+                                            type="checkbox"
+                                            onChange={this.handleSupportDeviceToggle}
+                                        />
+                                        {dev.label}
+                                    </label>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
         );
@@ -1669,8 +1969,10 @@ class CustomExtensionModal extends React.Component {
                                         {ext.name} (v{ext.version || '0.0.1'})
                                     </span>
                                     <span className={styles.savedItemMeta}>
-                                        {`ID: ${ext.extensionId} • ` +
-                                            `Supports: ${(ext.supportDevice || ['*']).join(', ')}`}
+                                        {ext.target === 'sprite' ?
+                                            `ID: ${ext.extensionId} • Target: Sprite (JS)` :
+                                            `ID: ${ext.extensionId} • Supports: ` +
+                                                `${(ext.supportDevice || ['*']).join(', ')}`}
                                     </span>
                                 </div>
                             </div>
@@ -2280,191 +2582,342 @@ class CustomExtensionModal extends React.Component {
                                 </div>
                             ) : null}
 
-                            {currentBlock.shape === 'label' ? null : (
-                                <div className={styles.paramBox}>
-                                    <div className={styles.columnHeader}>
-                                        <span>Upload transcode (Arduino C++)</span>
-                                        {(params.some(p => p.type !== 'image') || currentBlock.shape === 'hat') ? (
+                            {currentBlock.shape === 'label' ? null : (() => {
+                                const isSprite = this.isSpriteProject();
+                                const isDual = this.isDualDeviceProject();
+                                const isPython = this.isEditingPythonFields();
+                                const activeLang = this.state.activeLangTab === 'python' ? 'python' : 'arduino';
+                                const incProp = this.mapBlockFieldKey('includes');
+                                const modesProp = this.mapBlockFieldKey('codeModes');
+
+                                let sectionHeaderTitle = 'Upload transcode (Arduino C++)';
+                                if (isSprite) {
+                                    sectionHeaderTitle = 'Sprite JavaScript Runtime (args, util)';
+                                } else if (isDual) {
+                                    sectionHeaderTitle = isPython ?
+                                        'Hybrid Code · MicroPython' :
+                                        'Hybrid Code · Arduino (C++)';
+                                } else if (isPython) {
+                                    sectionHeaderTitle = 'Upload transcode (MicroPython)';
+                                }
+
+                                let fieldConfigs;
+                                if (isSprite) {
+                                    fieldConfigs = [
+                                        {
+                                            key: 'code',
+                                            label: currentBlock.shape === 'hat' ?
+                                                'event predicate JS (return true to trigger hat)' :
+                                                (currentBlock.shape === 'statement' ?
+                                                    'execute JS (sync or async with await)' :
+                                                    'reporter JS (return value)'),
+                                            placeholder: currentBlock.shape === 'hat' ?
+                                                '// Return true/false for edge trigger:\nreturn Boolean(state.ready);' :
+                                                (currentBlock.shape === 'statement' ?
+                                                    '// e.g. state.lastVal = args.value;\n// await fetch(...);' :
+                                                    '// e.g. const res = await fetch(args.url);\n' +
+                                                    '// return await res.text();'),
+                                            jsPlaceholder: ''
+                                        },
+                                        {
+                                            key: 'declare',
+                                            label: 'module helpers (optional JS declarations shared across blocks)',
+                                            placeholder: '// Optional helper functions or constants at extension top',
+                                            jsPlaceholder: ''
+                                        }
+                                    ];
+                                } else if (isPython) {
+                                    fieldConfigs = [
+                                        {
+                                            key: 'declare',
+                                            label: 'functions / globals (module top)',
+                                            placeholder: '# e.g. def read_sensor(pin):\n#     return pin',
+                                            jsPlaceholder: '// JS: return "def helper_" + args.pin + "():\\n    pass";'
+                                        },
+                                        {
+                                            key: 'setup',
+                                            label: 'setup (runs once before loop)',
+                                            placeholder: '# e.g. led_{pin} = Pin({pin}, Pin.OUT)',
+                                            jsPlaceholder: '// JS: return "Pin(" + args.pin + ", Pin.OUT)";'
+                                        },
+                                        {
+                                            key: 'code',
+                                            label: currentBlock.shape === 'hat' ?
+                                                'event condition (checked in repeat(), calls attached blocks)' :
+                                                (currentBlock.shape === 'statement' ?
+                                                    'code (Python statement body)' :
+                                                    'code (Python return expression)'),
+                                            placeholder: currentBlock.shape === 'hat' ?
+                                                '# e.g. Pin({pin}, Pin.IN).value() == 0 (or {callback})' :
+                                                (currentBlock.shape === 'statement' ?
+                                                    '# e.g. Pin({pin}, Pin.OUT).value({level})' :
+                                                    '# e.g. ADC(Pin({pin})).read()'),
+                                            jsPlaceholder: '// JS: if (Number(args.val) > 0)\n' +
+                                                '//   return "Pin(" + args.pin + ", Pin.OUT).value(1)";\n' +
+                                                '// return "Pin(" + args.pin + ", Pin.OUT).value(0)";'
+                                        },
+                                        {
+                                            key: 'loop',
+                                            label: 'loop (runs repeatedly in repeat())',
+                                            placeholder: '# Optional Python code executed inside repeat()',
+                                            jsPlaceholder: '// JS: return "sensor_" + args.pin + ".update()";'
+                                        }
+                                    ];
+                                } else {
+                                    fieldConfigs = [
+                                        {
+                                            key: 'declare',
+                                            label: 'declare (global definitions)',
+                                            placeholder: '// e.g. Servo myServo_{pin};',
+                                            jsPlaceholder: '// JS: return "LedController_" + args.pin + ' +
+                                                '" ctrl_" + args.pin + ";";'
+                                        },
+                                        {
+                                            key: 'setup',
+                                            label: 'setup (runs inside setup())',
+                                            placeholder: '// e.g. pinMode({pin}, OUTPUT);',
+                                            jsPlaceholder: '// JS: return "pinMode(" + args.pin + ", OUTPUT);";'
+                                        },
+                                        {
+                                            key: 'code',
+                                            label: currentBlock.shape === 'hat' ?
+                                                'event condition (checked in repeat(), calls attached blocks)' :
+                                                (currentBlock.shape === 'statement' ?
+                                                    'code (statement body)' :
+                                                    'code (C++ return expression)'),
+                                            placeholder: currentBlock.shape === 'hat' ?
+                                                '// e.g. digitalRead({pin}) == LOW (or {callback})' :
+                                                (currentBlock.shape === 'statement' ?
+                                                    '// e.g. digitalWrite({pin}, {state});' :
+                                                    '// e.g. analogRead({pin})'),
+                                            jsPlaceholder: '// JS: if (Number(args.val) > 0)\n' +
+                                                '//   return "LedController_" + args.pin + ".start();";\n' +
+                                                '// return "LedController_" + args.pin + ".stop();";'
+                                        },
+                                        {
+                                            key: 'loop',
+                                            label: 'loop (runs repeatedly in loop() / repeat())',
+                                            placeholder: '// Optional C++ code executed inside loop()',
+                                            jsPlaceholder: '// JS: return "LedController_" + args.pin + ".loop();";'
+                                        }
+                                    ];
+                                }
+
+                                return (
+                                    <div className={styles.paramBox}>
+                                        <div className={styles.columnHeader}>
                                             <div className={styles.chipBar}>
-                                                {params.filter(p => p.type !== 'image').map(p => (
-                                                    <button
-                                                        className={styles.chipBtn}
-                                                        data-param-name={p.name}
-                                                        key={`ins-${p.name}`}
-                                                        title={`Insert {${p.name}}`}
-                                                        type="button"
-                                                        onClick={this.handleInsertParamIntoCpp}
-                                                    >
-                                                        {`+ {${p.name}}`}
-                                                    </button>
-                                                ))}
-                                                {currentBlock.shape === 'hat' ? (
-                                                    <button
-                                                        className={styles.chipBtn}
-                                                        data-param-name="callback"
-                                                        key="ins-callback"
-                                                        title="Insert generated event handler function name {callback}"
-                                                        type="button"
-                                                        onClick={this.handleInsertParamIntoCpp}
-                                                    >
-                                                        + {'{callback}'}
-                                                    </button>
+                                                <span>{sectionHeaderTitle}</span>
+                                                {isDual ? (
+                                                    <div className={styles.fieldModeSwitch}>
+                                                        <button
+                                                            className={activeLang === 'arduino' ?
+                                                                `${styles.fieldModeBtn} ` +
+                                                                `${styles.fieldModeBtnActive}` :
+                                                                styles.fieldModeBtn}
+                                                            data-lang-tab="arduino"
+                                                            type="button"
+                                                            onClick={this.handleSwitchLangTab}
+                                                        >
+                                                            Arduino C++
+                                                        </button>
+                                                        <button
+                                                            className={activeLang === 'python' ?
+                                                                `${styles.fieldModeBtn} ` +
+                                                                `${styles.fieldModeBtnActiveJs}` :
+                                                                styles.fieldModeBtn}
+                                                            data-lang-tab="python"
+                                                            type="button"
+                                                            onClick={this.handleSwitchLangTab}
+                                                        >
+                                                            MicroPython
+                                                        </button>
+                                                    </div>
                                                 ) : null}
                                             </div>
-                                        ) : null}
-                                    </div>
-                                    <div className={styles.paramBody}>
-                                        <div className={styles.field}>
-                                            <label className={styles.label}>include</label>
-                                            {(currentBlock.includes || []).length > 0 ? (
-                                                <div className={styles.includeTags}>
-                                                    {(currentBlock.includes || []).map((inc, incIdx) => (
-                                                        <span
-                                                            className={styles.includeTag}
-                                                            key={`${inc}-${incIdx}`}
-                                                        >
-                                                            {inc}
+                                            {(params.some(p => p.type !== 'image') ||
+                                                (!isSprite && currentBlock.shape === 'hat') ||
+                                                isSprite) ? (
+                                                    <div className={styles.chipBar}>
+                                                        {params.filter(p => p.type !== 'image').map(p => (
                                                             <button
-                                                                className={styles.iconBtn}
-                                                                data-inc-index={incIdx}
+                                                                className={styles.chipBtn}
+                                                                data-param-name={p.name}
+                                                                key={`ins-${p.name}`}
+                                                                title={isSprite ?
+                                                                    `Insert args.${p.name}` :
+                                                                    `Insert {${p.name}}`}
                                                                 type="button"
-                                                                onClick={this.handleRemoveInclude}
+                                                                onClick={this.handleInsertParamIntoCpp}
                                                             >
-                                                                ×
+                                                                {isSprite ? `+ args.${p.name}` : `+ {${p.name}}`}
                                                             </button>
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            ) : null}
-                                            <div className={styles.includeInputRow}>
-                                                <input
-                                                    className={styles.input}
-                                                    placeholder='e.g. "Servo.h" or "MKL-S01/Sensor.h"'
-                                                    type="text"
-                                                    value={this.state.includeInput}
-                                                    onChange={this.handleIncludeInputChange}
-                                                    onKeyDown={this.handleIncludeInputKeyDown}
-                                                />
-                                                <button
-                                                    className={styles.button}
-                                                    type="button"
-                                                    onClick={this.handleAddInclude}
-                                                >
-                                                    Add
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        {[
-                                            {
-                                                key: 'declare',
-                                                label: 'declare (global definitions)',
-                                                placeholder: '// e.g. Servo myServo_{pin};',
-                                                jsPlaceholder: '// JS: return "LedController_" + args.pin + ' +
-                                                    '" ctrl_" + args.pin + ";";'
-                                            },
-                                            {
-                                                key: 'setup',
-                                                label: 'setup (runs inside setup())',
-                                                placeholder: '// e.g. pinMode({pin}, OUTPUT);',
-                                                jsPlaceholder: '// JS: return "pinMode(" + args.pin + ", OUTPUT);";'
-                                            },
-                                            {
-                                                key: 'code',
-                                                label: currentBlock.shape === 'hat' ?
-                                                    'event condition (checked in repeat(), calls attached blocks)' :
-                                                    (currentBlock.shape === 'statement' ?
-                                                        'code (statement body)' :
-                                                        'code (C++ return expression)'),
-                                                placeholder: currentBlock.shape === 'hat' ?
-                                                    '// e.g. digitalRead({pin}) == LOW (or {callback})' :
-                                                    (currentBlock.shape === 'statement' ?
-                                                        '// e.g. digitalWrite({pin}, {state});' :
-                                                        '// e.g. analogRead({pin})'),
-                                                jsPlaceholder: '// JS: if (Number(args.val) > 0)\n' +
-                                                    '//   return "LedController_" + args.pin + ".start();";\n' +
-                                                    '// return "LedController_" + args.pin + ".stop();";'
-                                            },
-                                            {
-                                                key: 'loop',
-                                                label: 'loop (runs repeatedly in loop() / repeat())',
-                                                placeholder: '// Optional C++ code executed inside loop()',
-                                                jsPlaceholder: '// JS: return "LedController_" + args.pin + ".loop();";'
-                                            }
-                                        ].map(fieldCfg => {
-                                            const fieldVal = currentBlock[fieldCfg.key] || '';
-                                            const hasCode = Boolean(fieldVal.trim());
-                                            const fieldMode = (currentBlock.codeModes &&
-                                                currentBlock.codeModes[fieldCfg.key] === 'js') ? 'js' : 'text';
-                                            const placeholderText = fieldMode === 'js' ?
-                                                fieldCfg.jsPlaceholder :
-                                                fieldCfg.placeholder;
-                                            return (
-                                                <div
-                                                    className={styles.field}
-                                                    key={fieldCfg.key}
-                                                >
-                                                    <div className={styles.labelRow}>
-                                                        <label className={styles.label}>{fieldCfg.label}</label>
-                                                        <div className={styles.fieldModeSwitch}>
+                                                        ))}
+                                                        {(!isSprite && currentBlock.shape === 'hat') ? (
                                                             <button
-                                                                className={fieldMode === 'text' ?
-                                                                    `${styles.fieldModeBtn} ` +
-                                                                    `${styles.fieldModeBtnActive}` :
-                                                                    styles.fieldModeBtn}
-                                                                data-cpp-field={fieldCfg.key}
-                                                                data-mode="text"
+                                                                className={styles.chipBtn}
+                                                                data-param-name="callback"
+                                                                key="ins-callback"
+                                                                title="Insert event handler function name {callback}"
                                                                 type="button"
-                                                                onClick={this.handleToggleCppFieldMode}
+                                                                onClick={this.handleInsertParamIntoCpp}
                                                             >
-                                                                Text
+                                                                + {'{callback}'}
                                                             </button>
-                                                            <button
-                                                                className={fieldMode === 'js' ?
-                                                                    `${styles.fieldModeBtn} ` +
-                                                                    `${styles.fieldModeBtnActiveJs}` :
-                                                                    styles.fieldModeBtn}
-                                                                data-cpp-field={fieldCfg.key}
-                                                                data-mode="js"
-                                                                type="button"
-                                                                onClick={this.handleToggleCppFieldMode}
-                                                            >
-                                                                JS
-                                                            </button>
-                                                        </div>
+                                                        ) : null}
+                                                        {isSprite ? (
+                                                            <React.Fragment>
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-snippet="state."
+                                                                    type="button"
+                                                                    onClick={this.handleInsertSpriteSnippet}
+                                                                >
+                                                                    + state
+                                                                </button>
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-snippet="await fetch('')"
+                                                                    type="button"
+                                                                    onClick={this.handleInsertSpriteSnippet}
+                                                                >
+                                                                    + fetch
+                                                                </button>
+                                                            </React.Fragment>
+                                                        ) : null}
                                                     </div>
-                                                    <button
-                                                        className={styles.codePreviewBox}
-                                                        data-cpp-field={fieldCfg.key}
-                                                        data-cpp-label={fieldCfg.label}
-                                                        type="button"
-                                                        onClick={this.handleOpenCppCodeEditor}
-                                                    >
-                                                        <span
-                                                            className={fieldMode === 'js' ?
-                                                                `${styles.codePreviewBadge} ` +
-                                                                `${styles.codePreviewBadgeJs}` :
-                                                                styles.codePreviewBadge}
+                                                ) : null}
+                                        </div>
+                                        <div className={styles.paramBody}>
+                                            {isSprite ? null : (
+                                                <div className={styles.field}>
+                                                    <label className={styles.label}>
+                                                        {isPython ? 'import' : 'include'}
+                                                    </label>
+                                                    {(currentBlock[incProp] || []).length > 0 ? (
+                                                        <div className={styles.includeTags}>
+                                                            {(currentBlock[incProp] || []).map((inc, incIdx) => (
+                                                                <span
+                                                                    className={styles.includeTag}
+                                                                    key={`${inc}-${incIdx}`}
+                                                                >
+                                                                    {inc}
+                                                                    <button
+                                                                        className={styles.iconBtn}
+                                                                        data-inc-index={incIdx}
+                                                                        type="button"
+                                                                        onClick={this.handleRemoveInclude}
+                                                                    >
+                                                                        ×
+                                                                    </button>
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    ) : null}
+                                                    <div className={styles.includeInputRow}>
+                                                        <input
+                                                            className={styles.input}
+                                                            placeholder={isPython ?
+                                                                'e.g. import time or from machine import Pin' :
+                                                                'e.g. "Servo.h" or "MKL-S01/Sensor.h"'}
+                                                            type="text"
+                                                            value={this.state.includeInput}
+                                                            onChange={this.handleIncludeInputChange}
+                                                            onKeyDown={this.handleIncludeInputKeyDown}
+                                                        />
+                                                        <button
+                                                            className={styles.button}
+                                                            type="button"
+                                                            onClick={this.handleAddInclude}
                                                         >
-                                                            {fieldMode === 'js' ?
-                                                                'JS · Edit in VSCode' :
-                                                                'Text · Edit in VSCode'}
-                                                        </span>
-                                                        <pre
-                                                            className={hasCode ?
-                                                                styles.codePreviewPre :
-                                                                `${styles.codePreviewPre} ` +
-                                                                `${styles.codePreviewPlaceholder}`}
-                                                        >
-                                                            {hasCode ? fieldVal : placeholderText}
-                                                        </pre>
-                                                    </button>
+                                                            Add
+                                                        </button>
+                                                    </div>
                                                 </div>
-                                            );
-                                        })}
+                                            )}
+
+                                            {fieldConfigs.map(fieldCfg => {
+                                                const actualField = this.mapBlockFieldKey(fieldCfg.key);
+                                                const fieldVal = currentBlock[actualField] || '';
+                                                const hasCode = Boolean(fieldVal.trim());
+                                                const fieldMode = isSprite ?
+                                                    'js' :
+                                                    ((currentBlock[modesProp] &&
+                                                        currentBlock[modesProp][fieldCfg.key] === 'js') ?
+                                                        'js' :
+                                                        'text');
+                                                const placeholderText = (!isSprite && fieldMode === 'js') ?
+                                                    fieldCfg.jsPlaceholder :
+                                                    fieldCfg.placeholder;
+                                                return (
+                                                    <div
+                                                        className={styles.field}
+                                                        key={fieldCfg.key}
+                                                    >
+                                                        <div className={styles.labelRow}>
+                                                            <label className={styles.label}>{fieldCfg.label}</label>
+                                                            {isSprite ? null : (
+                                                                <div className={styles.fieldModeSwitch}>
+                                                                    <button
+                                                                        className={fieldMode === 'text' ?
+                                                                            `${styles.fieldModeBtn} ` +
+                                                                            `${styles.fieldModeBtnActive}` :
+                                                                            styles.fieldModeBtn}
+                                                                        data-cpp-field={fieldCfg.key}
+                                                                        data-mode="text"
+                                                                        type="button"
+                                                                        onClick={this.handleToggleCppFieldMode}
+                                                                    >
+                                                                        Text
+                                                                    </button>
+                                                                    <button
+                                                                        className={fieldMode === 'js' ?
+                                                                            `${styles.fieldModeBtn} ` +
+                                                                            `${styles.fieldModeBtnActiveJs}` :
+                                                                            styles.fieldModeBtn}
+                                                                        data-cpp-field={fieldCfg.key}
+                                                                        data-mode="js"
+                                                                        type="button"
+                                                                        onClick={this.handleToggleCppFieldMode}
+                                                                    >
+                                                                        JS
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                        <button
+                                                            className={styles.codePreviewBox}
+                                                            data-cpp-field={fieldCfg.key}
+                                                            data-cpp-label={fieldCfg.label}
+                                                            type="button"
+                                                            onClick={this.handleOpenCppCodeEditor}
+                                                        >
+                                                            <span
+                                                                className={fieldMode === 'js' ?
+                                                                    `${styles.codePreviewBadge} ` +
+                                                                    `${styles.codePreviewBadgeJs}` :
+                                                                    styles.codePreviewBadge}
+                                                            >
+                                                                {fieldMode === 'js' ?
+                                                                    'JS · Edit in VSCode' :
+                                                                    `${isPython ? 'Python' : 'Text'} · Edit in VSCode`}
+                                                            </span>
+                                                            <pre
+                                                                className={hasCode ?
+                                                                    styles.codePreviewPre :
+                                                                    `${styles.codePreviewPre} ` +
+                                                                    `${styles.codePreviewPlaceholder}`}
+                                                            >
+                                                                {hasCode ? fieldVal : placeholderText}
+                                                            </pre>
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
                                     </div>
-                                </div>
-                            )}
+                                );
+                            })()}
                         </div>
                     ) : (
                         <div className={styles.settingsScroll}>
@@ -2479,11 +2932,36 @@ class CustomExtensionModal extends React.Component {
     renderSourcesTab () {
         const {libFiles, selectedLibIndex} = this.state;
         const activeFile = libFiles[selectedLibIndex] || null;
+        const isSprite = this.isSpriteProject();
+        const isDual = this.isDualDeviceProject();
+        const isPython = this.isPythonDeviceProject();
+        let folderTitle = `Arduino lib/ files (${libFiles.length})`;
+        let addBtnLabel = '+ Add .h/.cpp';
+        let newBtnLabel = 'New .h File';
+        let emptyHint = 'Optional: Add C/C++ `.h` / `.cpp` files here. They will be bundled in `lib/` ' +
+            'and passed to `arduino-cli --libraries` when uploading.';
+        if (isDual) {
+            folderTitle = `Hybrid lib/ (.h/.cpp & .py) (${libFiles.length})`;
+            addBtnLabel = '+ Add .h/.cpp/.py';
+            emptyHint = 'Hybrid mode: Bundle C/C++ `.h`/`.cpp` AND MicroPython `.py` files together in `lib/`. ' +
+                'Arduino CLI builds C++ files while MicroPython uploads `.py` files directly to `/lib/`.';
+        } else if (isPython) {
+            folderTitle = `MicroPython lib/ files (${libFiles.length})`;
+            addBtnLabel = '+ Add .py file';
+            newBtnLabel = 'New .py File';
+            emptyHint = 'Optional: Add Python `.py` / `.mpy` driver modules here. They will be uploaded ' +
+                'to `/lib/` on the MicroPython board automatically when clicking Upload.';
+        } else if (isSprite) {
+            folderTitle = `Helper / Asset files in lib/ (${libFiles.length})`;
+            addBtnLabel = '+ Add source';
+            newBtnLabel = 'New JSON File';
+            emptyHint = 'Optional: Attach helper `.json` or `.txt` files bundled inside `lib/`.';
+        }
         return (
             <div className={styles.sourceLayout}>
                 <div className={styles.columnCard}>
                     <div className={styles.columnHeader}>
-                        <span>Arduino lib/ files ({libFiles.length})</span>
+                        <span>{folderTitle}</span>
                     </div>
                     <div className={styles.columnBody}>
                         <div className={styles.chipBar}>
@@ -2492,7 +2970,7 @@ class CustomExtensionModal extends React.Component {
                                 type="button"
                                 onClick={this.handlePickSourceFiles}
                             >
-                                + Add .h/.cpp
+                                {addBtnLabel}
                             </button>
                             <button
                                 className={styles.button}
@@ -2501,18 +2979,38 @@ class CustomExtensionModal extends React.Component {
                             >
                                 Import Folder
                             </button>
-                            <button
-                                className={styles.button}
-                                type="button"
-                                onClick={this.handleCreateLibFile}
-                            >
-                                New File
-                            </button>
+                            {isDual ? (
+                                <React.Fragment>
+                                    <button
+                                        className={styles.button}
+                                        data-lib-kind="h"
+                                        type="button"
+                                        onClick={this.handleCreateLibFile}
+                                    >
+                                        New .h
+                                    </button>
+                                    <button
+                                        className={styles.button}
+                                        data-lib-kind="py"
+                                        type="button"
+                                        onClick={this.handleCreateLibFile}
+                                    >
+                                        New .py
+                                    </button>
+                                </React.Fragment>
+                            ) : (
+                                <button
+                                    className={styles.button}
+                                    type="button"
+                                    onClick={this.handleCreateLibFile}
+                                >
+                                    {newBtnLabel}
+                                </button>
+                            )}
                         </div>
                         {libFiles.length === 0 ? (
                             <span className={styles.hint}>
-                                Optional: Add C/C++ `.h` / `.cpp` files here. They will be bundled in `lib/`
-                                and passed to `arduino-cli --libraries` when uploading.
+                                {emptyHint}
                             </span>
                         ) : libFiles.map((file, idx) => (
                             <div
@@ -2559,7 +3057,7 @@ class CustomExtensionModal extends React.Component {
                     ) : (
                         <div className={styles.settingsScroll}>
                             <span className={styles.hint}>
-                                Select a file on the left or click &ldquo;+ Add .h/.cpp&rdquo; to attach C++ sources.
+                                Select a file on the left or click Add source to attach files.
                             </span>
                         </div>
                     )}
@@ -2570,13 +3068,15 @@ class CustomExtensionModal extends React.Component {
 
     renderAdvancedTab () {
         const {rawFiles, advancedTab, rawCodeMode} = this.state;
+        const tabList = this.isSpriteProject() ? SPRITE_ADVANCED_FILE_TABS : ADVANCED_FILE_TABS;
+        const activeKey = tabList.some(t => t.key === advancedTab) ? advancedTab : tabList[0].key;
         return (
             <div className={styles.columnCard}>
                 <div className={styles.columnHeader}>
                     <div className={styles.chipBar}>
-                        {ADVANCED_FILE_TABS.map(tab => (
+                        {tabList.map(tab => (
                             <button
-                                className={advancedTab === tab.key ?
+                                className={activeKey === tab.key ?
                                     `${styles.button} ${styles.buttonPrimary} ${styles.buttonSmall}` :
                                     `${styles.button} ${styles.buttonSmall}`}
                                 data-adv-key={tab.key}
@@ -2628,7 +3128,7 @@ class CustomExtensionModal extends React.Component {
                     className={styles.codeEditorFull}
                     readOnly={!rawCodeMode}
                     spellCheck={false}
-                    value={rawFiles[advancedTab] || ''}
+                    value={rawFiles[activeKey] || ''}
                     onChange={this.handleRawFileChange}
                 />
             </div>
@@ -2794,20 +3294,26 @@ class CustomExtensionModal extends React.Component {
                                 <span className={styles.topBarId}>
                                     {`(${meta.version || '0.0.1'}) (${previewId})`}
                                 </span>
-                                {(meta.supportDevice || []).slice(0, 3)
-                                    .map(dev => (
-                                        <span
-                                            className={styles.deviceBadge}
-                                            key={dev}
-                                        >
-                                            {dev}
-                                        </span>
-                                    ))}
-                                {(meta.supportDevice || []).length > 3 ? (
-                                    <span className={styles.deviceBadge}>
-                                        {`+${meta.supportDevice.length - 3}`}
-                                    </span>
-                                ) : null}
+                                {this.isSpriteProject() ? (
+                                    <span className={styles.deviceBadge}>Sprite JS (Internal)</span>
+                                ) : (
+                                    <React.Fragment>
+                                        {(meta.supportDevice || []).slice(0, 3)
+                                            .map(dev => (
+                                                <span
+                                                    className={styles.deviceBadge}
+                                                    key={dev}
+                                                >
+                                                    {dev}
+                                                </span>
+                                            ))}
+                                        {(meta.supportDevice || []).length > 3 ? (
+                                            <span className={styles.deviceBadge}>
+                                                {`+${meta.supportDevice.length - 3}`}
+                                            </span>
+                                        ) : null}
+                                    </React.Fragment>
+                                )}
                                 <button
                                     className={`${styles.button} ${styles.buttonSmall}`}
                                     type="button"
@@ -2821,6 +3327,7 @@ class CustomExtensionModal extends React.Component {
                         <div className={styles.topBarActions}>
                             <button
                                 className={styles.button}
+                                title="Start a new extension project and choose Target Platform"
                                 type="button"
                                 onClick={this.handleNewProject}
                             >
@@ -2929,6 +3436,7 @@ class CustomExtensionModal extends React.Component {
 }
 
 CustomExtensionModal.propTypes = {
+    defaultPreset: PropTypes.oneOf(['arduino', 'micropython', 'hybrid', 'sprite']),
     locale: PropTypes.string,
     onBeforeDeleteExtension: PropTypes.func,
     onExtensionsChanged: PropTypes.func,

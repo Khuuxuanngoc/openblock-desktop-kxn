@@ -15,6 +15,11 @@ import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite
 import {createAddonSlotComponent} from '../../addonRuntime';
 import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
 import {
+    isSpriteExtensionBuilderEnabled,
+    subscribeExtensionBuilderPolicy,
+    toggleSpriteExtensionBuilderInternal
+} from '../../customExtensionsRuntime';
+import {
     getWorkspaceScope,
     subscribeWorkspaceScope
 } from '../../uploadSpriteRuntime';
@@ -94,6 +99,8 @@ class ExtensionLibrary extends React.PureComponent {
             'handleBeforeDeleteExtension',
             'handleDismissNotice',
             'handleScopeChange',
+            'handleExtensionsChanged',
+            'handleKeyDown',
             'isShowingScratchExtensions'
         ]);
         this.state = {
@@ -102,12 +109,17 @@ class ExtensionLibrary extends React.PureComponent {
             createModalOpen: false,
             onlineModalOpen: false,
             statusNotice: null,
-            workspaceScope: getWorkspaceScope()
+            workspaceScope: getWorkspaceScope(),
+            allowSpriteBuilder: isSpriteExtensionBuilderEnabled()
         };
     }
 
     componentDidMount () {
         this._unsubscribeScope = subscribeWorkspaceScope(this.handleScopeChange);
+        this._unsubBuilderPolicy = subscribeExtensionBuilderPolicy(policy => {
+            this.setState({allowSpriteBuilder: Boolean(policy && policy.allowSpriteBuilder)});
+        });
+        window.addEventListener('keydown', this.handleKeyDown);
         if (this.isShowingScratchExtensions()) {
             this.handleUpdateScratchExtensions();
         } else {
@@ -116,9 +128,38 @@ class ExtensionLibrary extends React.PureComponent {
     }
 
     componentWillUnmount () {
+        window.removeEventListener('keydown', this.handleKeyDown);
         if (this._unsubscribeScope) {
             this._unsubscribeScope();
         }
+        if (this._unsubBuilderPolicy) {
+            this._unsubBuilderPolicy();
+        }
+    }
+
+    handleKeyDown (event) {
+        const isModifierMatch = (event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey;
+        if (isModifierMatch && event.code === 'KeyS') {
+            event.preventDefault();
+            event.stopPropagation();
+            const enabled = toggleSpriteExtensionBuilderInternal();
+            this.setState({
+                allowSpriteBuilder: enabled,
+                statusNotice: {
+                    type: 'success',
+                    text: enabled ?
+                        'MKE Internal: Đã bật Extension Builder cho Sprite (JavaScript).' :
+                        'MKE Internal: Đã ẩn Extension Builder cho Sprite.'
+                }
+            });
+        }
+    }
+
+    async handleExtensionsChanged () {
+        await Promise.all([
+            this.handleUpdateScratchExtensions(),
+            this.handleUpdateDeviceExtensions()
+        ]);
     }
 
     handleScopeChange (workspaceScope) {
@@ -241,15 +282,19 @@ class ExtensionLibrary extends React.PureComponent {
             return;
         }
 
-        await this.handleUpdateDeviceExtensions();
+        await this.handleExtensionsChanged();
 
         const imported = Array.isArray(result.imported) ? result.imported : [];
         const names = imported.map(ext => `${ext.name} (${ext.extensionId})`).join(', ');
+        const hasDeviceImport = imported.some(ext => !ext || ext.target !== 'sprite');
         let detail = '';
-        if (this.isShowingScratchExtensions()) {
+        if (this.isShowingScratchExtensions() && hasDeviceImport) {
             detail = ' Switch to the Device tab in Upload mode and select a supported board ' +
                 'to use this device extension.';
-        } else if (imported.length > 0 && !imported.some(ext => this.isExtensionCompatibleWithCurrentDevice(ext))) {
+        } else if (!this.isShowingScratchExtensions() &&
+            imported.length > 0 &&
+            imported.some(ext => ext && ext.target !== 'sprite') &&
+            !imported.some(ext => this.isExtensionCompatibleWithCurrentDevice(ext))) {
             const supported = Array.from(new Set(
                 imported.reduce((acc, ext) => acc.concat(ext.supportDevice || []), [])
             )).join(', ');
@@ -285,6 +330,9 @@ class ExtensionLibrary extends React.PureComponent {
         if (this.props.vm.extensionManager.isDeviceExtensionLoaded(extensionId)) {
             this.props.vm.extensionManager.unloadDeviceExtension(extensionId);
         }
+        if (this.props.vm.extensionManager.isExtensionLoaded(extensionId)) {
+            this.props.vm.extensionManager.unloadExtension(extensionId);
+        }
     }
 
     handleDismissNotice () {
@@ -297,8 +345,9 @@ class ExtensionLibrary extends React.PureComponent {
         const realDevId = (this.props.deviceId && this.props.deviceId.indexOf('_') !== -1) ?
             this.props.deviceId.split('_')[1] :
             this.props.deviceId;
+        const showingScratch = this.isShowingScratchExtensions();
         const filterAndSort = extensions => extensions.filter(extension => {
-            if (extension.supportDevice) {
+            if (!showingScratch && extension.supportDevice) {
                 return extension.supportDevice.includes(this.props.deviceId) ||
                     (realDevId && extension.supportDevice.includes(realDevId)) ||
                     Boolean(device && extension.supportDevice.includes(device.deviceExtensionsCompatible)) ||
@@ -315,7 +364,6 @@ class ExtensionLibrary extends React.PureComponent {
                 return 1;
             });
 
-        const showingScratch = this.isShowingScratchExtensions();
         if (showingScratch) {
             extensionLibraryThumbnailData = filterAndSort(this.state.scratchExtensions);
         } else {
@@ -333,7 +381,7 @@ class ExtensionLibrary extends React.PureComponent {
                     filterable
                     id="extensionLibrary"
                     isUnloadble
-                    tags={showingScratch ? [] : tagListPrefix}
+                    tags={showingScratch ? [COMMUNICATION_TAG, CUSTOM_TAG] : tagListPrefix}
                     title={this.props.intl.formatMessage(messages.extensionTitle)}
                     visible={this.props.visible}
                     onItemSelected={this.handleItemSelect}
@@ -395,9 +443,10 @@ class ExtensionLibrary extends React.PureComponent {
                 ) : null}
                 {this.state.createModalOpen ? (
                     <CustomExtensionModal
+                        defaultPreset={showingScratch && this.state.allowSpriteBuilder ? 'sprite' : 'arduino'}
                         locale={this.props.locale}
                         onBeforeDeleteExtension={this.handleBeforeDeleteExtension}
-                        onExtensionsChanged={this.handleUpdateDeviceExtensions}
+                        onExtensionsChanged={this.handleExtensionsChanged}
                         onRequestClose={this.handleCloseCreateModal}
                     />
                 ) : null}
@@ -405,7 +454,7 @@ class ExtensionLibrary extends React.PureComponent {
                     <OnlineExtensionManagerModal
                         locale={this.props.locale}
                         onBeforeDeleteExtension={this.handleBeforeDeleteExtension}
-                        onExtensionsChanged={this.handleUpdateDeviceExtensions}
+                        onExtensionsChanged={this.handleExtensionsChanged}
                         onRequestClose={this.handleCloseOnlineModal}
                     />
                 ) : null}

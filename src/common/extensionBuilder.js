@@ -203,73 +203,361 @@ const syncParamsWithContent = (content, existingParams = []) => {
  * Create a default visual extension builder project with one starter category and block.
  * @returns {object} default builder project state.
  */
-const createDefaultBuilderProject = () => ({
-    schemaVersion: 1,
-    meta: {
-        name: 'My Hardware',
-        extensionId: 'myHardware',
-        version: '0.0.1',
-        author: 'Maker',
-        description: 'Custom hardware extension built with Extension Builder.',
-        tag: 'actuator',
-        learnMore: '',
-        helpLink: '',
-        buyUrl: '',
-        supportDevice: ['arduinoUno', 'arduinoNano', 'arduinoLeonardo', 'arduinoMega2560'],
-        iconDataUri: '',
-        iconRelPath: ''
-    },
-    categories: [
-        {
-            id: 'cat_led',
-            name: 'LED',
-            color: '#00BFA5',
-            blocks: [
-                {
-                    id: 'setLedState',
-                    shape: 'statement',
-                    content: 'set LED pin {pin} {state}',
-                    params: [
-                        {
-                            name: 'pin',
-                            type: 'number',
-                            defaultValue: '13',
-                            options: []
-                        },
-                        {
-                            name: 'state',
-                            type: 'dropdown',
-                            defaultValue: 'HIGH',
-                            options: [
-                                {label: 'ON', value: 'HIGH'},
-                                {label: 'OFF', value: 'LOW'}
-                            ]
-                        }
-                    ],
-                    includes: [],
-                    declare: '',
-                    setup: 'pinMode({pin}, OUTPUT);',
-                    code: 'digitalWrite({pin}, {state});',
-                    loop: ''
-                }
-            ]
-        }
-    ],
-    translations: {
-        'vi': {
-            extensionName: '',
-            extensionDescription: '',
-            categories: {},
-            blocks: {}
-        },
-        'zh-cn': {
-            extensionName: '',
-            extensionDescription: '',
-            categories: {},
-            blocks: {}
-        }
+const EXTENSION_TARGETS = {
+    DEVICE: 'device',
+    SPRITE: 'sprite'
+};
+
+/**
+ * Determine whether a supportDevice list targets pure Python/MicroPython hardware.
+ * @param {Array.<string>} supportDevice - list of supported device IDs.
+ * @returns {boolean} true if every entry is MicroPython or micro:bit.
+ */
+const isPythonSupportDevices = supportDevice => Array.isArray(supportDevice) &&
+    supportDevice.length > 0 &&
+    supportDevice.every(d => /^(?:microPython|microbit)/i.test(String(d || '')));
+
+/**
+ * Determine whether a device project uses `'arduino'`, `'python'`, or `'dual'` (Hybrid C++ & MicroPython).
+ * @param {object} [meta] - project metadata (`{supportDevice, deviceLanguage, extensionTarget}`).
+ * @param {Array.<object>} [categories] - optional builder categories to detect dual Python fields on `['*']`.
+ * @returns {'arduino'|'python'|'dual'} resolved device generator mode.
+ */
+const resolveDeviceLanguageMode = (meta = {}, categories = []) => {
+    const explicit = String(meta.deviceLanguage || '').toLowerCase();
+    if (explicit === 'dual' || explicit === 'hybrid') {
+        return 'dual';
     }
-});
+    if (explicit === 'python' || explicit === 'micropython') {
+        return 'python';
+    }
+    if (explicit === 'arduino' || explicit === 'cpp') {
+        return 'arduino';
+    }
+    const supportDevice = Array.isArray(meta.supportDevice) ? meta.supportDevice : [];
+    const hasPython = supportDevice.some(d => /^(?:microPython|microbit)/i.test(String(d || '')));
+    const hasArduino = supportDevice.some(d => {
+        const s = String(d || '');
+        return Boolean(s) && s !== '*' && !/^(?:microPython|microbit)/i.test(s);
+    });
+    const hasPyFields = Array.isArray(categories) && categories.some(cat =>
+        (Array.isArray(cat.blocks) ? cat.blocks : []).some(blk => Boolean(
+            blk && (
+                (Array.isArray(blk.pyIncludes) && blk.pyIncludes.length > 0) ||
+                (blk.pyDeclare && blk.pyDeclare.trim()) ||
+                (blk.pySetup && blk.pySetup.trim()) ||
+                (blk.pyCode && blk.pyCode.trim()) ||
+                (blk.pyLoop && blk.pyLoop.trim())
+            )
+        ))
+    );
+    if ((hasPython && hasArduino) || (supportDevice.includes('*') && hasPyFields)) {
+        return 'dual';
+    }
+    if (isPythonSupportDevices(supportDevice)) {
+        return 'python';
+    }
+    return 'arduino';
+};
+
+/**
+ * Create a default empty Extension Builder project structure.
+ * @param {string} [preset] - starter preset: `'arduino'` (default), `'micropython'`, `'hybrid'`, or `'sprite'`.
+ * @returns {object} default builder project object.
+ */
+const createDefaultBuilderProject = (preset = 'arduino') => {
+    const mode = String(preset || 'arduino').toLowerCase();
+    if (mode === 'hybrid' || mode === 'dual') {
+        return {
+            schemaVersion: 1,
+            meta: {
+                name: 'My Hybrid Device',
+                extensionId: 'myHybridDevice',
+                extensionTarget: EXTENSION_TARGETS.DEVICE,
+                deviceLanguage: 'dual',
+                version: '0.0.1',
+                author: 'MakerEDU',
+                description: 'Hybrid device extension supporting both Arduino C++ and MicroPython.',
+                tag: 'actuator',
+                learnMore: '',
+                helpLink: '',
+                buyUrl: '',
+                supportDevice: [
+                    'arduinoUno',
+                    'arduinoNano',
+                    'arduinoMega2560',
+                    'arduinoEsp32',
+                    'arduinoEsp32S3',
+                    'microPython',
+                    'microPythonEsp32S3',
+                    'microPythonEsp32'
+                ],
+                iconDataUri: '',
+                iconRelPath: ''
+            },
+            categories: [
+                {
+                    id: 'cat_io',
+                    name: 'Pin Control',
+                    color: '#00BFA5',
+                    blocks: [
+                        {
+                            id: 'setPinLevel',
+                            shape: 'statement',
+                            content: 'set pin {pin} output {level}',
+                            params: [
+                                {
+                                    name: 'pin',
+                                    type: 'number',
+                                    defaultValue: '2',
+                                    options: []
+                                },
+                                {
+                                    name: 'level',
+                                    type: 'dropdown',
+                                    defaultValue: '1',
+                                    options: [
+                                        {label: 'HIGH (1)', value: '1'},
+                                        {label: 'LOW (0)', value: '0'}
+                                    ]
+                                }
+                            ],
+                            includes: [],
+                            declare: '',
+                            setup: 'pinMode({pin}, OUTPUT);',
+                            code: 'digitalWrite({pin}, {level});',
+                            loop: '',
+                            pyIncludes: ['from machine import Pin'],
+                            pyDeclare: '',
+                            pySetup: '',
+                            pyCode: 'Pin(int({pin}), Pin.OUT).value({level})',
+                            pyLoop: ''
+                        }
+                    ]
+                }
+            ],
+            translations: {
+                'vi': {
+                    extensionName: '',
+                    extensionDescription: '',
+                    categories: {},
+                    blocks: {}
+                },
+                'zh-cn': {
+                    extensionName: '',
+                    extensionDescription: '',
+                    categories: {},
+                    blocks: {}
+                }
+            }
+        };
+    }
+    if (mode === 'micropython') {
+        return {
+            schemaVersion: 1,
+            meta: {
+                name: 'My MicroPython',
+                extensionId: 'myMicroPython',
+                extensionTarget: EXTENSION_TARGETS.DEVICE,
+                version: '0.0.1',
+                author: 'Maker',
+                description: 'Custom MicroPython extension built with Extension Builder.',
+                tag: 'actuator',
+                learnMore: '',
+                helpLink: '',
+                buyUrl: '',
+                supportDevice: ['microPython', 'microPythonEsp32S3', 'microPythonEsp32'],
+                iconDataUri: '',
+                iconRelPath: ''
+            },
+            categories: [
+                {
+                    id: 'cat_gpio',
+                    name: 'GPIO Control',
+                    color: '#0FBD8C',
+                    blocks: [
+                        {
+                            id: 'setGpioLevel',
+                            shape: 'statement',
+                            content: 'set GPIO pin {pin} to {level}',
+                            params: [
+                                {
+                                    name: 'pin',
+                                    type: 'number',
+                                    defaultValue: '2',
+                                    options: []
+                                },
+                                {
+                                    name: 'level',
+                                    type: 'dropdown',
+                                    defaultValue: '1',
+                                    options: [
+                                        {label: 'HIGH (1)', value: '1'},
+                                        {label: 'LOW (0)', value: '0'}
+                                    ]
+                                }
+                            ],
+                            includes: ['from machine import Pin'],
+                            declare: '',
+                            setup: '',
+                            code: 'Pin(int({pin}), Pin.OUT).value({level})',
+                            loop: ''
+                        }
+                    ]
+                }
+            ],
+            translations: {
+                'vi': {
+                    extensionName: '',
+                    extensionDescription: '',
+                    categories: {},
+                    blocks: {}
+                },
+                'zh-cn': {
+                    extensionName: '',
+                    extensionDescription: '',
+                    categories: {},
+                    blocks: {}
+                }
+            }
+        };
+    }
+
+    if (mode === 'sprite') {
+        return {
+            schemaVersion: 1,
+            meta: {
+                name: 'My Sprite IoT',
+                extensionId: 'mySpriteIot',
+                extensionTarget: EXTENSION_TARGETS.SPRITE,
+                version: '0.0.1',
+                author: 'MakerEDU Internal',
+                description: 'Custom Sprite JavaScript extension (HTTP / IoT / AI).',
+                tag: 'communication',
+                learnMore: '',
+                helpLink: '',
+                buyUrl: '',
+                supportDevice: [],
+                iconDataUri: '',
+                iconRelPath: ''
+            },
+            categories: [
+                {
+                    id: 'cat_iot',
+                    name: 'HTTP / IoT',
+                    color: '#0284C7',
+                    blocks: [
+                        {
+                            id: 'httpGetText',
+                            shape: 'string',
+                            content: 'HTTP GET {url}',
+                            params: [
+                                {
+                                    name: 'url',
+                                    type: 'string',
+                                    defaultValue: 'https://httpbin.org/uuid',
+                                    options: []
+                                }
+                            ],
+                            includes: [],
+                            declare: '',
+                            setup: '',
+                            code: [
+                                'const res = await fetch(String(args.url || \'\').trim());',
+                                'if (!res.ok) return \'HTTP \' + res.status;',
+                                'return await res.text();'
+                            ].join('\n'),
+                            loop: ''
+                        }
+                    ]
+                }
+            ],
+            translations: {
+                'vi': {
+                    extensionName: '',
+                    extensionDescription: '',
+                    categories: {},
+                    blocks: {}
+                },
+                'zh-cn': {
+                    extensionName: '',
+                    extensionDescription: '',
+                    categories: {},
+                    blocks: {}
+                }
+            }
+        };
+    }
+
+    return {
+        schemaVersion: 1,
+        meta: {
+            name: 'My Hardware',
+            extensionId: 'myHardware',
+            extensionTarget: EXTENSION_TARGETS.DEVICE,
+            version: '0.0.1',
+            author: 'Maker',
+            description: 'Custom hardware extension built with Extension Builder.',
+            tag: 'actuator',
+            learnMore: '',
+            helpLink: '',
+            buyUrl: '',
+            supportDevice: ['arduinoUno', 'arduinoNano', 'arduinoLeonardo', 'arduinoMega2560'],
+            iconDataUri: '',
+            iconRelPath: ''
+        },
+        categories: [
+            {
+                id: 'cat_led',
+                name: 'LED',
+                color: '#00BFA5',
+                blocks: [
+                    {
+                        id: 'setLedState',
+                        shape: 'statement',
+                        content: 'set LED pin {pin} {state}',
+                        params: [
+                            {
+                                name: 'pin',
+                                type: 'number',
+                                defaultValue: '13',
+                                options: []
+                            },
+                            {
+                                name: 'state',
+                                type: 'dropdown',
+                                defaultValue: 'HIGH',
+                                options: [
+                                    {label: 'ON', value: 'HIGH'},
+                                    {label: 'OFF', value: 'LOW'}
+                                ]
+                            }
+                        ],
+                        includes: [],
+                        declare: '',
+                        setup: 'pinMode({pin}, OUTPUT);',
+                        code: 'digitalWrite({pin}, {state});',
+                        loop: ''
+                    }
+                ]
+            }
+        ],
+        translations: {
+            'vi': {
+                extensionName: '',
+                extensionDescription: '',
+                categories: {},
+                blocks: {}
+            },
+            'zh-cn': {
+                extensionName: '',
+                extensionDescription: '',
+                categories: {},
+                blocks: {}
+            }
+        }
+    };
+};
 
 /**
  * Format an include/import entry into a valid C/C++ `#include ...` or Python `import ...` directive.
@@ -409,14 +697,400 @@ const contentToBlocklyMessage = (content, params) => {
 };
 
 /**
- * Compile a visual Extension Builder project into the 5 OpenBlock extension JS files.
+ * Convert raw Sprite block JS body into a compilable JS function body.
+ * Supports full function expressions or concise statements/expressions using `args`, `state`, `util`.
+ * @param {string} rawCode - JS snippet or function.
+ * @returns {string} normalized JS body text.
+ */
+const normalizeSpriteJsBody = rawCode => {
+    const trimmed = String(rawCode || '').trim();
+    if (!trimmed) {
+        return '';
+    }
+    const noTrailingSemi = trimmed.replace(/;\s*$/, '');
+    const isFuncExpr = /^(?:async\s+)?function\b/.test(noTrailingSemi) ||
+        /^(?:\([^)]*\)|[a-zA-Z_$][a-zA-Z0-9_$]*)\s*=>/.test(noTrailingSemi);
+    if (isFuncExpr) {
+        return `return (${noTrailingSemi})(args, util, state, runtime);`;
+    }
+    if (!/\breturn\b/.test(trimmed) && !/[;{}]/.test(trimmed)) {
+        return `return (${trimmed});`;
+    }
+    return trimmed;
+};
+
+/**
+ * Compile a Sprite (JavaScript VM Runtime) builder project into `index.js`, `extension.js`, and `translations.js`.
+ * @param {object} project - builder project with `meta.extensionTarget === 'sprite'`.
+ * @param {object} [options] - extra flags (`{hasLibrary}`).
+ * @returns {object} compiled source files bundle.
+ */
+const compileSpriteBuilderProject = (project, options = {}) => {
+    const meta = (project && project.meta) || {};
+    const extensionId = sanitizeExtensionId(meta.extensionId, meta.name || 'customSpriteExt');
+    const name = String(meta.name || extensionId).trim() || extensionId;
+    const version = String(meta.version || '0.0.1').trim() || '0.0.1';
+    const author = String(meta.author || 'MakerEDU').trim();
+    const description = String(meta.description || `${name} sprite extension.`).trim();
+    const learnMore = String(meta.learnMore || '').trim();
+    const helpLink = String(meta.helpLink || '').trim();
+    const buyUrl = String(meta.buyUrl || meta.buyLink || '').trim();
+    const tag = EXTENSION_TAGS.includes(meta.tag) ? meta.tag : 'other';
+    const iconRelPath = meta.iconRelPath || '';
+    const hasLibrary = Boolean(options.hasLibrary);
+
+    const categories = Array.isArray(project && project.categories) ? project.categories : [];
+    const customTranslations = (project && project.translations) || {};
+
+    // 1. index.js
+    const indexLines = [
+        `const ${extensionId} = formatMessage => ({`,
+        `    name: formatMessage({`,
+        `        id: '${extensionId}.name',`,
+        `        default: '${escapeSingleQuote(name)}',`,
+        `        description: 'Name of ${escapeSingleQuote(name)}'`,
+        `    }),`,
+        `    extensionId: '${extensionId}',`,
+        `    target: 'sprite',`,
+        `    version: '${escapeSingleQuote(version)}',`,
+        `    author: '${escapeSingleQuote(author)}',`,
+        iconRelPath ? `    iconURL: '${escapeSingleQuote(iconRelPath)}',` : null,
+        `    description: formatMessage({`,
+        `        id: '${extensionId}.description',`,
+        `        default: '${escapeSingleQuote(description)}',`,
+        `        description: 'Description of ${escapeSingleQuote(name)}'`,
+        `    }),`,
+        `    featured: true,`,
+        `    main: 'extension.js',`,
+        `    translations: 'translations.js',`,
+        hasLibrary ? `    library: 'lib',` : null,
+        `    official: false,`,
+        `    tags: ['${tag}']${(learnMore || helpLink || buyUrl) ? ',' : ''}`,
+        learnMore ? `    learnMore: '${escapeSingleQuote(learnMore)}'${(helpLink || buyUrl) ? ',' : ''}` : null,
+        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'${buyUrl ? ',' : ''}` : null,
+        buyUrl ? `    buyUrl: '${escapeSingleQuote(buyUrl)}'` : null,
+        `});`,
+        ``,
+        `module.exports = ${extensionId};`,
+        ``
+    ].filter(line => line !== null);
+
+    // 2. Build translations + Scratch extension metadata + runtime handlers
+    const interfaceTranslations = {
+        en: {
+            [`${extensionId}.name`]: name,
+            [`${extensionId}.description`]: description
+        }
+    };
+    Object.keys(customTranslations).forEach(loc => {
+        const t = customTranslations[loc] || {};
+        interfaceTranslations[loc] = {
+            [`${extensionId}.name`]: (t.extensionName && t.extensionName.trim()) ? t.extensionName : name,
+            [`${extensionId}.description`]: (t.extensionDescription && t.extensionDescription.trim()) ?
+                t.extensionDescription :
+                description
+        };
+    });
+
+    const primaryCat = categories[0] || {};
+    const primaryColor = normalizeHexColor(primaryCat.color, CATEGORY_COLORS[0]);
+    const secondaryColor = darkenHexColor(primaryColor);
+    const tertiaryColor = darkenHexColor(secondaryColor);
+
+    const blockDescriptors = [];
+    const menuDescriptors = {};
+    const methodDefs = [];
+    const initSnippets = [];
+    const usedOpcodes = new Set();
+
+    const toScratchContent = (content, params) => {
+        let text = String(content || '');
+        let blockIconURI = '';
+        params.forEach(param => {
+            const placeholder = new RegExp(`\\{${param.name}\\}`, 'g');
+            if (param.type === 'image') {
+                if (!blockIconURI && param.imageDataUri) {
+                    blockIconURI = param.imageDataUri;
+                }
+                text = text.replace(placeholder, '');
+            } else {
+                const argKey = sanitizeIdentifier(param.name, 'arg').toUpperCase();
+                text = text.replace(placeholder, `[${argKey}]`);
+            }
+        });
+        return {
+            text: text.replace(/\s{2,}/g, ' ').trim() || 'block',
+            blockIconURI
+        };
+    };
+
+    categories.forEach((cat, catIdx) => {
+        if (catIdx > 0 && blockDescriptors.length > 0) {
+            blockDescriptors.push(`'---'`);
+        }
+        const blocks = Array.isArray(cat.blocks) ? cat.blocks : [];
+        blocks.forEach((blk, blkIdx) => {
+            if (blk.shape === 'label') {
+                if (blockDescriptors.length > 0) {
+                    blockDescriptors.push(`'---'`);
+                }
+                return;
+            }
+            const rawBlockId = sanitizeIdentifier(blk.id, `block_${catIdx + 1}_${blkIdx + 1}`);
+            let opcode = rawBlockId;
+            let suffix = 2;
+            while (usedOpcodes.has(opcode)) {
+                opcode = `${rawBlockId}_${suffix++}`;
+            }
+            usedOpcodes.add(opcode);
+
+            const params = syncParamsWithContent(blk.content, blk.params || []);
+            const {text: enText, blockIconURI} = toScratchContent(blk.content || opcode, params);
+            const msgId = `${extensionId}.${opcode}`;
+
+            interfaceTranslations.en[msgId] = enText;
+            Object.keys(customTranslations).forEach(loc => {
+                const locBlk = customTranslations[loc] &&
+                    customTranslations[loc].blocks &&
+                    customTranslations[loc].blocks[blk.id];
+                const translated = (locBlk && locBlk.content && locBlk.content.trim()) ?
+                    toScratchContent(locBlk.content, params).text :
+                    enText;
+                interfaceTranslations[loc][msgId] = translated;
+            });
+
+            const argumentsObj = {};
+            const codeParams = params.filter(p => p.type !== 'image');
+            codeParams.forEach(param => {
+                const argKey = sanitizeIdentifier(param.name, 'arg').toUpperCase();
+                if (param.type === 'dropdown') {
+                    const menuName = `${opcode}_${param.name}`;
+                    const opts = Array.isArray(param.options) && param.options.length > 0 ?
+                        param.options :
+                        [{label: 'option', value: '0'}];
+                    menuDescriptors[menuName] = {
+                        acceptReporters: true,
+                        items: opts.map(opt => ({
+                            text: String(opt.label || opt.value || ''),
+                            value: String(opt.value || '')
+                        }))
+                    };
+                    argumentsObj[argKey] = {
+                        type: 'STRING',
+                        menu: menuName,
+                        defaultValue: String(param.defaultValue || (opts[0] && opts[0].value) || '')
+                    };
+                } else if (param.type === 'boolean') {
+                    argumentsObj[argKey] = {
+                        type: 'BOOLEAN',
+                        defaultValue: param.defaultValue !== 'false'
+                    };
+                } else if (param.type === 'number') {
+                    argumentsObj[argKey] = {
+                        type: 'NUMBER',
+                        defaultValue: Number.isFinite(Number(param.defaultValue)) ? Number(param.defaultValue) : 0
+                    };
+                } else {
+                    argumentsObj[argKey] = {
+                        type: 'STRING',
+                        defaultValue: String(param.defaultValue || '')
+                    };
+                }
+            });
+
+            let vmBlockType = 'COMMAND';
+            if (blk.shape === 'hat') {
+                vmBlockType = 'HAT';
+            } else if (blk.shape === 'boolean') {
+                vmBlockType = 'BOOLEAN';
+            } else if (blk.shape === 'number' || blk.shape === 'string') {
+                vmBlockType = 'REPORTER';
+            }
+
+            const argEntries = Object.keys(argumentsObj).map(argKey => {
+                const def = argumentsObj[argKey];
+                const fields = [
+                    `type: ArgumentType.${def.type}`,
+                    def.menu ? `menu: '${escapeSingleQuote(def.menu)}'` : null,
+                    Object.prototype.hasOwnProperty.call(def, 'defaultValue') ?
+                        `defaultValue: ${JSON.stringify(def.defaultValue)}` : null
+                ].filter(Boolean);
+                return `                        ${argKey}: {${fields.join(', ')}}`;
+            });
+
+            const descLines = [
+                `                {`,
+                `                    opcode: '${escapeSingleQuote(opcode)}',`,
+                `                    blockType: BlockType.${vmBlockType},`,
+                blockIconURI ? `                    blockIconURI: '${escapeSingleQuote(blockIconURI)}',` : null,
+                `                    text: formatMessage({`,
+                `                        id: '${msgId}',`,
+                `                        default: '${escapeSingleQuote(enText)}'`,
+                `                    })${argEntries.length > 0 ? ',' : ''}`,
+                argEntries.length > 0 ?
+                    `                    arguments: {\n${argEntries.join(',\n')}\n                    }` : null,
+                `                }`
+            ].filter(Boolean);
+            blockDescriptors.push(descLines.join('\n'));
+
+            if (blk.declare && blk.declare.trim()) {
+                initSnippets.push(blk.declare.trim());
+            }
+
+            // Build method implementation
+            const bodyRaw = normalizeSpriteJsBody(blk.code);
+            const isAsyncMethod = /\bawait\b/.test(bodyRaw) && blk.shape !== 'hat';
+            const argAliasLines = codeParams.map(param => {
+                const argKey = sanitizeIdentifier(param.name, 'arg').toUpperCase();
+                const jsName = sanitizeIdentifier(param.name, 'val');
+                let castExpr = `Cast.toString(rawArgs.${argKey})`;
+                if (param.type === 'number') {
+                    castExpr = `Cast.toNumber(rawArgs.${argKey})`;
+                } else if (param.type === 'boolean') {
+                    castExpr = `Cast.toBoolean(rawArgs.${argKey})`;
+                }
+                return [
+                    `            const __val_${jsName} = ${castExpr};`,
+                    RESERVED_JS_SHORTHAND.has(param.name) ?
+                        null :
+                        `            const ${param.name} = __val_${jsName};`,
+                    `            args['${escapeSingleQuote(param.name)}'] = __val_${jsName};`
+                ].filter(Boolean).join('\n');
+            });
+
+            const defaultReturn = blk.shape === 'boolean' || blk.shape === 'hat' ?
+                'return false;' :
+                (blk.shape === 'number' ? 'return 0;' : (blk.shape === 'string' ? "return '';" : ''));
+            const userLines = (bodyRaw || defaultReturn)
+                .split(/\r?\n/)
+                .map(line => `            ${line}`)
+                .join('\n');
+
+            methodDefs.push([
+                `        ${isAsyncMethod ? 'async ' : ''}${opcode} (rawArgs = {}, util) {`,
+                `            const state = this.state;`,
+                `            const runtime = this.runtime;`,
+                `            const args = Object.assign({}, rawArgs);`,
+                ...argAliasLines,
+                userLines,
+                `        }`
+            ].join('\n'));
+        });
+    });
+
+    const menuEntries = Object.keys(menuDescriptors).map(menuKey =>
+        `                    ${menuKey}: ${JSON.stringify(menuDescriptors[menuKey])}`
+    );
+
+    const spriteCategoryId = String(extensionId || 'customSpriteExt').replace(/[^a-zA-Z0-9]/g, '') ||
+        'customSpriteExt';
+
+    const extensionLines = [
+        `function createExtension (runtime, deps) {`,
+        `    const d = deps || {};`,
+        `    const BlockType = d.BlockType || {`,
+        `        COMMAND: 'command',`,
+        `        REPORTER: 'reporter',`,
+        `        BOOLEAN: 'Boolean',`,
+        `        HAT: 'hat'`,
+        `    };`,
+        `    const ArgumentType = d.ArgumentType || {`,
+        `        STRING: 'string',`,
+        `        NUMBER: 'number',`,
+        `        BOOLEAN: 'Boolean'`,
+        `    };`,
+        `    const Cast = d.Cast || {`,
+        `        toString: v => (v === null || typeof v === 'undefined' ? '' : String(v)),`,
+        `        toNumber: v => { const n = Number(v); return Number.isFinite(n) ? n : 0; },`,
+        `        toBoolean: v => Boolean(v && v !== 'false' && v !== '0')`,
+        `    };`,
+        `    const formatMessage = d.formatMessage || (m => (m && (m.default || m.id)) || '');`,
+        initSnippets.length > 0 ? initSnippets.map(s => `    ${s}`).join('\n') : null,
+        ``,
+        `    class ${extensionId.charAt(0).toUpperCase() + extensionId.slice(1)}Extension {`,
+        `        constructor (rt) {`,
+        `            this.runtime = rt || runtime;`,
+        `            this.state = {};`,
+        `        }`,
+        ``,
+        `        get EXTENSION_ID () {`,
+        `            return '${extensionId}';`,
+        `        }`,
+        ``,
+        `        getInfo () {`,
+        `            return [`,
+        `                {`,
+        `                    id: '${spriteCategoryId}',`,
+        `                    name: formatMessage({`,
+        `                        id: '${extensionId}.name',`,
+        `                        default: '${escapeSingleQuote(name)}'`,
+        `                    }),`,
+        `                    color1: '${primaryColor}',`,
+        `                    color2: '${secondaryColor}',`,
+        `                    color3: '${tertiaryColor}',`,
+        `                    blocks: [`,
+        blockDescriptors.join(',\n'),
+        `                    ]${menuEntries.length > 0 ? ',' : ''}`,
+        menuEntries.length > 0 ?
+            `                    menus: {\n${menuEntries.join(',\n')}\n                    }` :
+            null,
+        `                }`,
+        `            ];`,
+        `        }`,
+        methodDefs.length > 0 ? `\n${methodDefs.join('\n\n')}` : '',
+        `    }`,
+        ``,
+        `    return new ${extensionId.charAt(0).toUpperCase() + extensionId.slice(1)}Extension(runtime);`,
+        `}`,
+        ``,
+        `if (typeof module !== 'undefined') {`,
+        `    module.exports = createExtension;`,
+        `}`,
+        `exports = createExtension;`,
+        ``
+    ].filter(line => line !== null);
+
+    const translationsLines = [
+        `function getInterfaceTranslations () {`,
+        `    return ${JSON.stringify(interfaceTranslations, null, 4)};`,
+        `}`,
+        ``,
+        `function registerBlocksMessages (Blockly) {`,
+        `    return Blockly;`,
+        `}`,
+        ``,
+        `if (typeof module !== 'undefined') {`,
+        `    module.exports = {getInterfaceTranslations};`,
+        `}`,
+        `exports = registerBlocksMessages;`,
+        ``
+    ];
+
+    return {
+        target: EXTENSION_TARGETS.SPRITE,
+        indexJs: indexLines.join('\n'),
+        extensionJs: extensionLines.join('\n'),
+        translationsJs: translationsLines.join('\n'),
+        blocksJs: '',
+        generatorJs: '',
+        toolboxJs: ''
+    };
+};
+
+/**
+ * Compile a visual Extension Builder project into OpenBlock extension source files.
+ * Dispatches between Sprite JS extensions and Device (Arduino C++ / MicroPython) extensions.
  * @param {object} project - builder project state.
  * @param {object} [options] - extra build flags (e.g. hasLibrary).
- * @returns {{indexJs: string, blocksJs: string, generatorJs: string, toolboxJs: string, translationsJs: string}}
- * compiled OpenBlock extension source files.
+ * @returns {object} compiled OpenBlock extension source files.
  */
 const compileBuilderProject = (project, options = {}) => {
     const meta = (project && project.meta) || {};
+    const targetMode = String(meta.extensionTarget || (project && project.target) || EXTENSION_TARGETS.DEVICE)
+        .toLowerCase();
+    if (targetMode === EXTENSION_TARGETS.SPRITE) {
+        return compileSpriteBuilderProject(project, options);
+    }
     const extensionId = sanitizeExtensionId(meta.extensionId, meta.name || 'customExtension');
     const prefix = toMsgPrefix(extensionId);
     const name = String(meta.name || extensionId).trim() || extensionId;
@@ -474,12 +1148,14 @@ const compileBuilderProject = (project, options = {}) => {
 
     const blocksLines = [`function registerBlocks (Blockly) {`];
     const generatorLines = [`function registerGenerators (Blockly) {`];
+    const hasJsSections = (modes, blkShape) => Boolean(
+        modes && (modes.declare === 'js' || modes.setup === 'js' || modes.loop === 'js' ||
+            (blkShape === 'hat' && modes.code === 'js'))
+    );
     const needsJsHashHelper = categories.some(cat =>
-        (Array.isArray(cat.blocks) ? cat.blocks : []).some(blk => {
-            const modes = blk && blk.codeModes;
-            return modes && (modes.declare === 'js' || modes.setup === 'js' || modes.loop === 'js' ||
-                (blk.shape === 'hat' && modes.code === 'js'));
-        })
+        (Array.isArray(cat.blocks) ? cat.blocks : []).some(blk =>
+            Boolean(blk && (hasJsSections(blk.codeModes, blk.shape) || hasJsSections(blk.pyCodeModes, blk.shape)))
+        )
     );
     if (needsJsHashHelper) {
         generatorLines.push(
@@ -650,21 +1326,8 @@ const compileBuilderProject = (project, options = {}) => {
                 paramVarMap.set(p.name, `arg_${sanitizeIdentifier(p.name, 'val')}`);
             });
 
-            const codeModes = (blk.codeModes && typeof blk.codeModes === 'object') ? blk.codeModes : {};
-            const declareTrimmed = blk.declare ? blk.declare.trim() : '';
-            const setupTrimmed = blk.setup ? blk.setup.trim() : '';
-            const loopTrimmed = blk.loop ? blk.loop.trim() : '';
-            const codeRaw = (blk.code || '').trim();
             const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
             const isHat = blk.shape === 'hat';
-
-            const usesAnyJs = Boolean(
-                (declareTrimmed && codeModes.declare === 'js') ||
-                (setupTrimmed && codeModes.setup === 'js') ||
-                (loopTrimmed && codeModes.loop === 'js') ||
-                (codeRaw && codeModes.code === 'js')
-            );
-
             const jsParamNames = codeParams.map(p => p.name);
             const argsEntries = codeParams.map(p =>
                 `'${escapeSingleQuote(p.name)}': ${paramVarMap.get(p.name)}`
@@ -672,9 +1335,6 @@ const compileBuilderProject = (project, options = {}) => {
             if (isHat) {
                 argsEntries.push(`'callback': fnName`);
             }
-            const argsObjectLine = usesAnyJs ?
-                `        const args = {${argsEntries.join(', ')}};` :
-                null;
 
             const buildDynamicKeySuffix = templateStr => {
                 const used = Array.from(paramVarMap.keys()).filter(pName =>
@@ -686,8 +1346,27 @@ const compileBuilderProject = (project, options = {}) => {
                 return `\`_${used.map(pName => `\${${paramVarMap.get(pName)}}`).join('_')}\``;
             };
 
-            const emitForGeneratorTarget = (targetNs, isPythonTarget) => {
+            const emitForGeneratorTarget = (targetNs, isPythonTarget, langSpec = {}) => {
                 const pad = isPythonTarget ? '            ' : '        ';
+                const codeModes = (langSpec.codeModes && typeof langSpec.codeModes === 'object') ?
+                    langSpec.codeModes :
+                    {};
+                const declareTrimmed = langSpec.declare ? String(langSpec.declare).trim() : '';
+                const setupTrimmed = langSpec.setup ? String(langSpec.setup).trim() : '';
+                const loopTrimmed = langSpec.loop ? String(langSpec.loop).trim() : '';
+                const codeRaw = langSpec.code ? String(langSpec.code).trim() : '';
+                const includesList = Array.isArray(langSpec.includes) ? langSpec.includes : [];
+
+                const usesAnyJs = Boolean(
+                    (declareTrimmed && codeModes.declare === 'js') ||
+                    (setupTrimmed && codeModes.setup === 'js') ||
+                    (loopTrimmed && codeModes.loop === 'js') ||
+                    (codeRaw && codeModes.code === 'js')
+                );
+                const argsLine = usesAnyJs ?
+                    `${pad}const args = {${argsEntries.join(', ')}};` :
+                    null;
+
                 const paramExtractLines = codeParams.map(param => {
                     const varName = paramVarMap.get(param.name);
                     if (param.type === 'dropdown') {
@@ -711,7 +1390,7 @@ const compileBuilderProject = (project, options = {}) => {
                 });
 
                 const incMapProp = isPythonTarget ? 'imports_' : 'includes_';
-                const includeLines = (Array.isArray(blk.includes) ? blk.includes : [])
+                const includeLines = includesList
                     .map(inc => formatIncludeDirective(inc, isPythonTarget))
                     .filter(Boolean)
                     .map(inc => {
@@ -729,25 +1408,30 @@ const compileBuilderProject = (project, options = {}) => {
                             trimmed,
                             isHat ? jsParamNames.concat(['callback']) : jsParamNames
                         );
+                        const valueAssign = (isPythonTarget && targetMapProp === 'loops_') ?
+                            `String(__js_${keyPrefix}).trim().replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
+                            `__txt_${keyPrefix}`;
                         return [
                             `${pad}const __js_${keyPrefix} = ${jsExpr};`,
                             `${pad}if (__js_${keyPrefix} && String(__js_${keyPrefix}).trim()) {`,
                             `${pad}    const __txt_${keyPrefix} = String(__js_${keyPrefix}).trim();`,
                             `${pad}    ${targetNs}.${targetMapProp}['${extensionId}_${keyPrefix}_' + ` +
-                            `__mkeHash(__txt_${keyPrefix})] = __txt_${keyPrefix};`,
+                            `__mkeHash(__txt_${keyPrefix})] = ${valueAssign};`,
                             `${pad}}`
                         ];
                     }
+                    const compiledTemplateExpr = compileCppTemplateToJsExpr(trimmed, extraVarMap);
+                    const finalExpr = (isPythonTarget && targetMapProp === 'loops_') ?
+                        `String(${compiledTemplateExpr}).replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
+                        compiledTemplateExpr;
                     return [
                         `${pad}${targetNs}.${targetMapProp}['${extensionId}_${keyPrefix}_${shortHash(trimmed)}' + ` +
-                        `${buildDynamicKeySuffix(trimmed)}] = ` +
-                        `${compileCppTemplateToJsExpr(trimmed, extraVarMap)};`
+                        `${buildDynamicKeySuffix(trimmed)}] = ${finalExpr};`
                     ];
                 };
 
                 const declProp = isPythonTarget ? 'customFunctions_' : 'definitions_';
                 const declareLines = buildSectionEmitLines(declareTrimmed, codeModes.declare, declProp, 'def');
-                const argsLine = argsObjectLine ? (isPythonTarget ? `    ${argsObjectLine}` : argsObjectLine) : null;
 
                 let bodyLines;
                 if (isHat) {
@@ -787,8 +1471,9 @@ const compileBuilderProject = (project, options = {}) => {
                                 `${pad}    const __evtTxt = String(__js_evt).trim();`,
                                 isPythonTarget ?
                                     `${pad}    ${targetNs}.loops_['${extensionId}_evt_' + fnName] = ` +
-                                    `/^if\\b|:/.test(__evtTxt) ? __evtTxt : ` +
-                                    `\`if \${__evtTxt}:\\n\${${targetNs}.INDENT}\${fnName}()\`;` :
+                                    `(/^if\\b|:/.test(__evtTxt) ? __evtTxt : ` +
+                                    `\`if \${__evtTxt}:\\n\${fnName}()\`)` +
+                                    `.replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT);` :
                                     `${pad}    ${targetNs}.loops_['${extensionId}_evt_' + fnName] = ` +
                                     `/[;{}]/.test(__evtTxt) ? __evtTxt : \`if (\${__evtTxt}) { \${fnName}(); }\`;`,
                                 `${pad}}`
@@ -805,12 +1490,14 @@ const compileBuilderProject = (project, options = {}) => {
                             if (hasCallbackToken || hasStatements) {
                                 const compiledExpr = compileCppTemplateToJsExpr(codeRaw, hatVarMap);
                                 hatPollLines = [
-                                    `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${compiledExpr};`
+                                    `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${isPythonTarget ?
+                                        `String(${compiledExpr}).replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
+                                        compiledExpr};`
                                 ];
                             } else {
                                 const wrappedExpr = isPythonTarget ?
                                     compileCppTemplateToJsExpr(
-                                        `if ${codeRaw}:\n    {callback}()`,
+                                        `if ${codeRaw}:\n{callback}()`,
                                         hatVarMap
                                     ) :
                                     compileCppTemplateToJsExpr(
@@ -818,13 +1505,16 @@ const compileBuilderProject = (project, options = {}) => {
                                         hatVarMap
                                     );
                                 hatPollLines = [
-                                    `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${wrappedExpr};`
+                                    `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${isPythonTarget ?
+                                        `String(${wrappedExpr}).replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
+                                        wrappedExpr};`
                                 ];
                             }
                         }
                     } else if (!loopTrimmed) {
+                        const callTail = isPythonTarget ? '()' : '();';
                         hatPollLines = [
-                            `${pad}${targetNs}.loops_['${extensionId}_evt_' + fnName] = \`\${fnName}();\`;`
+                            `${pad}${targetNs}.loops_['${extensionId}_evt_' + fnName] = \`\${fnName}${callTail}\`;`
                         ];
                     }
 
@@ -908,11 +1598,31 @@ const compileBuilderProject = (project, options = {}) => {
                 }
             };
 
-            const isPurePythonTarget = supportDevice.every(d => /^(?:microPython|microbit)/i.test(d));
-            if (isPurePythonTarget) {
-                emitForGeneratorTarget('Blockly.Python', true);
+            const primarySpec = {
+                includes: blk.includes,
+                declare: blk.declare,
+                setup: blk.setup,
+                loop: blk.loop,
+                code: blk.code,
+                codeModes: blk.codeModes
+            };
+            const pyDualSpec = {
+                includes: blk.pyIncludes,
+                declare: blk.pyDeclare,
+                setup: blk.pySetup,
+                loop: blk.pyLoop,
+                code: blk.pyCode,
+                codeModes: blk.pyCodeModes
+            };
+
+            const langMode = resolveDeviceLanguageMode(meta, categories);
+            if (langMode === 'python') {
+                emitForGeneratorTarget('Blockly.Python', true, primarySpec);
+            } else if (langMode === 'dual') {
+                emitForGeneratorTarget('Blockly.Arduino', false, primarySpec);
+                emitForGeneratorTarget('Blockly.Python', true, pyDualSpec);
             } else {
-                emitForGeneratorTarget('Blockly.Arduino', false);
+                emitForGeneratorTarget('Blockly.Arduino', false, primarySpec);
             }
 
             // Build Toolbox XML for this block
@@ -1024,12 +1734,15 @@ module.exports = {
     BLOCK_SHAPES,
     BUILDER_LOCALES,
     CATEGORY_COLORS,
+    EXTENSION_TARGETS,
     PARAM_TYPES,
     compileBuilderProject,
     contentToBlocklyMessage,
     createDefaultBuilderProject,
     darkenHexColor,
     extractParamNamesFromContent,
+    isPythonSupportDevices,
     normalizeHexColor,
+    resolveDeviceLanguageMode,
     syncParamsWithContent
 };

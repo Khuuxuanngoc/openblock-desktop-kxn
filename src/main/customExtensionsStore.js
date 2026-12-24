@@ -101,7 +101,7 @@ const syncArduinoLibrariesDir = (extDir, rawLibDir, extensionId, generatorRel) =
     }
 
     const entries = fs.readdirSync(rawLibDir, {withFileTypes: true});
-    const rootFiles = entries.filter(e => !e.isDirectory());
+    const rootFiles = entries.filter(e => !e.isDirectory() && !/\.(py|mpy)$/i.test(e.name));
     const subDirs = entries.filter(e => e.isDirectory());
 
     if (rootFiles.length > 0) {
@@ -200,12 +200,20 @@ const loadExtensionMetadataFromDir = (extDir, locale = 'en') => {
         return fs.existsSync(resolved) ? relPath : null;
     };
 
+    const extTarget = String(content.target || '').toLowerCase() === 'sprite' ? 'sprite' : 'device';
+    const mainRel = resolveOptionalScript(content.main || content.extension || 'extension.js');
     const blocksRel = resolveOptionalScript(content.blocks || 'blocks.js');
     const toolboxRel = resolveOptionalScript(content.toolbox || 'toolbox.js');
     const generatorRel = resolveOptionalScript(content.generator || 'generator.js');
     const translationsRel = resolveOptionalScript(content.translations || 'translations.js');
 
-    if (!blocksRel || !toolboxRel) {
+    if (extTarget === 'sprite') {
+        if (!mainRel) {
+            throw new Error(
+                `Sprite extension "${extensionId}" must include a valid extension.js file.`
+            );
+        }
+    } else if (!blocksRel || !toolboxRel) {
         throw new Error(
             `Extension "${extensionId}" must include valid blocks.js and toolbox.js files.`
         );
@@ -222,13 +230,24 @@ const loadExtensionMetadataFromDir = (extDir, locale = 'en') => {
         }
     }
 
+    const supportDevice = extTarget === 'sprite' ?
+        [] :
+        (Array.isArray(content.supportDevice) && content.supportDevice.length > 0 ?
+            content.supportDevice.slice() :
+            ['*']);
+    const isPythonOnly = extTarget === 'device' &&
+        supportDevice.length > 0 &&
+        supportDevice.every(d => /^(?:microPython|microbit)/i.test(String(d || '')));
+
     let resolvedLibrary = null;
     let rawLibraryDir = null;
     if (typeof content.library === 'string' && content.library.trim()) {
         const libCandidate = resolveSafeChildPath(extDir, content.library.trim());
         if (fs.existsSync(libCandidate)) {
             rawLibraryDir = libCandidate;
-            resolvedLibrary = syncArduinoLibrariesDir(extDir, libCandidate, extensionId, generatorRel);
+            resolvedLibrary = (extTarget === 'sprite' || isPythonOnly) ?
+                libCandidate :
+                syncArduinoLibrariesDir(extDir, libCandidate, extensionId, generatorRel);
         }
     }
 
@@ -239,13 +258,11 @@ const loadExtensionMetadataFromDir = (extDir, locale = 'en') => {
         tags.push('custom');
     }
 
-    const supportDevice = Array.isArray(content.supportDevice) && content.supportDevice.length > 0 ?
-        content.supportDevice.slice() :
-        ['*'];
-
     return {
         ...content,
         extensionId: extensionId,
+        target: extTarget,
+        main: mainRel,
         name: String(content.name || extensionId),
         description: String(content.description || ''),
         version: content.version ? String(content.version) : '0.0.1',
@@ -346,6 +363,7 @@ const getCustomExtensionScripts = (extensionId, locale = 'en') => {
     return {
         extension: meta,
         scripts: {
+            extension: readIfLocal(meta.main),
             toolbox: readIfLocal(meta.toolbox),
             blocks: readIfLocal(meta.blocks),
             translations: readIfLocal(meta.translations),
@@ -420,6 +438,7 @@ const getCustomExtensionSources = (extensionId, locale = 'en') => {
         libFiles: libFiles,
         files: {
             indexJs: readFileOrEmpty('index.js'),
+            extensionJs: readFileOrEmpty(meta.main || 'extension.js'),
             blocksJs: readFileOrEmpty(meta.blocks || 'blocks.js'),
             generatorJs: readFileOrEmpty(meta.generator || 'generator.js'),
             toolboxJs: readFileOrEmpty(meta.toolbox || 'toolbox.js'),
@@ -483,9 +502,20 @@ const writeExtensionPayloadToDir = (targetDir, payload) => {
 
     fs.ensureDirSync(targetDir);
     fs.writeFileSync(path.join(targetDir, 'index.js'), files.indexJs || '', 'utf8');
-    fs.writeFileSync(path.join(targetDir, 'blocks.js'), files.blocksJs || '', 'utf8');
-    fs.writeFileSync(path.join(targetDir, 'generator.js'), files.generatorJs || '', 'utf8');
-    fs.writeFileSync(path.join(targetDir, 'toolbox.js'), files.toolboxJs || '', 'utf8');
+    if (typeof files.extensionJs === 'string' && files.extensionJs.trim()) {
+        fs.writeFileSync(path.join(targetDir, 'extension.js'), files.extensionJs, 'utf8');
+    } else {
+        fs.removeSync(path.join(targetDir, 'extension.js'));
+    }
+    if (files.blocksJs || files.generatorJs || files.toolboxJs) {
+        fs.writeFileSync(path.join(targetDir, 'blocks.js'), files.blocksJs || '', 'utf8');
+        fs.writeFileSync(path.join(targetDir, 'generator.js'), files.generatorJs || '', 'utf8');
+        fs.writeFileSync(path.join(targetDir, 'toolbox.js'), files.toolboxJs || '', 'utf8');
+    } else {
+        fs.removeSync(path.join(targetDir, 'blocks.js'));
+        fs.removeSync(path.join(targetDir, 'generator.js'));
+        fs.removeSync(path.join(targetDir, 'toolbox.js'));
+    }
     fs.writeFileSync(path.join(targetDir, 'translations.js'), files.translationsJs || '', 'utf8');
 
     if (builderProject && typeof builderProject === 'object') {

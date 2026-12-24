@@ -1264,8 +1264,13 @@ ipcMain.handle('custom-extensions:pick-library-dir', async () => {
 ipcMain.handle('custom-extensions:pick-source-files', async () => {
     try {
         const result = await dialog.showOpenDialog(_windows.main, {
-            title: 'Select C/C++ Source Files (.h, .cpp, .c)',
+            title: 'Select Extension Source Files (.py, .h, .cpp, .js)',
             filters: [
+                {
+                    name: 'Extension Source Files',
+                    extensions: ['py', 'mpy', 'h', 'hpp', 'cpp', 'c', 'cc', 'js', 'json', 'txt', 'properties']
+                },
+                {name: 'Python / MicroPython', extensions: ['py', 'mpy']},
                 {name: 'C/C++ Source Files', extensions: ['h', 'hpp', 'cpp', 'c', 'cc', 'txt', 'properties']},
                 {name: 'All Files', extensions: ['*']}
             ],

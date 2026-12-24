@@ -45,6 +45,11 @@ import {
     getCachedBoardPolicy,
     setAddonBoardPolicy
 } from './customBoardsRuntime';
+import {
+    clearAddonExtensionBuilderPolicy,
+    getExtensionBuilderPolicy,
+    setAddonExtensionBuilderPolicy
+} from './customExtensionsRuntime';
 
 const ADDON_SLOT_NAMES = [
     'DeviceLibrary',
@@ -168,6 +173,7 @@ const clearAllSlotOverrides = () => {
     clearBlockContextMenus();
     resetTranslations();
     clearAddonBoardPolicy();
+    clearAddonExtensionBuilderPolicy();
     hostRuntimeState.loadedManifest = null;
     hostRuntimeState.lastError = '';
     emitHostChanged();
@@ -478,6 +484,11 @@ const initAddonHost = async (libs = {}) => {
                 emitHostChanged();
             },
             getBoardPolicy: getCachedBoardPolicy,
+            configureExtensionBuilder: policy => {
+                setAddonExtensionBuilderPolicy(policy);
+                emitHostChanged();
+            },
+            getExtensionBuilderConfig: getExtensionBuilderPolicy,
             configureRegistries: config => ipcRenderer.invoke('addons:configure-registries', config || {}),
             getRegistries: () => ipcRenderer.invoke('addons:get-registries'),
             registerBlockContextMenu: (idOrDesc, maybeDesc) => registerBlockContextMenu(idOrDesc, maybeDesc),

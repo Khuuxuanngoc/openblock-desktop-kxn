@@ -199,7 +199,14 @@ class MicroPythonUploader {
         const libs = Array.isArray(this._config.library) ? this._config.library : [];
         const createdDirs = new Set();
         libs.forEach(libDir => {
-            collectPythonFiles(libDir).forEach(item => {
+            if (!libDir) {
+                return;
+            }
+            const resolvedDir = (path.basename(libDir) === '.arduino-libs' &&
+                fs.existsSync(path.join(path.dirname(libDir), 'lib'))) ?
+                path.join(path.dirname(libDir), 'lib') :
+                libDir;
+            collectPythonFiles(resolvedDir).forEach(item => {
                 const remotePath = `/lib/${item.relPath}`;
                 const parentDir = path.posix.dirname(remotePath);
                 if (parentDir && parentDir !== '/') {

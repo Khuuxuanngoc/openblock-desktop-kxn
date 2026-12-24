@@ -8,6 +8,7 @@ import React from 'react';
 import {connect} from 'react-redux';
 import GUIComponent from 'openblock-gui/src/components/gui/gui.jsx';
 import {FormattedMessage} from 'react-intl';
+import {productName} from '../../package.json';
 
 import {
     LoadingStates,
@@ -243,12 +244,14 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
                 if (type === MessageBoxType.confirm) {
                     options = {
                         type: 'warning',
+                        title: productName,
                         buttons: ['Ok', 'Cancel'],
                         message: message
                     };
                 } else if (type === MessageBoxType.alert) {
                     options = {
                         type: 'error',
+                        title: productName,
                         message: message
                     };
                 }

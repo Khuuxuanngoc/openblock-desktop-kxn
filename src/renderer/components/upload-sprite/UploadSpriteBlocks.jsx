@@ -5,6 +5,7 @@ import ScratchBlocks from 'openblock-blocks';
 import viBlockMessages from 'openblock-l10n/editor/blocks/vi.json';
 import OriginalBlocksContainer from 'openblock-gui/src/containers/blocks.jsx';
 import {attachVmToBlocksBridge} from '../../addonBlocksBridge';
+import {patchBroadcastMessageMenu} from '../../broadcastManager';
 import {
     createEffectiveRealtimeStore,
     subscribeWorkspaceScope
@@ -47,6 +48,9 @@ class UploadSpriteBlocks extends React.Component {
     componentDidMount () {
         if (this.props && this.props.vm) {
             attachVmToBlocksBridge(this.props.vm);
+            patchBroadcastMessageMenu(ScratchBlocks, this.props.vm);
+        } else {
+            patchBroadcastMessageMenu(ScratchBlocks, null);
         }
         this._unsubscribeScope = subscribeWorkspaceScope(() => {
             if (this._resizeRaf) {

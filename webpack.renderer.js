@@ -456,6 +456,21 @@ module.exports = defaultConfig =>
                             );
                         }
                     }
+                ),
+                new webpack.NormalModuleReplacementPlugin(
+                    /default-project(\.js)?$/,
+                    resource => {
+                        const ctx = resource.context || '';
+                        const isGuiLib = /[\\/]openblock-gui[\\/]src[\\/]lib$/.test(ctx);
+                        if (isGuiLib) {
+                            resource.request = path.resolve(
+                                __dirname,
+                                'src',
+                                'renderer',
+                                'customDefaultProject.js'
+                            );
+                        }
+                    }
                 )
             ]
         }

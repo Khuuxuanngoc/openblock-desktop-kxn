@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="145" viewBox="0 0 190 145" version="1.1">
+  <title>Orca Idle</title>
+  <g id="mke-orca-orca-idle">
+
+    <!-- Rounded cute water spout -->
+    <path id="spout-main" d="M 141 42 C 140 31 135 26 128 22 C 123 19 127 12 133 16 C 136 18 139 22 141 26 C 141 18 140 10 144 9 C 148 8 149 17 146 25 C 149 20 153 15 159 14 C 164 13 165 20 159 23 C 153 26 147 32 146 42 Z"
+          fill="#38BDF8" stroke="#132235" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="drop-left" d="M 118 22 C 122 19 126 21 124 25 C 122 27 117 24 118 22 Z"
+          fill="#38BDF8" stroke="#132235" stroke-width="1.5"/>
+    <path id="drop-right" d="M 162 24 C 166 22 170 25 167 28 C 165 29 161 26 162 24 Z"
+          fill="#38BDF8" stroke="#132235" stroke-width="1.5"/>
+    
+    <!-- Far pectoral fin -->
+    <path id="fin-far" d="M 118 103 C 117 114 123 120 130 118 C 135 116 133 107 127 101 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Dorsal fin -->
+    <path id="fin-dorsal" d="M 74 47 C 75 36 71 25 77 23 C 84 21 91 34 96 42 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Main Orca silhouette & tail -->
+    <path id="body-main" d="M 48 60 C 42 51 33 48 28 52 C 25 55 30 60 35 63 C 29 65 22 68 24 73 C 27 78 39 75 47 70 C 59 80 78 98 105 105 C 136 112 167 103 171 87 C 174 74 162 56 142 47 C 120 36 93 39 74 48 C 61 54 53 61 48 60 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- White belly & jaw patch -->
+    <path id="belly-front" d="M 98 101 C 109 107 138 111 163 98 C 169 94 171 87 168 84 C 160 87 148 85 138 81 C 127 77 118 79 111 86 C 105 91 100 97 98 101 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- White side flank patch -->
+    <path id="patch-side" d="M 65 81 C 71 76 84 77 88 83 C 91 88 85 95 76 92 C 69 90 62 84 65 81 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Gold Collar (cleanly behind white eye patch) -->
+    <path id="collar" d="M 109 41 C 100 48 99 66 107 82 C 115 96 128 105 140 107 L 143 102 C 132 100 121 91 114 79 C 107 65 107 49 115 42 Z"
+          fill="#F59E0B" stroke="#132235" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- White eye patch (100% clear ahead of collar) -->
+    <path id="patch-eye" d="M 116 58 C 120 53 128 53 130 58 C 131 62 125 66 119 65 C 115 64 113 61 116 58 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Near pectoral fin -->
+    <path id="fin-near" d="M 96 88 C 91 98 85 111 92 115 C 98 118 107 108 109 96 C 110 90 102 84 96 88 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Collar Coin + Cross -->
+    <circle id="collar-coin" cx="143" cy="111" r="9.5"
+            fill="#F59E0B" stroke="#132235" stroke-width="2.1"/>
+    <path id="collar-plus" d="M 141 106 H 145 V 109 H 148 V 113 H 145 V 116 H 141 V 113 H 138 V 109 H 141 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="1.2" stroke-linejoin="round"/>
+    
+    <!-- Cute cyan-ring eye -->
+    <circle id="eye-ring" cx="143" cy="65" r="8" fill="#38BDF8" stroke="#132235" stroke-width="2"/>
+    <circle id="eye-pupil" cx="144" cy="65" r="5.3" fill="#132235"/>
+    <circle id="eye-shine" cx="146" cy="62.5" r="2" fill="#FFFFFF"/>
+    
+    
+    <!-- Cheerful open mouth -->
+    <path id="mouth-bg" d="M 146 83 C 153 84 161 83 167 80 C 165 90 156 94 148 91 C 145 89 144 85 146 83 Z"
+          fill="#132235" stroke="#132235" stroke-width="1.8" stroke-linejoin="round"/>
+    <path id="mouth-tongue" d="M 149 89 C 153 86 159 86 163 89 C 159 92 152 92 149 89 Z"
+          fill="#EF4444" stroke="#132235" stroke-width="1.2"/>
+    
+    
+    
+  </g>
+</svg>

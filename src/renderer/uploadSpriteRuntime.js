@@ -221,7 +221,50 @@ const ensureVisibleSpriteIfEmpty = vm => {
     if (state.pendingVisibleSpritePromise) {
         return state.pendingVisibleSpritePromise;
     }
-    const defaultSpriteJson = emptySprite('Sprite1', 'pop', 'costume1');
+    const defaultSpriteJson = Object.assign(emptySprite('MKE Orca', 'pop', 'Orca Idle'), {
+        costumes: [
+            {
+                costumeName: 'Orca Idle',
+                baseLayerID: -1,
+                baseLayerMD5: '1e525c9c82d6e18a0f0c1481a8fee717.svg',
+                bitmapResolution: 1,
+                rotationCenterX: 95,
+                rotationCenterY: 72
+            },
+            {
+                costumeName: 'Orca Swim',
+                baseLayerID: -1,
+                baseLayerMD5: '579b3338d4835874a9e55fb314ef3c98.svg',
+                bitmapResolution: 1,
+                rotationCenterX: 95,
+                rotationCenterY: 72
+            },
+            {
+                costumeName: 'Orca Signal',
+                baseLayerID: -1,
+                baseLayerMD5: '58798915aa48d77e11641b74b5a07591.svg',
+                bitmapResolution: 1,
+                rotationCenterX: 95,
+                rotationCenterY: 72
+            },
+            {
+                costumeName: 'Orca Happy',
+                baseLayerID: -1,
+                baseLayerMD5: '4a2941642d4b5c985e216c500c5d2bc4.svg',
+                bitmapResolution: 1,
+                rotationCenterX: 95,
+                rotationCenterY: 72
+            },
+            {
+                costumeName: 'Orca Alert',
+                baseLayerID: -1,
+                baseLayerMD5: 'af2200d3d0afedba0371282bc35b7daa.svg',
+                bitmapResolution: 1,
+                rotationCenterX: 95,
+                rotationCenterY: 72
+            }
+        ]
+    });
     state.pendingVisibleSpritePromise = vm.addSprite(JSON.stringify(defaultSpriteJson))
         .then(() => findStageOrSpriteTarget(vm))
         .catch(() => null)

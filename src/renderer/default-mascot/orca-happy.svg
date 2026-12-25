@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="145" viewBox="0 0 190 145" version="1.1">
+  <title>Orca Happy</title>
+  <g id="mke-orca-orca-happy">
+
+    <!-- Dorsal fin -->
+    <path id="fin-dorsal" d="M 73 54 C 68 45 62 40 67 36 C 73 32 84 41 90 48 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Leaping arched Orca silhouette -->
+    <path id="body-main" d="M 38 97 C 30 91 22 90 18 95 C 16 99 22 103 28 105 C 23 109 19 115 24 119 C 30 122 39 114 45 106 C 61 115 84 122 113 112 C 141 102 162 78 159 58 C 156 40 136 30 112 36 C 90 42 71 64 57 83 C 49 94 42 98 38 97 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Forward lower flipper -->
+    <path id="fin-far" d="M 145 81 C 154 84 163 82 163 76 C 163 71 152 72 145 75 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.2" stroke-linejoin="round"/>
+    <!-- White belly -->
+    <path id="belly-front" d="M 85 114 C 98 119 127 114 146 96 C 158 84 162 66 158 59 C 150 65 140 67 129 66 C 116 66 109 75 101 87 C 94 97 88 108 85 114 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- White flank patch -->
+    <path id="patch-side" d="M 58 103 C 65 100 75 100 79 105 C 82 110 75 115 67 113 C 61 111 55 106 58 103 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="1.8"/>
+    <!-- Collar cleanly behind eye patch -->
+    <path id="collar" d="M 103 39 C 95 50 96 68 107 82 C 117 94 132 98 144 97 L 147 91 C 136 92 122 88 113 77 C 104 66 103 50 110 40 Z"
+          fill="#F59E0B" stroke="#132235" stroke-width="2.1" stroke-linejoin="round"/>
+    <!-- White eye patch ahead of collar -->
+    <path id="patch-eye" d="M 112 52 C 116 46 124 46 126 51 C 127 55 121 59 115 58 C 111 57 110 55 112 52 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="1.6"/>
+    <!-- Happy wave flipper -->
+    <path id="fin-near" d="M 90 75 C 82 79 75 86 79 92 C 83 98 95 94 103 85 C 107 80 97 72 90 75 Z"
+          fill="#263F5E" stroke="#132235" stroke-width="2.2" stroke-linejoin="round"/>
+    <!-- Collar coin -->
+    <circle id="collar-coin" cx="145" cy="100" r="9.5" fill="#F59E0B" stroke="#132235" stroke-width="2.1"/>
+    <path id="collar-plus" d="M 143 95 H 147 V 98 H 150 V 102 H 147 V 105 H 143 V 102 H 140 V 98 H 143 Z"
+          fill="#FFFFFF" stroke="#132235" stroke-width="1.2" stroke-linejoin="round"/>
+    <!-- Happy curved eye -->
+    <path id="eye-happy" d="M 129 48 C 133 41 141 41 144 47" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+    <!-- Big joyful laugh mouth -->
+    <path id="mouth-laugh" d="M 131 61 C 140 61 149 57 155 51 C 155 64 145 72 135 69 C 130 68 129 63 131 61 Z"
+          fill="#132235" stroke="#132235" stroke-width="1.8" stroke-linejoin="round"/>
+    <path id="mouth-tongue" d="M 135 66 C 140 62 146 61 150 64 C 146 69 139 70 135 66 Z"
+          fill="#EF4444" stroke="#132235" stroke-width="1.2"/>
+    <!-- Splash droplets -->
+    <path id="splash-1" d="M 154 22 C 158 14 165 12 163 20 C 161 24 155 25 154 22 Z" fill="#38BDF8" stroke="#132235" stroke-width="1.5"/>
+    <path id="splash-2" d="M 163 31 C 171 27 177 29 172 35 C 168 38 162 35 163 31 Z" fill="#38BDF8" stroke="#132235" stroke-width="1.5"/>
+    <path id="splash-3" d="M 51 127 C 59 125 65 129 59 132 C 54 133 49 130 51 127 Z" fill="#38BDF8" stroke="#132235" stroke-width="1.4"/>
+    <path id="splash-4" d="M 133 125 C 141 121 147 124 142 129 C 138 132 132 129 133 125 Z" fill="#38BDF8" stroke="#132235" stroke-width="1.4"/>
+    
+  </g>
+</svg>

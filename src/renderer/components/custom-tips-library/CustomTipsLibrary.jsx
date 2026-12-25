@@ -811,8 +811,10 @@ class CustomTipsLibrary extends React.PureComponent {
                 <TutorialBuilderModal
                     customTutorials={customTutorials}
                     defaultDeviceId={this.props.deviceId}
+                    deviceLabel={this.props.deviceName}
                     editingTutorialId={editingTutorialId}
                     locale={locale}
+                    onlineTutorials={this.state.onlineTutorials}
                     projectTitle={this.props.projectTitle}
                     visible={builderOpen}
                     vm={this.props.vm}
@@ -826,6 +828,7 @@ class CustomTipsLibrary extends React.PureComponent {
 
 CustomTipsLibrary.propTypes = {
     deviceId: PropTypes.string,
+    deviceName: PropTypes.string,
     intl: intlShape.isRequired,
     locale: PropTypes.string.isRequired,
     onActivateDeck: PropTypes.func.isRequired,
@@ -841,7 +844,8 @@ const mapStateToProps = state => ({
     locale: state.locales.locale,
     vm: state.scratchGui.vm,
     projectTitle: state.scratchGui.projectTitle,
-    deviceId: state.scratchGui.device && state.scratchGui.device.deviceId
+    deviceId: state.scratchGui.device && state.scratchGui.device.deviceId,
+    deviceName: state.scratchGui.device && state.scratchGui.device.deviceName
 });
 
 const mapDispatchToProps = dispatch => ({

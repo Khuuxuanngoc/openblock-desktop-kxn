@@ -131,8 +131,9 @@ const readCustomTutorialDirectory = async tutorialDir => {
 
         const codeLanguage = normalizeCodeLanguage(step.codeLanguage);
         const code = typeof step.code === 'string' ? step.code : '';
+        const deckIds = normalizeTags(step.deckIds || step.nextTutorialIds);
 
-        runtimeSteps.push({
+        const runtimeStep = {
             title: stepTitle,
             description: stepDesc,
             image: stepImgDataUri || coverDataUri || '',
@@ -140,7 +141,11 @@ const readCustomTutorialDirectory = async tutorialDir => {
             codeLanguage,
             sampleProjectUrl: hasStepProj ? stepProjPath : '',
             sampleProjectName: hasStepProj ? path.basename(stepProjPath) : ''
-        });
+        };
+        if (deckIds.length > 0) {
+            runtimeStep.deckIds = deckIds;
+        }
+        runtimeSteps.push(runtimeStep);
 
         builderSteps.push({
             title: stepTitle,
@@ -149,7 +154,8 @@ const readCustomTutorialDirectory = async tutorialDir => {
             codeLanguage,
             imageDataUri: stepImgDataUri,
             imageRelPath: stepImgRef,
-            sampleProject: stepProjAttachment
+            sampleProject: stepProjAttachment,
+            deckIds
         });
     }
 

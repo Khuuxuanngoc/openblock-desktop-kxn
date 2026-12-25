@@ -174,8 +174,12 @@ const normalizeTutorialStep = (rawStep, baseUrl) => {
     const codeLanguage = typeof step.codeLanguage === 'string' ?
         step.codeLanguage :
         (typeof step.language === 'string' ? step.language : 'cpp');
+    const rawDeckIds = Array.isArray(step.deckIds) ?
+        step.deckIds :
+        (Array.isArray(step.nextTutorialIds) ? step.nextTutorialIds : []);
+    const deckIds = rawDeckIds.map(id => String(id || '').trim()).filter(Boolean);
 
-    return {
+    const out = {
         title,
         description,
         image,
@@ -183,6 +187,10 @@ const normalizeTutorialStep = (rawStep, baseUrl) => {
         codeLanguage,
         sampleProjectUrl
     };
+    if (deckIds.length > 0) {
+        out.deckIds = deckIds;
+    }
+    return out;
 };
 
 /**
@@ -472,7 +480,7 @@ const materializeArchiveTutorials = async (packageUrl, overrideMeta, registryUrl
                 `${cleanUrl}#${item.id}#step${sIdx + 1}`,
                 st.sampleProject
             );
-            steps.push({
+            const stepObj = {
                 title: st.title,
                 description: st.description,
                 image: st.imageDataUri || item.imageDataUri || '',
@@ -480,7 +488,11 @@ const materializeArchiveTutorials = async (packageUrl, overrideMeta, registryUrl
                 codeLanguage: st.codeLanguage || 'cpp',
                 sampleProjectUrl: persistedStep.url,
                 sampleProjectName: persistedStep.name
-            });
+            };
+            if (Array.isArray(st.deckIds) && st.deckIds.length > 0) {
+                stepObj.deckIds = st.deckIds;
+            }
+            steps.push(stepObj);
         }
 
         const firstStepImg = steps.find(s => Boolean(s.image));

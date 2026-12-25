@@ -198,6 +198,7 @@ const normalizeTutorialPayload = raw => {
             s.sampleProject,
             `step-${index + 1}.mkeb`
         );
+        const deckIds = normalizeTags(s.deckIds || s.nextTutorialIds);
         return {
             title: stepTitle,
             description: stepDesc,
@@ -205,7 +206,8 @@ const normalizeTutorialPayload = raw => {
             codeLanguage: normalizeCodeLanguage(s.codeLanguage),
             imageDataUri,
             imageRelPath,
-            sampleProject: stepProject
+            sampleProject: stepProject,
+            deckIds
         };
     });
 
@@ -220,7 +222,8 @@ const normalizeTutorialPayload = raw => {
             codeLanguage: 'cpp',
             imageDataUri: '',
             imageRelPath: '',
-            sampleProject: null
+            sampleProject: null,
+            deckIds: []
         });
     }
 
@@ -331,6 +334,9 @@ const serializeTutorialPackageAssets = tutorial => {
         }
         if (stepProjectRelPath) {
             outStep.sampleProject = stepProjectRelPath;
+        }
+        if (Array.isArray(step.deckIds) && step.deckIds.length > 0) {
+            outStep.deckIds = step.deckIds;
         }
         return outStep;
     });
@@ -477,7 +483,8 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
             codeLanguage: step.codeLanguage || 'cpp',
             imageDataUri: stepImgUri,
             imageRelPath: stepImgUri ? `images/step-${i + 1}.png` : '',
-            sampleProject: stepProj
+            sampleProject: stepProj,
+            deckIds: normalizeTags(step.deckIds || step.nextTutorialIds)
         });
     }
 

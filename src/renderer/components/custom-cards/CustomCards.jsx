@@ -184,11 +184,9 @@ class CustomCards extends React.Component {
         const stepDesc = isOnlineDeck ?
             pickLocalizedField(currentStep.description, locale) :
             '';
-        const stepImage = currentStep.deckIds ?
-            '' :
-            (currentStep.video && !isOnlineDeck ?
-                deck.img :
-                this.resolveStepImage(currentStep, deck));
+        const stepImage = currentStep.video && !isOnlineDeck ?
+            deck.img :
+            this.resolveStepImage(currentStep, deck);
         const stepCode = typeof currentStep.code === 'string' ? currentStep.code : '';
         const sampleProjectUrl = currentStep.sampleProjectUrl || deck.sampleProjectUrl || '';
         const isLoadingSample = this.state.sampleStatus.loadingTutorialId === (deck.id || activeDeckId);
@@ -276,77 +274,80 @@ class CustomCards extends React.Component {
                                     </div>
                                 ) : null}
 
-                                {currentStep.deckIds ? (
-                                    <div className={styles.previewsRow}>
-                                        {currentStep.deckIds.map(id => {
-                                            const subDeck = mergedContent[id];
-                                            if (!subDeck) {
-                                                return null;
-                                            }
-                                            return (
-                                                <div
-                                                    className={styles.previewCard}
-                                                    key={id}
-                                                    onClick={onActivateDeckFactory(id)}
+                                <React.Fragment>
+                                    {stepTitle ? (
+                                        <div className={styles.stepTitle}>
+                                            {stepTitle}
+                                        </div>
+                                    ) : null}
+
+                                    {stepDesc ? (
+                                        <div className={styles.stepDescription}>
+                                            {stepDesc}
+                                        </div>
+                                    ) : null}
+
+                                    {stepImage ? (
+                                        <div className={styles.stepImageContainer}>
+                                            <img
+                                                alt={typeof stepTitle === 'string' ? stepTitle : 'Tutorial step'}
+                                                className={styles.stepImage}
+                                                draggable={false}
+                                                key={stepImage}
+                                                src={stepImage}
+                                            />
+                                        </div>
+                                    ) : null}
+
+                                    {stepCode ? (
+                                        <div className={styles.codeBlockWrap}>
+                                            <div className={styles.codeBlockHeader}>
+                                                <span>{currentStep.codeLanguage || 'Code'}</span>
+                                                <button
+                                                    className={styles.copyCodeBtn}
+                                                    data-code={stepCode}
+                                                    type="button"
+                                                    onClick={this.handleCopyCurrentStepCode}
                                                 >
-                                                    <img
-                                                        alt={id}
-                                                        draggable={false}
-                                                        src={subDeck.img}
-                                                    />
-                                                    <div className={styles.previewCardTitle}>
-                                                        {subDeck.name}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                ) : (
-                                    <React.Fragment>
-                                        {stepTitle ? (
-                                            <div className={styles.stepTitle}>
-                                                {stepTitle}
+                                                    {this.state.copiedCode ? 'Copied!' : 'Copy'}
+                                                </button>
                                             </div>
-                                        ) : null}
+                                            <pre className={styles.codePre}>
+                                                <code>{stepCode}</code>
+                                            </pre>
+                                        </div>
+                                    ) : null}
 
-                                        {stepDesc ? (
-                                            <div className={styles.stepDescription}>
-                                                {stepDesc}
-                                            </div>
-                                        ) : null}
-
-                                        {stepImage ? (
-                                            <div className={styles.stepImageContainer}>
-                                                <img
-                                                    alt={typeof stepTitle === 'string' ? stepTitle : 'Tutorial step'}
-                                                    className={styles.stepImage}
-                                                    draggable={false}
-                                                    key={stepImage}
-                                                    src={stepImage}
-                                                />
-                                            </div>
-                                        ) : null}
-
-                                        {stepCode ? (
-                                            <div className={styles.codeBlockWrap}>
-                                                <div className={styles.codeBlockHeader}>
-                                                    <span>{currentStep.codeLanguage || 'Code'}</span>
-                                                    <button
-                                                        className={styles.copyCodeBtn}
-                                                        data-code={stepCode}
-                                                        type="button"
-                                                        onClick={this.handleCopyCurrentStepCode}
+                                    {Array.isArray(currentStep.deckIds) && currentStep.deckIds.length > 0 ? (
+                                        <div className={styles.previewsRow}>
+                                            {currentStep.deckIds.map(id => {
+                                                const subDeck = mergedContent[id];
+                                                if (!subDeck) {
+                                                    return null;
+                                                }
+                                                const subTitle = pickLocalizedField(subDeck.name, locale) || id;
+                                                return (
+                                                    <div
+                                                        className={styles.previewCard}
+                                                        key={id}
+                                                        onClick={onActivateDeckFactory(id)}
                                                     >
-                                                        {this.state.copiedCode ? 'Copied!' : 'Copy'}
-                                                    </button>
-                                                </div>
-                                                <pre className={styles.codePre}>
-                                                    <code>{stepCode}</code>
-                                                </pre>
-                                            </div>
-                                        ) : null}
-                                    </React.Fragment>
-                                )}
+                                                        {subDeck.img ? (
+                                                            <img
+                                                                alt={subTitle}
+                                                                draggable={false}
+                                                                src={subDeck.img}
+                                                            />
+                                                        ) : null}
+                                                        <div className={styles.previewCardTitle}>
+                                                            {subTitle}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    ) : null}
+                                </React.Fragment>
                             </div>
 
                             {expanded ? (

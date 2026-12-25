@@ -5,10 +5,12 @@ import PropTypes from 'prop-types';
 import React from 'react';
 import VM from 'openblock-vm';
 
+import {append4ByteHexSuffix} from '../../../common/hexId';
 import {sanitizeTutorialId} from '../../../common/tutorialPackage';
 import {createAddonSlotComponent} from '../../addonRuntime';
 import {captureWorkspaceVisual} from '../../blockExportUtils';
 import {arrayBufferToBase64, pickLocalizedField} from '../../onlineTutorialsRuntime';
+import BlockCapturePickerModal from './BlockCapturePickerModal.jsx';
 import styles from './TutorialBuilderModal.css';
 
 const DEVICE_OPTIONS = [
@@ -37,7 +39,8 @@ const createEmptyStep = index => ({
     code: '',
     codeLanguage: 'cpp',
     imageDataUri: '',
-    sampleProject: null
+    sampleProject: null,
+    deckIds: []
 });
 
 const createBlankDraft = (defaultDeviceId = '') => ({
@@ -107,9 +110,11 @@ class TutorialBuilderModal extends React.Component {
             'handleExportMket',
             'handleSaveAndApply',
             'handleMetadataChange',
+            'handleGenerateNewId',
             'handleLocalizedMetaChange',
             'handlePickCoverImage',
             'handleCaptureCoverBlocks',
+            'handleOpenCoverBlockPicker',
             'handleClearCoverImage',
             'handleUseOpenProjectDefault',
             'handleBrowseProjectDefault',
@@ -122,9 +127,14 @@ class TutorialBuilderModal extends React.Component {
             'handleDeleteStep',
             'handleStepLocalizedChange',
             'handleStepFieldChange',
+            'handleStepDeckIdsTextChange',
+            'handleToggleStepDeckId',
             'handlePickStepImage',
             'handleCaptureStepBlocks',
+            'handleOpenStepBlockPicker',
             'handleClearStepImage',
+            'handleBlockPickerApply',
+            'handleBlockPickerClose',
             'handleUseOpenProjectStep',
             'handleBrowseProjectStep',
             'handleClearStepProject',
@@ -139,10 +149,12 @@ class TutorialBuilderModal extends React.Component {
         const initLang = /^vi/i.test(props.locale || '') ? 'vi' : 'en';
         this.state = {
             draft: createBlankDraft(props.defaultDeviceId),
+            loadedTutorialId: props.editingTutorialId || '',
             idManuallyEdited: false,
             selectedStepIndex: 0,
             showInfo: true,
             showSavedDrawer: false,
+            blockPickerTarget: '',
             previewLang: initLang,
             busy: false,
             statusMessage: '',
@@ -198,7 +210,8 @@ class TutorialBuilderModal extends React.Component {
                 code: step.code || '',
                 codeLanguage: step.codeLanguage || 'cpp',
                 imageDataUri: step.imageDataUri || '',
-                sampleProject: step.sampleProject || null
+                sampleProject: step.sampleProject || null,
+                deckIds: Array.isArray(step.deckIds) ? step.deckIds : []
             }))
         };
     }
@@ -227,6 +240,7 @@ class TutorialBuilderModal extends React.Component {
                     steps: Array.isArray(t.steps) && t.steps.length > 0 ? t.steps : [createEmptyStep(0)]
                 },
                 idManuallyEdited: true,
+                loadedTutorialId: t.id || tutorialId,
                 selectedStepIndex: 0,
                 showInfo: false,
                 showSavedDrawer: false,
@@ -279,6 +293,7 @@ class TutorialBuilderModal extends React.Component {
     handleNewTutorial () {
         this.setState({
             draft: createBlankDraft(this.props.defaultDeviceId),
+            loadedTutorialId: '',
             idManuallyEdited: false,
             selectedStepIndex: 0,
             showInfo: true,
@@ -355,6 +370,7 @@ class TutorialBuilderModal extends React.Component {
             }
             this.setState(prev => ({
                 draft: Object.assign({}, prev.draft, {id: res.id}),
+                loadedTutorialId: res.id,
                 idManuallyEdited: true,
                 busy: false
             }));
@@ -378,6 +394,18 @@ class TutorialBuilderModal extends React.Component {
             draft: Object.assign({}, prev.draft, {[field]: value}),
             idManuallyEdited: field === 'id' ? true : prev.idManuallyEdited
         }));
+    }
+
+    handleGenerateNewId () {
+        this.setState(prev => {
+            const baseSlug = sanitizeTutorialId(prev.draft.id || prev.draft.name.en || prev.draft.name.vi);
+            const nextId = append4ByteHexSuffix(baseSlug, '-');
+            return {
+                draft: Object.assign({}, prev.draft, {id: nextId}),
+                idManuallyEdited: true
+            };
+        });
+        this.setStatus('Generated unique 4-byte hex timestamp Tutorial ID.', 'info');
     }
 
     handleLocalizedMetaChange (event) {
@@ -404,6 +432,8 @@ class TutorialBuilderModal extends React.Component {
                 draft: Object.assign({}, prev.draft, {imageDataUri: res.dataUri})
             }));
             this.setStatus('Updated cover image.', 'info');
+        } else if (res && res.error) {
+            this.setStatus(res.error, 'error');
         }
     }
 
@@ -415,6 +445,10 @@ class TutorialBuilderModal extends React.Component {
             }));
             this.setStatus('Captured workspace blocks as cover image.', 'success');
         }
+    }
+
+    handleOpenCoverBlockPicker () {
+        this.setState({blockPickerTarget: 'cover'});
     }
 
     handleClearCoverImage () {
@@ -588,6 +622,8 @@ class TutorialBuilderModal extends React.Component {
                 return {draft: Object.assign({}, prev.draft, {steps})};
             });
             this.setStatus('Updated step illustration image.', 'info');
+        } else if (res && res.error) {
+            this.setStatus(res.error, 'error');
         }
     }
 
@@ -602,6 +638,73 @@ class TutorialBuilderModal extends React.Component {
             });
             this.setStatus('Captured workspace blocks into current step.', 'success');
         }
+    }
+
+    handleOpenStepBlockPicker () {
+        this.setState({blockPickerTarget: 'step'});
+    }
+
+    handleBlockPickerClose () {
+        this.setState({blockPickerTarget: ''});
+    }
+
+    handleBlockPickerApply (pngDataUri) {
+        if (!pngDataUri) {
+            this.setState({blockPickerTarget: ''});
+            return;
+        }
+        if (this.state.blockPickerTarget === 'cover') {
+            this.setState(prev => ({
+                draft: Object.assign({}, prev.draft, {imageDataUri: pngDataUri}),
+                blockPickerTarget: ''
+            }));
+            this.setStatus('Applied selected workspace blocks as cover image.', 'success');
+            return;
+        }
+        this.setState(prev => {
+            const idx = prev.selectedStepIndex;
+            const steps = prev.draft.steps.slice();
+            steps[idx] = Object.assign({}, steps[idx], {imageDataUri: pngDataUri});
+            return {
+                draft: Object.assign({}, prev.draft, {steps}),
+                blockPickerTarget: ''
+            };
+        });
+        this.setStatus('Applied selected workspace blocks into current step.', 'success');
+    }
+
+    handleStepDeckIdsTextChange (event) {
+        const raw = event.currentTarget.value;
+        const deckIds = String(raw || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+        this.setState(prev => {
+            const idx = prev.selectedStepIndex;
+            const steps = prev.draft.steps.slice();
+            const current = steps[idx] || createEmptyStep(idx);
+            steps[idx] = Object.assign({}, current, {deckIds});
+            return {draft: Object.assign({}, prev.draft, {steps})};
+        });
+    }
+
+    handleToggleStepDeckId (event) {
+        const targetId = event.currentTarget.dataset.id;
+        if (!targetId) {
+            return;
+        }
+        this.setState(prev => {
+            const idx = prev.selectedStepIndex;
+            const steps = prev.draft.steps.slice();
+            const current = steps[idx] || createEmptyStep(idx);
+            const existing = Array.isArray(current.deckIds) ? current.deckIds : [];
+            const exists = existing.includes(targetId);
+            const nextDeckIds = exists ?
+                existing.filter(item => item !== targetId) :
+                existing.concat([targetId]);
+            steps[idx] = Object.assign({}, current, {deckIds: nextDeckIds});
+            return {draft: Object.assign({}, prev.draft, {steps})};
+        });
     }
 
     handleClearStepImage () {
@@ -705,6 +808,9 @@ class TutorialBuilderModal extends React.Component {
         }
         const res = await ipcRenderer.invoke('custom-tutorials:delete', id);
         if (res && res.ok) {
+            this.setState(prev => ({
+                loadedTutorialId: prev.loadedTutorialId === id ? '' : prev.loadedTutorialId
+            }));
             this.setStatus(`Deleted tutorial "${id}".`, 'info');
             if (typeof this.props.onSaved === 'function') {
                 await this.props.onSaved(res);
@@ -782,8 +888,14 @@ class TutorialBuilderModal extends React.Component {
     }
 
     renderInfoPanel () {
-        const {draft} = this.state;
-        const {projectTitle} = this.props;
+        const {draft, loadedTutorialId} = this.state;
+        const {customTutorials, onlineTutorials, editingTutorialId, projectTitle} = this.props;
+        const currentSlug = sanitizeTutorialId(draft.id);
+        const ownerId = loadedTutorialId || editingTutorialId || '';
+        const allKnown = (customTutorials || []).concat(onlineTutorials || []);
+        const hasIdCollision = Boolean(currentSlug) &&
+            currentSlug !== ownerId &&
+            allKnown.some(item => item && item.id === currentSlug);
         return (
             <div className={styles.infoPanel}>
                 <div className={styles.infoGrid}>
@@ -813,14 +925,29 @@ class TutorialBuilderModal extends React.Component {
                     </div>
                     <div className={styles.fieldGroup}>
                         <label className={styles.fieldLabel}>Tutorial ID (filename / slug)</label>
-                        <input
-                            className={styles.input}
-                            data-field="id"
-                            placeholder="mke-blink-led"
-                            type="text"
-                            value={draft.id || ''}
-                            onChange={this.handleMetadataChange}
-                        />
+                        <div className={styles.idInputRow}>
+                            <input
+                                className={styles.input}
+                                data-field="id"
+                                placeholder="mke-blink-led"
+                                type="text"
+                                value={draft.id || ''}
+                                onChange={this.handleMetadataChange}
+                            />
+                            <button
+                                className={classNames(styles.smallBtn, styles.smallBtnPrimary)}
+                                title="Append a 4-byte hex timestamp suffix to guarantee a unique ID"
+                                type="button"
+                                onClick={this.handleGenerateNewId}
+                            >
+                                New ID
+                            </button>
+                        </div>
+                        {hasIdCollision ? (
+                            <span className={styles.idWarnText}>
+                                ID &quot;{currentSlug}&quot; already exists — click New ID to avoid overwriting.
+                            </span>
+                        ) : null}
                     </div>
 
                     <div className={styles.fieldGroup}>
@@ -915,11 +1042,19 @@ class TutorialBuilderModal extends React.Component {
                             </button>
                             <button
                                 className={classNames(styles.smallBtn, styles.smallBtnPrimary)}
-                                title="Capture blocks from open workspace as cover image"
+                                title="Capture all blocks from open workspace as cover image"
                                 type="button"
                                 onClick={this.handleCaptureCoverBlocks}
                             >
-                                Capture Blocks
+                                Capture All
+                            </button>
+                            <button
+                                className={classNames(styles.smallBtn, styles.smallBtnPrimary)}
+                                title="Pick specific blocks from open workspace"
+                                type="button"
+                                onClick={this.handleOpenCoverBlockPicker}
+                            >
+                                Select Blocks...
                             </button>
                             {draft.imageDataUri ? (
                                 <button
@@ -994,15 +1129,25 @@ class TutorialBuilderModal extends React.Component {
             selectedStepIndex,
             showInfo,
             showSavedDrawer,
+            blockPickerTarget,
             previewLang,
             busy,
             statusMessage,
             statusType
         } = this.state;
-        const {customTutorials, locale} = this.props;
+        const {customTutorials, onlineTutorials, locale} = this.props;
         const steps = draft.steps && draft.steps.length > 0 ? draft.steps : [createEmptyStep(0)];
         const safeIndex = Math.max(0, Math.min(selectedStepIndex, steps.length - 1));
         const activeStep = steps[safeIndex] || createEmptyStep(safeIndex);
+
+        const availableLinkMap = new Map();
+        (customTutorials || []).concat(onlineTutorials || []).forEach(item => {
+            if (item && item.id && item.id !== draft.id && !availableLinkMap.has(item.id)) {
+                availableLinkMap.set(item.id, item);
+            }
+        });
+        const availableLinks = Array.from(availableLinkMap.values());
+        const activeDeckIds = Array.isArray(activeStep.deckIds) ? activeStep.deckIds : [];
 
         const previewTitle = pickLocalizedField(activeStep.title, previewLang) ||
             pickLocalizedField(draft.name, previewLang) ||
@@ -1135,6 +1280,9 @@ class TutorialBuilderModal extends React.Component {
                                                     {step.sampleProject ? (
                                                         <span className={styles.miniBadge}>.mkeb</span>
                                                     ) : null}
+                                                    {Array.isArray(step.deckIds) && step.deckIds.length > 0 ? (
+                                                        <span className={styles.miniBadge}>LINK</span>
+                                                    ) : null}
                                                 </div>
                                                 <div className={styles.pageControls}>
                                                     <button
@@ -1263,7 +1411,14 @@ class TutorialBuilderModal extends React.Component {
                                         type="button"
                                         onClick={this.handleCaptureStepBlocks}
                                     >
-                                        Capture Current Blocks
+                                        Capture All Blocks
+                                    </button>
+                                    <button
+                                        className={classNames(styles.smallBtn, styles.smallBtnPrimary)}
+                                        type="button"
+                                        onClick={this.handleOpenStepBlockPicker}
+                                    >
+                                        Select Blocks...
                                     </button>
                                     {activeStep.imageDataUri ? (
                                         <button
@@ -1352,6 +1507,45 @@ class TutorialBuilderModal extends React.Component {
                                     )}
                                 </div>
                             </div>
+
+                            <div className={styles.fieldGroup}>
+                                <label className={styles.fieldLabel}>
+                                    Next / Related Tutorials (deckIds &mdash; shown as clickable cards on this page)
+                                </label>
+                                <div className={styles.linkedBox}>
+                                    {availableLinks.length > 0 ? (
+                                        <div className={styles.linkedChipsGrid}>
+                                            {availableLinks.map(linkItem => {
+                                                const isPicked = activeDeckIds.includes(linkItem.id);
+                                                const linkTitle = pickLocalizedField(linkItem.name, locale) ||
+                                                    linkItem.id;
+                                                return (
+                                                    <button
+                                                        className={classNames(
+                                                            styles.linkedChip,
+                                                            isPicked ? styles.linkedChipSelected : null
+                                                        )}
+                                                        data-id={linkItem.id}
+                                                        key={linkItem.id}
+                                                        title={`${linkTitle} (${linkItem.id})`}
+                                                        type="button"
+                                                        onClick={this.handleToggleStepDeckId}
+                                                    >
+                                                        {isPicked ? '✓ ' : '+ '}{linkTitle}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    ) : null}
+                                    <input
+                                        className={styles.input}
+                                        placeholder="Linked tutorial IDs (comma-separated, e.g. lesson-2, motor-demo)"
+                                        type="text"
+                                        value={activeDeckIds.join(', ')}
+                                        onChange={this.handleStepDeckIdsTextChange}
+                                    />
+                                </div>
+                            </div>
                         </div>
 
                         <div className={styles.previewCol}>
@@ -1416,6 +1610,33 @@ class TutorialBuilderModal extends React.Component {
                                             <pre className={styles.liveCardCodePre}>{previewCode}</pre>
                                         </div>
                                     ) : null}
+                                    {activeDeckIds.length > 0 ? (
+                                        <div className={styles.liveLinksRow}>
+                                            {activeDeckIds.map(linkId => {
+                                                const linked = availableLinkMap.get(linkId);
+                                                const linkedLabel = linked ?
+                                                    (pickLocalizedField(linked.name, previewLang) || linkId) :
+                                                    linkId;
+                                                return (
+                                                    <div
+                                                        className={styles.liveLinkCard}
+                                                        key={linkId}
+                                                    >
+                                                        {linked && linked.img ? (
+                                                            <img
+                                                                alt={linkedLabel}
+                                                                className={styles.liveLinkThumb}
+                                                                src={linked.img}
+                                                            />
+                                                        ) : null}
+                                                        <span className={styles.liveLinkTitle}>
+                                                            {linkedLabel}
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    ) : null}
                                 </div>
                                 <div className={styles.liveCardNav}>
                                     <button
@@ -1450,6 +1671,13 @@ class TutorialBuilderModal extends React.Component {
                         </div>
                     </div>
                 </div>
+                <BlockCapturePickerModal
+                    deviceLabel={this.props.deviceLabel || this.props.defaultDeviceId}
+                    visible={Boolean(blockPickerTarget)}
+                    vm={this.props.vm}
+                    onApply={this.handleBlockPickerApply}
+                    onClose={this.handleBlockPickerClose}
+                />
             </div>
         );
     }
@@ -1460,10 +1688,14 @@ TutorialBuilderModal.propTypes = {
         id: PropTypes.string
     })),
     defaultDeviceId: PropTypes.string,
+    deviceLabel: PropTypes.string,
     editingTutorialId: PropTypes.string,
     locale: PropTypes.string,
     onClose: PropTypes.func.isRequired,
     onSaved: PropTypes.func,
+    onlineTutorials: PropTypes.arrayOf(PropTypes.shape({
+        id: PropTypes.string
+    })),
     projectTitle: PropTypes.string,
     visible: PropTypes.bool,
     vm: PropTypes.instanceOf(VM)
@@ -1472,8 +1704,10 @@ TutorialBuilderModal.propTypes = {
 TutorialBuilderModal.defaultProps = {
     customTutorials: [],
     defaultDeviceId: '',
+    deviceLabel: '',
     editingTutorialId: '',
     locale: 'en',
+    onlineTutorials: [],
     projectTitle: '',
     visible: false
 };

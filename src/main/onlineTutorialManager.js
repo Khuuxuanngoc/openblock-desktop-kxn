@@ -6,6 +6,10 @@ import path from 'path';
 import {URL, fileURLToPath, pathToFileURL} from 'url';
 
 import {
+    sanitizeAssetFileName,
+    unpackTutorialsFromArchiveBuffer
+} from '../common/tutorialPackage';
+import {
     DEFAULT_TUTORIALS_NAME,
     DEFAULT_TUTORIALS_REPO,
     STORE_SCHEMA_VERSION,
@@ -162,7 +166,7 @@ const normalizeTutorialStep = (rawStep, baseUrl) => {
     const image = (typeof rawImg === 'string' && rawImg.trim()) ?
         normalizeGitHubFileUrl(resolveUrlRelative(rawImg.trim(), baseUrl)) :
         '';
-    const rawProj = step.sampleProjectUrl || step.projectUrl || step.obUrl || step.sampleOb;
+    const rawProj = step.sampleProjectUrl || step.sampleProject || step.projectUrl || step.obUrl || step.sampleOb;
     const sampleProjectUrl = (typeof rawProj === 'string' && rawProj.trim()) ?
         normalizeGitHubFileUrl(resolveUrlRelative(rawProj.trim(), baseUrl)) :
         '';
@@ -207,9 +211,15 @@ const normalizeTutorialEntry = (rawItem, baseUrl, index = 0) => {
         normalizeGitHubFileUrl(resolveUrlRelative(rawImg.trim(), baseUrl)) :
         '';
 
-    const rawSampleUrl = rawItem.sampleProjectUrl || rawItem.projectUrl || rawItem.obUrl || rawItem.sampleOb;
+    const rawSampleUrl = rawItem.sampleProjectUrl || rawItem.sampleProject ||
+        rawItem.projectUrl || rawItem.obUrl || rawItem.sampleOb;
     const sampleProjectUrl = (typeof rawSampleUrl === 'string' && rawSampleUrl.trim()) ?
         normalizeGitHubFileUrl(resolveUrlRelative(rawSampleUrl.trim(), baseUrl)) :
+        '';
+
+    const rawPackageUrl = rawItem.package || rawItem.packageUrl || rawItem.mket || rawItem.archive;
+    const packageUrl = (typeof rawPackageUrl === 'string' && rawPackageUrl.trim()) ?
+        normalizeGitHubFileUrl(resolveUrlRelative(rawPackageUrl.trim(), baseUrl)) :
         '';
 
     const tags = Array.isArray(rawItem.tags) ?
@@ -241,6 +251,7 @@ const normalizeTutorialEntry = (rawItem, baseUrl, index = 0) => {
         deviceId,
         img,
         sampleProjectUrl,
+        packageUrl,
         steps,
         source: 'online',
         registryUrl: baseUrl
@@ -319,25 +330,41 @@ const readLocalImageDataUri = async targetPathOrUrl => {
 };
 
 /**
+ * Extract an optional `/tree/<branch>/<subpath>` directory path from a GitHub web URL.
+ * @param {string} targetInput - repository URL input.
+ * @returns {string} clean subpath or empty string.
+ */
+const parseGitHubTreeSubpath = targetInput => {
+    const match = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/tree\/[^/]+\/(.+)$/i.exec(
+        String(targetInput || '').trim()
+    );
+    return match ? match[1].replace(/^\/+|\/+$/g, '') : '';
+};
+
+/**
  * Build candidate raw URLs for a tutorial manifest (`owner/repo`, GitHub web URL, or raw URL).
  * @param {string} targetInput - repository shorthand or manifest URL.
  * @param {string} [defaultFile] - manifest filename when resolving repo roots.
- * @returns {Promise<{candidateUrls: Array.<string>, primaryUrl: string, repoInfo: ?object}>} resolved URLs.
+ * @returns {Promise<{candidateUrls: Array.<string>, primaryUrl: string, repoInfo: ?object, subpath: string}>}
+ * resolved URLs.
  */
 const resolveManifestCandidateUrls = async (targetInput, defaultFile = 'tutorials.json') => {
     const trimmed = String(targetInput || '').trim();
     const repoInfo = parseGitHubRepoUrl(trimmed);
+    const subpath = parseGitHubTreeSubpath(trimmed);
     if (repoInfo) {
         const branches = repoInfo.branch ?
             [repoInfo.branch] :
             await resolveGitHubCandidateBranches(repoInfo.owner, repoInfo.repo);
+        const targetPath = subpath ? `${subpath}/${defaultFile}` : defaultFile;
         const candidateUrls = branches.map(
-            branch => `https://raw.githubusercontent.com/${repoInfo.owner}/${repoInfo.repo}/${branch}/${defaultFile}`
+            branch => `https://raw.githubusercontent.com/${repoInfo.owner}/${repoInfo.repo}/${branch}/${targetPath}`
         );
         return {
             candidateUrls,
             primaryUrl: candidateUrls[0] || trimmed,
-            repoInfo
+            repoInfo,
+            subpath
         };
     }
 
@@ -358,15 +385,229 @@ const resolveManifestCandidateUrls = async (targetInput, defaultFile = 'tutorial
                 repo: rawParts.repo,
                 branch: rawParts.branch,
                 repoUrl: `https://github.com/${rawParts.owner}/${rawParts.repo}`
-            }
+            },
+            subpath: ''
         };
     }
 
     return {
         candidateUrls: [normalized],
         primaryUrl: normalized,
-        repoInfo: null
+        repoInfo: null,
+        subpath: ''
     };
+};
+
+/**
+ * Cache an embedded `.mkeb`/`.ob` sample project attachment onto disk for instant offline loading.
+ * @param {string} cacheKey - unique key scoping project path hash.
+ * @param {?object} projAttachment - `{fileName, base64}`.
+ * @returns {Promise<{url: string, name: string}>} local cached path or empty metadata.
+ */
+const persistEmbeddedSampleProject = async (cacheKey, projAttachment) => {
+    if (!projAttachment || !projAttachment.base64) {
+        return {url: '', name: ''};
+    }
+    const cacheDir = getTutorialProjectsCacheDir();
+    await fs.ensureDir(cacheDir);
+    const hash = crypto
+        .createHash('sha1')
+        .update(String(cacheKey))
+        .digest('hex')
+        .slice(0, 12);
+    const safeName = sanitizeAssetFileName(projAttachment.fileName, `${hash}.mkeb`);
+    const filePath = path.join(cacheDir, `${hash}-${safeName}`);
+    await fs.writeFile(filePath, Buffer.from(projAttachment.base64, 'base64'));
+    return {
+        url: filePath,
+        name: safeName
+    };
+};
+
+/**
+ * Download or read a `.mket` / `.zip` archive from a URL or `file://` path and hydrate its tutorials.
+ * @param {string} packageUrl - `.mket` or `.zip` URL or local `file://` path.
+ * @param {?object} overrideMeta - optional parent manifest fields (e.g. from `tutorials.json`).
+ * @param {string} registryUrl - parent registry URL.
+ * @param {object} [options] - `{timeoutMs}`.
+ * @returns {Promise<Array.<object>>} normalized tutorials ready for CustomTipsLibrary/CustomCards.
+ */
+const materializeArchiveTutorials = async (packageUrl, overrideMeta, registryUrl, options = {}) => {
+    const cleanUrl = String(packageUrl || '').trim();
+    if (!cleanUrl) {
+        return [];
+    }
+    let archiveBuffer = null;
+    if (/^https?:\/\//i.test(cleanUrl)) {
+        const res = await requestFreshBuffer(cleanUrl, {
+            timeoutMs: options.timeoutMs || 25000,
+            maxBytes: MAX_SAMPLE_PROJECT_BYTES,
+            preferGitHubApi: true,
+            fallbackGitHubApiOn404: true
+        });
+        if (res.statusCode < 200 || res.statusCode >= 300 || !res.buffer || res.buffer.length === 0) {
+            throw new Error(`HTTP ${res.statusCode} while fetching tutorial package ${cleanUrl}`);
+        }
+        archiveBuffer = res.buffer;
+    } else {
+        const fsPath = cleanUrl.startsWith('file://') ? fileURLToPath(cleanUrl) : path.resolve(cleanUrl);
+        if (!(await fs.pathExists(fsPath))) {
+            throw new Error(`Tutorial package not found: ${fsPath}`);
+        }
+        archiveBuffer = await fs.readFile(fsPath);
+    }
+
+    const unpackedList = await unpackTutorialsFromArchiveBuffer(archiveBuffer);
+    const results = [];
+    for (let i = 0; i < unpackedList.length; i++) {
+        const item = unpackedList[i];
+        const persistedDefault = await persistEmbeddedSampleProject(
+            `${cleanUrl}#${item.id}`,
+            item.sampleProject
+        );
+        const steps = [];
+        for (let sIdx = 0; sIdx < item.steps.length; sIdx++) {
+            const st = item.steps[sIdx];
+            const persistedStep = await persistEmbeddedSampleProject(
+                `${cleanUrl}#${item.id}#step${sIdx + 1}`,
+                st.sampleProject
+            );
+            steps.push({
+                title: st.title,
+                description: st.description,
+                image: st.imageDataUri || item.imageDataUri || '',
+                code: st.code || '',
+                codeLanguage: st.codeLanguage || 'cpp',
+                sampleProjectUrl: persistedStep.url,
+                sampleProjectName: persistedStep.name
+            });
+        }
+
+        const firstStepImg = steps.find(s => Boolean(s.image));
+        const meta = overrideMeta && typeof overrideMeta === 'object' ? overrideMeta : {};
+        const tags = (Array.isArray(meta.tags) && meta.tags.length > 0 && meta.tags[0] !== 'mke') ?
+            meta.tags :
+            item.tags;
+        results.push({
+            id: (meta.id && !/^tutorial-\d+$/.test(meta.id)) ? meta.id : item.id,
+            name: (meta.name && unwrapText(meta.name) && unwrapText(meta.name) !== meta.id) ?
+                meta.name :
+                item.name,
+            description: (meta.description && unwrapText(meta.description)) ?
+                meta.description :
+                item.description,
+            author: meta.author || item.author,
+            version: item.version || '1.0.0',
+            tags: tags && tags.length > 0 ? tags : ['mke', 'tutorial'],
+            deviceId: meta.deviceId || item.deviceId || '',
+            img: (meta.img && String(meta.img).startsWith('data:')) ?
+                meta.img :
+                (item.imageDataUri || (firstStepImg ? firstStepImg.image : '')),
+            sampleProjectUrl: persistedDefault.url || meta.sampleProjectUrl || '',
+            sampleProjectName: persistedDefault.name || '',
+            packageUrl: cleanUrl,
+            steps,
+            source: 'online',
+            isOnline: true,
+            registryUrl
+        });
+    }
+    return results;
+};
+
+/**
+ * List `.mket` / `.zip` package URLs directly inside a GitHub repo (or tree subfolder) when no `tutorials.json`
+ * is present.
+ * @param {object} repoInfo - parsed `{owner, repo, branch}`.
+ * @param {string} subpath - optional subfolder inside repository.
+ * @param {object} [options] - `{timeoutMs}`.
+ * @returns {Promise.<Array.<{name: string, downloadUrl: string}>>} discovered package URLs.
+ */
+const listGitHubMketPackages = async (repoInfo, subpath, options = {}) => {
+    const branches = repoInfo.branch ?
+        [repoInfo.branch] :
+        await resolveGitHubCandidateBranches(repoInfo.owner, repoInfo.repo);
+    const cleanSubpath = subpath ?
+        subpath
+            .split('/')
+            .map(seg => encodeURIComponent(seg))
+            .join('/') :
+        '';
+
+    for (let i = 0; i < branches.length; i++) {
+        const branch = branches[i];
+        const contentsApi = cleanSubpath ?
+            `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents/` +
+                `${cleanSubpath}?ref=${encodeURIComponent(branch)}` :
+            `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents` +
+                `?ref=${encodeURIComponent(branch)}`;
+        try {
+            const res = await requestFreshBuffer(contentsApi, {
+                timeoutMs: options.timeoutMs || 15000
+            });
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+                continue;
+            }
+            const listing = JSON.parse(res.buffer.toString('utf8'));
+            if (!Array.isArray(listing)) {
+                continue;
+            }
+            const files = listing
+                .filter(entry => entry && entry.type === 'file' && /\.(mket|zip)$/i.test(entry.name || ''))
+                .sort((a, b) => {
+                    const aMket = /\.mket$/i.test(a.name) ? 0 : 1;
+                    const bMket = /\.mket$/i.test(b.name) ? 0 : 1;
+                    if (aMket !== bMket) {
+                        return aMket - bMket;
+                    }
+                    return String(a.name).localeCompare(String(b.name));
+                })
+                .map(entry => ({
+                    name: entry.name,
+                    downloadUrl: entry.download_url ||
+                        `https://raw.githubusercontent.com/${repoInfo.owner}/${repoInfo.repo}/` +
+                            `${branch}/${entry.path}`
+                }));
+            if (files.length > 0) {
+                return files;
+            }
+        } catch (err) {
+            // Try next candidate branch.
+        }
+    }
+    return [];
+};
+
+/**
+ * Expand any `.mket` / `.zip` package entries referenced by `tutorials.json` before caching standalone assets.
+ * @param {Array.<object>} tutorials - parsed tutorial manifest list.
+ * @param {string} registryUrl - parent registry URL.
+ * @param {object} [options] - fetch options.
+ * @returns {Promise.<Array.<object>>} resolved tutorials list.
+ */
+const resolveTutorialPackages = async (tutorials, registryUrl, options = {}) => {
+    const resolved = [];
+    for (let i = 0; i < tutorials.length; i++) {
+        const item = tutorials[i];
+        if (item && item.packageUrl) {
+            try {
+                const unpacked = await materializeArchiveTutorials(
+                    item.packageUrl,
+                    item,
+                    registryUrl,
+                    options
+                );
+                if (unpacked.length > 0) {
+                    unpacked.forEach(u => resolved.push(u));
+                    continue;
+                }
+            } catch (err) {
+                // Keep manifest metadata if a single package fails to download.
+            }
+        }
+        resolved.push(item);
+    }
+    return resolved;
 };
 
 /**
@@ -518,7 +759,7 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
     const targetInput = (typeof registryUrl === 'string' && registryUrl.trim()) ?
         registryUrl.trim() :
         config.activeRegistryUrl;
-    const {candidateUrls, primaryUrl: normalizedUrl, repoInfo} =
+    const {candidateUrls, primaryUrl: normalizedUrl, repoInfo, subpath} =
         await resolveManifestCandidateUrls(targetInput, 'tutorials.json');
 
     let lastStatusCode = 0;
@@ -526,44 +767,95 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
     let resolvedUrl = normalizedUrl;
     let parsedCatalog = null;
 
-    for (const candidateUrl of candidateUrls) {
+    if (/\.(mket|zip)(\?.*)?$/i.test(normalizedUrl)) {
         try {
-            const response = await requestFreshBuffer(candidateUrl, {
-                timeoutMs: options.timeoutMs || 15000,
-                preferGitHubApi: true
-            });
-            lastStatusCode = response.statusCode;
-            if (response.statusCode >= 200 && response.statusCode < 300) {
-                resolvedUrl = response.finalUrl || candidateUrl;
-                parsedCatalog = parseTutorialsManifest(response.buffer, resolvedUrl);
-                break;
-            }
-            if (response.statusCode === 404) {
-                lastError = new Error(`HTTP 404 (${candidateUrl})`);
-            } else {
-                lastError = new Error(`HTTP ${response.statusCode} while fetching ${candidateUrl}`);
-            }
+            const directTutorials = await materializeArchiveTutorials(
+                normalizedUrl,
+                null,
+                normalizedUrl,
+                options
+            );
+            parsedCatalog = {
+                name: path.basename(normalizedUrl.split('?')[0]),
+                tutorials: directTutorials
+            };
+            resolvedUrl = normalizedUrl;
         } catch (err) {
             lastError = err;
         }
     }
 
+    if (!parsedCatalog) {
+        for (const candidateUrl of candidateUrls) {
+            try {
+                const response = await requestFreshBuffer(candidateUrl, {
+                    timeoutMs: options.timeoutMs || 15000,
+                    preferGitHubApi: true
+                });
+                lastStatusCode = response.statusCode;
+                if (response.statusCode >= 200 && response.statusCode < 300) {
+                    resolvedUrl = response.finalUrl || candidateUrl;
+                    parsedCatalog = parseTutorialsManifest(response.buffer, resolvedUrl);
+                    break;
+                }
+                if (response.statusCode === 404) {
+                    lastError = new Error(`HTTP 404 (${candidateUrl})`);
+                } else {
+                    lastError = new Error(`HTTP ${response.statusCode} while fetching ${candidateUrl}`);
+                }
+            } catch (err) {
+                lastError = err;
+            }
+        }
+    }
+
+    if (!parsedCatalog && repoInfo && lastStatusCode === 404) {
+        const discovered = await listGitHubMketPackages(repoInfo, subpath, options);
+        if (discovered.length > 0) {
+            const aggregated = [];
+            for (let i = 0; i < discovered.length; i++) {
+                try {
+                    const unpacked = await materializeArchiveTutorials(
+                        discovered[i].downloadUrl,
+                        null,
+                        targetInput,
+                        options
+                    );
+                    unpacked.forEach(item => aggregated.push(item));
+                } catch (err) {
+                    // Skip broken package so remaining valid .mket files still load.
+                }
+            }
+            if (aggregated.length > 0) {
+                parsedCatalog = {
+                    name: `${repoInfo.owner}/${repoInfo.repo}${subpath ? `/${subpath}` : ''}`,
+                    registryUrlOverride: repoInfo.repoUrl || normalizedUrl,
+                    tutorials: aggregated
+                };
+            }
+        }
+    }
+
     if (parsedCatalog) {
-        const cachedTutorials = await cacheTutorialAssets(parsedCatalog.tutorials);
-        if (config.registries.every(r => r.url !== normalizedUrl && r.url !== resolvedUrl)) {
+        const finalRegistryUrl = parsedCatalog.registryUrlOverride || resolvedUrl;
+        const expandedTutorials = await resolveTutorialPackages(parsedCatalog.tutorials, finalRegistryUrl, options);
+        const cachedTutorials = await cacheTutorialAssets(expandedTutorials);
+        if (config.registries.every(
+            r => r.url !== normalizedUrl && r.url !== finalRegistryUrl && r.url !== targetInput
+        )) {
             config.registries.push({
-                name: parsedCatalog.name || (repoInfo ? `${repoInfo.owner}/${repoInfo.repo}` : resolvedUrl),
-                url: resolvedUrl,
-                isDefault: resolvedUrl === DEFAULT_TUTORIALS_URL
+                name: parsedCatalog.name || (repoInfo ? `${repoInfo.owner}/${repoInfo.repo}` : finalRegistryUrl),
+                url: finalRegistryUrl,
+                isDefault: finalRegistryUrl === DEFAULT_TUTORIALS_URL
             });
         }
-        config.activeRegistryUrl = resolvedUrl;
+        config.activeRegistryUrl = finalRegistryUrl;
         config.cachedCatalogs = buildUpdatedCatalogCache(
             storage,
             STORE_KEY,
-            [targetInput, normalizedUrl, resolvedUrl],
+            [targetInput, normalizedUrl, finalRegistryUrl],
             {
-                registryUrl: resolvedUrl,
+                registryUrl: finalRegistryUrl,
                 registryName: parsedCatalog.name,
                 items: cachedTutorials
             }
@@ -572,7 +864,7 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
 
         return {
             ok: true,
-            registryUrl: resolvedUrl,
+            registryUrl: finalRegistryUrl,
             registryName: parsedCatalog.name,
             tutorials: cachedTutorials,
             config,
@@ -766,7 +1058,8 @@ const importLocalTutorialsManifest = async manifestFilePath => {
     const rawBuffer = await fs.readFile(absPath);
     const fileUrl = pathToFileURL(absPath).toString();
     const parsedCatalog = parseTutorialsManifest(rawBuffer, fileUrl);
-    const resolvedTutorials = await cacheTutorialAssets(parsedCatalog.tutorials);
+    const expandedTutorials = await resolveTutorialPackages(parsedCatalog.tutorials, absPath);
+    const resolvedTutorials = await cacheTutorialAssets(expandedTutorials);
     return {
         ok: true,
         localImport: true,

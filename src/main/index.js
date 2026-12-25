@@ -53,6 +53,16 @@ import {
     removeRegistryUrl
 } from './onlineExtensionManager';
 import {
+    deleteCustomTutorial,
+    exportCustomTutorialToArchive,
+    getCustomTutorialSources,
+    getCustomTutorialsDir,
+    importCustomTutorialFromArchive,
+    listCustomTutorials,
+    readProjectFileAttachment,
+    saveCustomTutorial
+} from './customTutorialsStore';
+import {
     addOrActivateTutorialRegistry,
     fetchOnlineTutorialsRegistry,
     getOnlineTutorialConfig,
@@ -1447,6 +1457,141 @@ ipcMain.handle('online-tutorials:import-local', async () => {
             error: err.message,
             tutorials: []
         };
+    }
+});
+
+ipcMain.handle('custom-tutorials:list', async () => {
+    try {
+        const tutorials = await listCustomTutorials();
+        return {
+            ok: true,
+            tutorials,
+            directory: getCustomTutorialsDir()
+        };
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            tutorials: []
+        };
+    }
+});
+
+ipcMain.handle('custom-tutorials:get-sources', async (event, tutorialId) => {
+    try {
+        const tutorial = await getCustomTutorialSources(tutorialId);
+        return {ok: true, tutorial};
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:save', async (event, payload) => {
+    try {
+        return await saveCustomTutorial(payload);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:delete', async (event, tutorialId) => {
+    try {
+        return await deleteCustomTutorial(tutorialId);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:import-archive', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: 'Import MKEBlock Tutorial (.mket / .zip)',
+            filters: [
+                {name: 'MKEBlock Tutorial (*.mket, *.zip)', extensions: ['mket', 'zip']},
+                {name: 'All Files', extensions: ['*']}
+            ],
+            properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        return await importCustomTutorialFromArchive(picked.filePaths[0]);
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            tutorials: []
+        };
+    }
+});
+
+ipcMain.handle('custom-tutorials:export-archive', async (event, payload) => {
+    try {
+        const opts = payload || {};
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const safeName = String(opts.id || 'tutorial').replace(/[^a-zA-Z0-9._-]+/g, '-') || 'tutorial';
+        const picked = await dialog.showSaveDialog(parentWindow, {
+            title: 'Export Tutorial Package (.mket / .zip)',
+            defaultPath: `${safeName}.mket`,
+            filters: [
+                {name: 'MKEBlock Tutorial (.mket)', extensions: ['mket']},
+                {name: 'ZIP Archive (.zip)', extensions: ['zip']}
+            ]
+        });
+        if (picked.canceled || !picked.filePath) {
+            return {ok: false, canceled: true};
+        }
+        return await exportCustomTutorialToArchive(opts, picked.filePath);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:pick-image', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: 'Select Tutorial Image',
+            filters: [{name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']}],
+            properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        const dataUri = await imageFileToDataUri(picked.filePaths[0]);
+        return {
+            ok: true,
+            filePath: picked.filePaths[0],
+            dataUri
+        };
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:pick-project', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: 'Select Sample Project (.mkeb / .ob / .sb3)',
+            filters: [
+                {name: 'MKEBlock Projects (*.mkeb, *.ob, *.sb3)', extensions: ['mkeb', 'ob', 'sb3']},
+                {name: 'All Files', extensions: ['*']}
+            ],
+            properties: ['openFile']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        const project = await readProjectFileAttachment(picked.filePaths[0]);
+        return {
+            ok: true,
+            filePath: picked.filePaths[0],
+            project
+        };
+    } catch (err) {
+        return {ok: false, error: err.message};
     }
 });
 

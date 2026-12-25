@@ -62,6 +62,7 @@ const ADDON_SLOT_NAMES = [
     'ArduinoCoreModal',
     'UpdateModal',
     'TipsLibrary',
+    'TutorialBuilderModal',
     'Cards',
     'BlockExportModal',
     'HardwareHeader',

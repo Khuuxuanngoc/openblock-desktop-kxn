@@ -19,12 +19,15 @@ import {createAddonSlotComponent} from '../../addonRuntime';
 import {
     loadSampleProjectIntoVm,
     pickLocalizedField,
+    registerCustomTutorials,
     registerOnlineTutorials,
     subscribeSampleProjectStatus
 } from '../../onlineTutorialsRuntime';
+import TutorialBuilderModal from './TutorialBuilderModal.jsx';
 import styles from './CustomTipsLibrary.css';
 
 const FILTER_ALL = 'all';
+const FILTER_CUSTOM = 'custom';
 const FILTER_ONLINE = 'online';
 const FILTER_SCRATCH = 'scratch';
 
@@ -40,6 +43,11 @@ class CustomTipsLibrary extends React.PureComponent {
             'handleToggleRepoInput',
             'handleToggleGuide',
             'handleImportLocal',
+            'handleImportArchive',
+            'handleOpenBuilder',
+            'handleEditCustomCardClick',
+            'handleCloseBuilder',
+            'handleBuilderSaved',
             'handleToggleTemplate',
             'handleCopyTemplate',
             'handleOpenDeck',
@@ -52,6 +60,9 @@ class CustomTipsLibrary extends React.PureComponent {
         this.state = {
             loading: false,
             onlineTutorials: [],
+            customTutorials: [],
+            builderOpen: false,
+            editingTutorialId: '',
             activeRegistryUrl: '',
             repoInput: 'Khuuxuanngoc/myBlockTutorial',
             showRepoInput: false,
@@ -76,6 +87,7 @@ class CustomTipsLibrary extends React.PureComponent {
         this._unsubscribeSample = subscribeSampleProjectStatus(sampleStatus => {
             this.setState({sampleStatus});
         });
+        this.loadCustomTutorials();
         if (this.props.visible) {
             this.loadTutorials(null);
         }
@@ -83,6 +95,7 @@ class CustomTipsLibrary extends React.PureComponent {
 
     componentDidUpdate (prevProps) {
         if (!prevProps.visible && this.props.visible) {
+            this.loadCustomTutorials();
             this.loadTutorials(null);
         }
     }
@@ -90,6 +103,17 @@ class CustomTipsLibrary extends React.PureComponent {
     componentWillUnmount () {
         if (this._unsubscribeSample) {
             this._unsubscribeSample();
+        }
+    }
+
+    async loadCustomTutorials () {
+        try {
+            const res = await ipcRenderer.invoke('custom-tutorials:list');
+            const customList = Array.isArray(res && res.tutorials) ? res.tutorials : [];
+            registerCustomTutorials(customList);
+            this.setState({customTutorials: customList});
+        } catch (err) {
+            // Keep existing custom tutorials if listing fails.
         }
     }
 
@@ -227,6 +251,66 @@ class CustomTipsLibrary extends React.PureComponent {
         }
     }
 
+    async handleImportArchive () {
+        this.setState({loading: true, error: ''});
+        try {
+            const res = await ipcRenderer.invoke('custom-tutorials:import-archive');
+            if (!res || res.canceled) {
+                this.setState({loading: false});
+                return;
+            }
+            if (res.ok) {
+                await this.loadCustomTutorials();
+                this.setState({
+                    loading: false,
+                    filter: FILTER_CUSTOM,
+                    error: ''
+                });
+            } else {
+                this.setState({
+                    loading: false,
+                    error: res.error || 'Failed to import .mket / .zip archive.'
+                });
+            }
+        } catch (err) {
+            this.setState({
+                loading: false,
+                error: err.message || 'Unable to import tutorial package.'
+            });
+        }
+    }
+
+    handleOpenBuilder () {
+        this.setState({
+            builderOpen: true,
+            editingTutorialId: ''
+        });
+    }
+
+    handleEditCustomCardClick (e) {
+        if (e && typeof e.stopPropagation === 'function') {
+            e.stopPropagation();
+        }
+        const id = e && e.currentTarget ? e.currentTarget.getAttribute('data-id') : '';
+        if (id) {
+            this.setState({
+                builderOpen: true,
+                editingTutorialId: id
+            });
+        }
+    }
+
+    handleCloseBuilder () {
+        this.setState({
+            builderOpen: false,
+            editingTutorialId: ''
+        });
+    }
+
+    async handleBuilderSaved () {
+        await this.loadCustomTutorials();
+    }
+
     handleToggleTemplate () {
         this.setState(prev => ({showTemplate: !prev.showTemplate}));
     }
@@ -327,6 +411,11 @@ class CustomTipsLibrary extends React.PureComponent {
 
     getCombinedItems () {
         const locale = this.props.locale;
+        const customItems = this.state.customTutorials.map(t => Object.assign({}, t, {
+            searchLabel: `${pickLocalizedField(t.name, locale)} ${pickLocalizedField(t.description, locale)}`,
+            source: FILTER_CUSTOM,
+            isCustom: true
+        }));
         const onlineItems = this.state.onlineTutorials.map(t => Object.assign({}, t, {
             searchLabel: `${pickLocalizedField(t.name, locale)} ${pickLocalizedField(t.description, locale)}`,
             source: FILTER_ONLINE
@@ -334,12 +423,14 @@ class CustomTipsLibrary extends React.PureComponent {
         const scratchItems = this.buildScratchItems();
 
         let items;
-        if (this.state.filter === FILTER_ONLINE) {
+        if (this.state.filter === FILTER_CUSTOM) {
+            items = customItems;
+        } else if (this.state.filter === FILTER_ONLINE) {
             items = onlineItems;
         } else if (this.state.filter === FILTER_SCRATCH) {
             items = scratchItems;
         } else {
-            items = onlineItems.concat(scratchItems);
+            items = customItems.concat(onlineItems, scratchItems);
         }
 
         const q = String(this.state.searchQuery || '')
@@ -364,7 +455,9 @@ class CustomTipsLibrary extends React.PureComponent {
         const locale = this.props.locale;
         const items = this.getCombinedItems();
         const scratchCount = this.buildScratchItems().length;
-        const allCount = this.state.onlineTutorials.length + scratchCount;
+        const allCount = this.state.customTutorials.length +
+            this.state.onlineTutorials.length +
+            scratchCount;
         const {
             loading,
             showRepoInput,
@@ -375,7 +468,10 @@ class CustomTipsLibrary extends React.PureComponent {
             notInitialized,
             sampleManifest,
             error,
-            sampleStatus
+            sampleStatus,
+            builderOpen,
+            editingTutorialId,
+            customTutorials
         } = this.state;
 
         return (
@@ -412,6 +508,14 @@ class CustomTipsLibrary extends React.PureComponent {
                             </button>
                             <button
                                 className={styles.headerButton}
+                                disabled={loading}
+                                type="button"
+                                onClick={this.handleImportArchive}
+                            >
+                                Import (.mket / .zip)
+                            </button>
+                            <button
+                                className={styles.headerButton}
                                 type="button"
                                 onClick={this.handleToggleRepoInput}
                             >
@@ -424,6 +528,13 @@ class CustomTipsLibrary extends React.PureComponent {
                                 onClick={this.handleRefresh}
                             >
                                 {loading ? 'Refreshing...' : 'Refresh'}
+                            </button>
+                            <button
+                                className={styles.createButton}
+                                type="button"
+                                onClick={this.handleOpenBuilder}
+                            >
+                                + Create Tutorial
                             </button>
                             <button
                                 aria-label="Close"
@@ -456,6 +567,17 @@ class CustomTipsLibrary extends React.PureComponent {
                                     onClick={this.handleFilterClick}
                                 >
                                     All ({allCount})
+                                </button>
+                                <button
+                                    className={classNames(
+                                        styles.filterPill,
+                                        this.state.filter === FILTER_CUSTOM ? styles.filterPillActive : null
+                                    )}
+                                    data-filter={FILTER_CUSTOM}
+                                    type="button"
+                                    onClick={this.handleFilterClick}
+                                >
+                                    My Tutorials ({customTutorials.length})
                                 </button>
                                 <button
                                     className={classNames(
@@ -508,34 +630,30 @@ class CustomTipsLibrary extends React.PureComponent {
                     {showGuide ? (
                         <div className={classNames(styles.noticeBanner, styles.noticeInfo)}>
                             <div>
-                                <strong>Hướng dẫn Giáo viên / Cộng đồng tạo &amp; chia sẻ Tutorial:</strong>
+                                <strong>Hướng dẫn Giáo viên / Cộng đồng tạo &amp; chia sẻ Tutorial (.mket):</strong>
                             </div>
                             <div>
-                                1. Tạo thư mục gồm <code>tutorials.json</code>, thư mục <code>images/</code>{' '}
-                                (ảnh chụp khối bằng nút Camera -&gt; PNG/SVG) và thư mục <code>projects/*.ob</code>{' '}
-                                (File -&gt; Save to your computer).
+                                1. Bấm <strong>+ Create Tutorial</strong> để mở trình tạo trực quan: thêm từng
+                                trang hướng dẫn, chụp trực tiếp khối lệnh đang mở, viết code mẫu và gắn dự án{' '}
+                                <code>.mkeb</code> từ workspace hoặc file có sẵn.
                             </div>
                             <div>
-                                2. Bấm <strong>Test Local (.json)</strong> ở góc trên để chạy thử ngay từ máy
-                                tính trước khi đăng lên mạng.
+                                2. Bấm <strong>Export .mket</strong> để xuất thành 1 file đóng gói duy nhất{' '}
+                                <code>ten-bai-hoc.mket</code> (chứa sẵn <code>tutorial.json</code>, ảnh và{' '}
+                                <code>.mkeb</code>) gửi cho học sinh hoặc đẩy lên GitHub.
                             </div>
                             <div>
-                                3. <strong>Chia sẻ cho lớp học:</strong> Push lên một GitHub repo public bất kỳ
-                                (VD: <code>ten-giao-vien/bai-hoc-mke</code>). Học sinh chỉ cần mở{' '}
-                                <strong>Repo URL</strong> và dán <code>ten-giao-vien/bai-hoc-mke</code> là dùng được.
-                            </div>
-                            <div>
-                                4. <strong>Đóng góp cho cộng đồng:</strong> Fork{' '}
-                                <code>Khuuxuanngoc/myBlockTutorial</code>, thêm bài vào <code>tutorials.json</code>{' '}
-                                rồi tạo <strong>Pull Request</strong> để bài hiển thị mặc định cho mọi người dùng
-                                MKEBlock.
+                                3. <strong>Chia sẻ nhiều bài qua GitHub Repo:</strong> Học sinh chỉ cần mở{' '}
+                                <strong>Repo URL</strong> và dán <code>ten-giao-vien/bai-hoc-mke</code> — app
+                                hỗ trợ cả repo có nhiều file <code>.mket</code> trực tiếp lẫn repo dùng{' '}
+                                <code>tutorials.json</code> trỏ tới các file <code>.mket</code>!
                             </div>
                         </div>
                     ) : null}
 
                     {offlineFallback ? (
                         <div className={classNames(styles.noticeBanner, styles.noticeInfo)}>
-                            Offline mode: displaying cached tutorials &amp; offline `.ob` samples.
+                            Offline mode: displaying cached tutorials &amp; offline `.mkeb` samples.
                         </div>
                     ) : null}
 
@@ -543,8 +661,8 @@ class CustomTipsLibrary extends React.PureComponent {
                         <div className={classNames(styles.noticeBanner, styles.noticeWarn)}>
                             <div>
                                 Repository <strong>Khuuxuanngoc/myBlockTutorial</strong> does not have{' '}
-                                <code>tutorials.json</code> yet. Push <code>tutorials.json</code> to your repo
-                                and click Refresh to load tutorials and 1-click <code>.ob</code> samples.
+                                <code>tutorials.json</code> or <code>.mket</code> packages yet. Push{' '}
+                                <code>.mket</code> files or <code>tutorials.json</code> and click Refresh.
                             </div>
                             <div className={styles.toolbarRow}>
                                 <button
@@ -578,7 +696,7 @@ class CustomTipsLibrary extends React.PureComponent {
 
                     {sampleStatus.error ? (
                         <div className={classNames(styles.noticeBanner, styles.noticeError)}>
-                            Sample `.ob` error: {sampleStatus.error}
+                            Sample project error: {sampleStatus.error}
                         </div>
                     ) : null}
 
@@ -590,11 +708,13 @@ class CustomTipsLibrary extends React.PureComponent {
                         ) : (
                             <div className={styles.grid}>
                                 {items.map(item => {
+                                    const isCustom = item.source === FILTER_CUSTOM || Boolean(item.isCustom);
                                     const isOnline = item.source === FILTER_ONLINE;
-                                    const titleText = isOnline ?
+                                    const isLocalized = isCustom || isOnline;
+                                    const titleText = isLocalized ?
                                         pickLocalizedField(item.name, locale) :
                                         item.name;
-                                    const descText = isOnline ?
+                                    const descText = isLocalized ?
                                         pickLocalizedField(item.description, locale) :
                                         '';
                                     const hasSample = Boolean(
@@ -602,12 +722,18 @@ class CustomTipsLibrary extends React.PureComponent {
                                         (Array.isArray(item.steps) && item.steps.some(s => s.sampleProjectUrl))
                                     );
                                     const isSampleLoading = sampleStatus.loadingTutorialId === item.id;
+                                    let sourceLabel = 'Scratch';
+                                    if (isCustom) {
+                                        sourceLabel = 'My Tutorial';
+                                    } else if (isOnline) {
+                                        sourceLabel = 'MakerEDU';
+                                    }
 
                                     return (
                                         <div
                                             className={styles.card}
                                             data-id={item.id}
-                                            key={item.id}
+                                            key={`${item.source}-${item.id}`}
                                             onClick={this.handleCardClick}
                                         >
                                             <div className={styles.cardImageWrap}>
@@ -621,7 +747,7 @@ class CustomTipsLibrary extends React.PureComponent {
                                                     <span className={styles.cardPlaceholder}>MKE</span>
                                                 )}
                                                 <span className={styles.sourceTag}>
-                                                    {isOnline ? 'MakerEDU' : 'Scratch'}
+                                                    {sourceLabel}
                                                 </span>
                                                 <span className={styles.stepsTag}>
                                                     {item.steps.length} steps
@@ -660,7 +786,17 @@ class CustomTipsLibrary extends React.PureComponent {
                                                             type="button"
                                                             onClick={this.handleLoadSampleClick}
                                                         >
-                                                            {isSampleLoading ? 'Loading...' : 'Load .ob'}
+                                                            {isSampleLoading ? 'Loading...' : 'Load .mkeb'}
+                                                        </button>
+                                                    ) : null}
+                                                    {isCustom ? (
+                                                        <button
+                                                            className={styles.editCardBtn}
+                                                            data-id={item.id}
+                                                            type="button"
+                                                            onClick={this.handleEditCustomCardClick}
+                                                        >
+                                                            Edit
                                                         </button>
                                                     ) : null}
                                                 </div>
@@ -672,17 +808,30 @@ class CustomTipsLibrary extends React.PureComponent {
                         )}
                     </div>
                 </div>
+                <TutorialBuilderModal
+                    customTutorials={customTutorials}
+                    defaultDeviceId={this.props.deviceId}
+                    editingTutorialId={editingTutorialId}
+                    locale={locale}
+                    projectTitle={this.props.projectTitle}
+                    visible={builderOpen}
+                    vm={this.props.vm}
+                    onClose={this.handleCloseBuilder}
+                    onSaved={this.handleBuilderSaved}
+                />
             </div>
         );
     }
 }
 
 CustomTipsLibrary.propTypes = {
+    deviceId: PropTypes.string,
     intl: intlShape.isRequired,
     locale: PropTypes.string.isRequired,
     onActivateDeck: PropTypes.func.isRequired,
     onRequestClose: PropTypes.func,
     onSetProjectTitle: PropTypes.func.isRequired,
+    projectTitle: PropTypes.string,
     visible: PropTypes.bool,
     vm: PropTypes.instanceOf(VM)
 };
@@ -690,7 +839,9 @@ CustomTipsLibrary.propTypes = {
 const mapStateToProps = state => ({
     visible: state.scratchGui.modals.tipsLibrary,
     locale: state.locales.locale,
-    vm: state.scratchGui.vm
+    vm: state.scratchGui.vm,
+    projectTitle: state.scratchGui.projectTitle,
+    deviceId: state.scratchGui.device && state.scratchGui.device.deviceId
 });
 
 const mapDispatchToProps = dispatch => ({

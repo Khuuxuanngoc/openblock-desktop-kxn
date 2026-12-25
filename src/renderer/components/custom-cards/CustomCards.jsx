@@ -129,7 +129,7 @@ class CustomCards extends React.Component {
             this.setState({
                 loadedNotice: res.fromCache ?
                     'Loaded sample project from offline cache!' :
-                    'Loaded sample .ob project into workspace!'
+                    'Loaded sample .mkeb project into workspace!'
             });
         }
     }
@@ -138,7 +138,7 @@ class CustomCards extends React.Component {
         if (!stepData || !stepData.image) {
             return '';
         }
-        if (deck && deck.source === 'online') {
+        if (deck && (deck.source === 'online' || deck.source === 'custom' || deck.isCustom)) {
             return stepData.image;
         }
         return translateImage(stepData.image, this.props.locale);
@@ -174,7 +174,7 @@ class CustomCards extends React.Component {
 
         const safeIndex = Math.max(0, Math.min(step, deck.steps.length - 1));
         const currentStep = deck.steps[safeIndex];
-        const isOnlineDeck = deck.source === 'online';
+        const isOnlineDeck = deck.source === 'online' || deck.source === 'custom' || Boolean(deck.isCustom);
         const deckTitle = isOnlineDeck ?
             pickLocalizedField(deck.name, locale) :
             deck.name;
@@ -236,7 +236,7 @@ class CustomCards extends React.Component {
                                             type="button"
                                             onClick={this.handleLoadCurrentSample}
                                         >
-                                            {isLoadingSample ? 'Loading...' : 'Load Sample (.ob)'}
+                                            {isLoadingSample ? 'Loading...' : 'Load Sample (.mkeb)'}
                                         </button>
                                     ) : null}
                                     <button

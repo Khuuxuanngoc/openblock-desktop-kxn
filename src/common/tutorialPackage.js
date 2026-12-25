@@ -1,0 +1,575 @@
+import JSZip from 'jszip';
+import path from 'path';
+
+const MIME_BY_EXT = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml'
+};
+
+const EXT_BY_MIME = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/gif': '.gif',
+    'image/webp': '.webp',
+    'image/svg+xml': '.svg'
+};
+
+const ALLOWED_CODE_LANGUAGES = new Set(['cpp', 'python', 'javascript', 'text']);
+
+/**
+ * Sanitize an identifier for tutorial folders and JSON IDs.
+ * @param {string} rawId - raw ID or title input.
+ * @returns {string} safe filesystem and registry identifier.
+ */
+const sanitizeTutorialId = rawId => {
+    const cleaned = String(rawId || '')
+        .trim()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 64);
+    return cleaned || 'custom-tutorial';
+};
+
+/**
+ * Sanitize a file name for embedded projects or images inside a `.mket` archive.
+ * @param {string} rawName - original filename.
+ * @param {string} fallback - fallback name when empty.
+ * @returns {string} safe single-segment filename.
+ */
+const sanitizeAssetFileName = (rawName, fallback) => {
+    const base = path.posix.basename(String(rawName || '').replace(/\\/g, '/'));
+    const cleaned = base.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+    return cleaned || fallback;
+};
+
+/**
+ * Normalize a bilingual field (`string` or `{vi, en}`) into `{vi, en}`.
+ * @param {string|object} value - localized text value.
+ * @param {string} [fallback] - default value if empty.
+ * @returns {{vi: string, en: string}} normalized object.
+ */
+const normalizeBilingualText = (value, fallback = '') => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const vi = typeof value.vi === 'string' ? value.vi.trim() : '';
+        const en = typeof value.en === 'string' ? value.en.trim() : '';
+        return {
+            vi: vi || en || fallback,
+            en: en || vi || fallback
+        };
+    }
+    const text = typeof value === 'string' ? value.trim() : String(value || '').trim();
+    return {
+        vi: text || fallback,
+        en: text || fallback
+    };
+};
+
+/**
+ * Normalize tags list from array or comma-separated string.
+ * @param {Array|string} rawTags - tags input.
+ * @returns {Array.<string>} unique non-empty tag strings.
+ */
+const normalizeTags = rawTags => {
+    const arr = Array.isArray(rawTags) ?
+        rawTags :
+        String(rawTags || '').split(',');
+    const seen = new Set();
+    const out = [];
+    arr.forEach(item => {
+        const clean = String(item || '').trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+            seen.add(clean.toLowerCase());
+            out.push(clean);
+        }
+    });
+    return out;
+};
+
+/**
+ * Normalize code language tag for tutorial code snippets.
+ * @param {string} rawLang - input language identifier.
+ * @returns {string} normalized language key.
+ */
+const normalizeCodeLanguage = rawLang => {
+    const clean = String(rawLang || '')
+        .trim()
+        .toLowerCase();
+    if (clean === 'py' || clean === 'micropython') {
+        return 'python';
+    }
+    if (clean === 'c++' || clean === 'ino' || clean === 'arduino') {
+        return 'cpp';
+    }
+    if (clean === 'js') {
+        return 'javascript';
+    }
+    return ALLOWED_CODE_LANGUAGES.has(clean) ? clean : 'cpp';
+};
+
+/**
+ * Parse a `data:image/...;base64,...` URI into MIME type, file extension, and raw Buffer.
+ * @param {string} dataUri - base64 image data URI.
+ * @returns {?{mime: string, ext: string, buffer: Buffer}} decoded image payload or null.
+ */
+const parseImageDataUri = dataUri => {
+    if (typeof dataUri !== 'string') {
+        return null;
+    }
+    const match = /^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/.exec(dataUri.trim());
+    if (!match) {
+        return null;
+    }
+    const mime = match[1].toLowerCase();
+    const ext = EXT_BY_MIME[mime] || '.png';
+    return {
+        mime,
+        ext,
+        buffer: Buffer.from(match[2], 'base64')
+    };
+};
+
+/**
+ * Encode an image Buffer and filename/extension into a `data:image/...;base64,...` URI.
+ * @param {Buffer} buffer - raw image bytes.
+ * @param {string} fileName - filename or extension hint.
+ * @returns {string} data URI string.
+ */
+const imageBufferToDataUri = (buffer, fileName = '.png') => {
+    const ext = path.extname(String(fileName || '')).toLowerCase() || '.png';
+    const mime = MIME_BY_EXT[ext] || 'image/png';
+    return `data:${mime};base64,${Buffer.from(buffer).toString('base64')}`;
+};
+
+/**
+ * Normalize an embedded project attachment (`{fileName, base64, relPath}`).
+ * @param {?object} rawProj - project attachment object.
+ * @param {string} [defaultName] - fallback filename when missing.
+ * @returns {?{fileName: string, base64: string, relPath: string}} normalized attachment or null.
+ */
+const normalizeProjectAttachment = (rawProj, defaultName = 'sample.mkeb') => {
+    if (!rawProj || typeof rawProj !== 'object') {
+        return null;
+    }
+    const base64 = typeof rawProj.base64 === 'string' ? rawProj.base64.trim() : '';
+    const relPath = typeof rawProj.relPath === 'string' ? rawProj.relPath.trim() : '';
+    const fileName = sanitizeAssetFileName(rawProj.fileName || relPath || defaultName, defaultName);
+    if (!base64 && !relPath) {
+        return null;
+    }
+    return {
+        fileName,
+        base64,
+        relPath: relPath || `projects/${fileName}`
+    };
+};
+
+/**
+ * Normalize a full tutorial builder/package payload into a canonical schema.
+ * @param {object} raw - raw tutorial payload.
+ * @returns {object} canonical normalized tutorial payload.
+ */
+const normalizeTutorialPayload = raw => {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    const nameObj = normalizeBilingualText(source.name, 'Untitled Tutorial');
+    const id = sanitizeTutorialId(source.id || nameObj.en || nameObj.vi);
+    const descriptionObj = normalizeBilingualText(source.description, '');
+    const rawSteps = Array.isArray(source.steps) ? source.steps : [];
+
+    const steps = rawSteps.map((step, index) => {
+        const s = step && typeof step === 'object' ? step : {};
+        const stepTitle = normalizeBilingualText(
+            s.title,
+            `Step ${index + 1}`
+        );
+        const stepDesc = normalizeBilingualText(s.description, '');
+        const imageDataUri = typeof s.imageDataUri === 'string' && s.imageDataUri.startsWith('data:image/') ?
+            s.imageDataUri.trim() :
+            '';
+        const imageRelPath = typeof s.imageRelPath === 'string' ? s.imageRelPath.trim() : '';
+        const stepProject = normalizeProjectAttachment(
+            s.sampleProject,
+            `step-${index + 1}.mkeb`
+        );
+        return {
+            title: stepTitle,
+            description: stepDesc,
+            code: typeof s.code === 'string' ? s.code : '',
+            codeLanguage: normalizeCodeLanguage(s.codeLanguage),
+            imageDataUri,
+            imageRelPath,
+            sampleProject: stepProject
+        };
+    });
+
+    if (steps.length === 0) {
+        steps.push({
+            title: {vi: 'Bước 1: Khởi động', en: 'Step 1: Getting Started'},
+            description: {
+                vi: 'Kéo thả khối lệnh để bắt đầu dự án.',
+                en: 'Drag blocks to start building your project.'
+            },
+            code: '',
+            codeLanguage: 'cpp',
+            imageDataUri: '',
+            imageRelPath: '',
+            sampleProject: null
+        });
+    }
+
+    const coverImageDataUri = typeof source.imageDataUri === 'string' &&
+        source.imageDataUri.startsWith('data:image/') ?
+        source.imageDataUri.trim() :
+        '';
+    const coverImageRelPath = typeof source.imageRelPath === 'string' ? source.imageRelPath.trim() : '';
+    const defaultSampleProject = normalizeProjectAttachment(
+        source.sampleProject,
+        `${id}.mkeb`
+    );
+
+    return {
+        id,
+        name: nameObj,
+        description: descriptionObj,
+        author: typeof source.author === 'string' && source.author.trim() ? source.author.trim() : 'MKEBlock',
+        version: typeof source.version === 'string' && source.version.trim() ? source.version.trim() : '1.0.0',
+        deviceId: typeof source.deviceId === 'string' ? source.deviceId.trim() : '',
+        tags: normalizeTags(source.tags),
+        imageDataUri: coverImageDataUri,
+        imageRelPath: coverImageRelPath,
+        sampleProject: defaultSampleProject,
+        steps
+    };
+};
+
+/**
+ * Strip `imageDataUri` / `base64` payloads into disk-relative paths and produce `tutorial.json`.
+ * Ensures generated archive asset paths never collide when exported to `.mket`.
+ * @param {object} tutorial - canonical normalized tutorial payload.
+ * @returns {{manifest: object, assets: Array.<{relPath: string, buffer: Buffer}>}} manifest and asset buffers.
+ */
+const serializeTutorialPackageAssets = tutorial => {
+    const normalized = normalizeTutorialPayload(tutorial);
+    const assets = [];
+    const usedProjectPaths = new Set();
+
+    const registerProjectAsset = (proj, fallbackName) => {
+        if (!proj || !proj.base64) {
+            return proj && proj.relPath ? proj.relPath : '';
+        }
+        const safeName = sanitizeAssetFileName(proj.fileName || fallbackName, fallbackName);
+        let relPath = `projects/${safeName}`;
+        if (usedProjectPaths.has(relPath)) {
+            const ext = path.posix.extname(safeName) || '.mkeb';
+            const stem = safeName.slice(0, safeName.length - ext.length) || 'project';
+            let counter = 2;
+            while (usedProjectPaths.has(`projects/${stem}-${counter}${ext}`)) {
+                counter++;
+            }
+            relPath = `projects/${stem}-${counter}${ext}`;
+        }
+        usedProjectPaths.add(relPath);
+        assets.push({
+            relPath,
+            buffer: Buffer.from(proj.base64, 'base64')
+        });
+        return relPath;
+    };
+
+    let coverRelPath = '';
+    const parsedCover = parseImageDataUri(normalized.imageDataUri);
+    if (parsedCover) {
+        coverRelPath = `images/cover${parsedCover.ext}`;
+        assets.push({
+            relPath: coverRelPath,
+            buffer: parsedCover.buffer
+        });
+    } else if (normalized.imageRelPath) {
+        coverRelPath = normalized.imageRelPath;
+    }
+
+    const defaultProjectRelPath = registerProjectAsset(
+        normalized.sampleProject,
+        `${normalized.id}.mkeb`
+    );
+
+    const manifestSteps = normalized.steps.map((step, idx) => {
+        let stepImgRelPath = '';
+        const parsedStepImg = parseImageDataUri(step.imageDataUri);
+        if (parsedStepImg) {
+            stepImgRelPath = `images/step-${idx + 1}${parsedStepImg.ext}`;
+            assets.push({
+                relPath: stepImgRelPath,
+                buffer: parsedStepImg.buffer
+            });
+        } else if (step.imageRelPath) {
+            stepImgRelPath = step.imageRelPath;
+        }
+
+        const stepProjectRelPath = registerProjectAsset(
+            step.sampleProject,
+            `step-${idx + 1}.mkeb`
+        );
+
+        const outStep = {
+            title: step.title,
+            description: step.description
+        };
+        if (stepImgRelPath) {
+            outStep.image = stepImgRelPath;
+        }
+        if (step.code) {
+            outStep.code = step.code;
+            outStep.codeLanguage = step.codeLanguage;
+        }
+        if (stepProjectRelPath) {
+            outStep.sampleProject = stepProjectRelPath;
+        }
+        return outStep;
+    });
+
+    const manifest = {
+        id: normalized.id,
+        name: normalized.name,
+        description: normalized.description,
+        author: normalized.author,
+        version: normalized.version,
+        tags: normalized.tags,
+        steps: manifestSteps
+    };
+    if (normalized.deviceId) {
+        manifest.deviceId = normalized.deviceId;
+    }
+    if (coverRelPath) {
+        manifest.image = coverRelPath;
+    }
+    if (defaultProjectRelPath) {
+        manifest.sampleProject = defaultProjectRelPath;
+    }
+
+    return {manifest, assets};
+};
+
+/**
+ * Pack a tutorial payload into a `.mket` (ZIP) Buffer containing `tutorial.json`, `images/*`, and `projects/*`.
+ * @param {object} tutorial - tutorial builder payload.
+ * @returns {Promise.<Buffer>} `.mket` ZIP buffer.
+ */
+const packTutorialToMketBuffer = tutorial => {
+    const {manifest, assets} = serializeTutorialPackageAssets(tutorial);
+    const zip = new JSZip();
+    zip.file('tutorial.json', JSON.stringify(manifest, null, 2));
+    assets.forEach(asset => {
+        zip.file(asset.relPath, asset.buffer);
+    });
+    return zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+        compressionOptions: {level: 6}
+    });
+};
+
+/**
+ * Resolve an entry inside a JSZip archive relative to a base directory inside the zip.
+ * @param {JSZip} zip - opened JSZip archive.
+ * @param {string} baseDir - directory prefix inside zip (`""` or `"sub/dir"`).
+ * @param {string} relPath - relative path inside the manifest.
+ * @returns {?JSZip.JSZipObject} matching archive file entry or null.
+ */
+const findZipEntry = (zip, baseDir, relPath) => {
+    if (!relPath || typeof relPath !== 'string') {
+        return null;
+    }
+    const cleanRel = relPath
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\.\//, '');
+    if (!cleanRel || /^https?:\/\//i.test(cleanRel) || cleanRel.startsWith('data:')) {
+        return null;
+    }
+    const candidates = [
+        baseDir ? path.posix.normalize(`${baseDir}/${cleanRel}`) : path.posix.normalize(cleanRel),
+        path.posix.normalize(cleanRel)
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+        const entry = zip.file(candidates[i]);
+        if (entry && !entry.dir) {
+            return entry;
+        }
+    }
+    const targetLower = candidates[0].toLowerCase();
+    const allFiles = Object.keys(zip.files);
+    for (let i = 0; i < allFiles.length; i++) {
+        const key = allFiles[i];
+        if (!zip.files[key].dir && key.toLowerCase() === targetLower) {
+            return zip.files[key];
+        }
+    }
+    return null;
+};
+
+/**
+ * Convert a single JSON manifest object + sibling zip assets into a canonical builder payload.
+ * @param {object} entry - parsed manifest object.
+ * @param {JSZip} zip - zip containing relative image/project assets.
+ * @param {string} baseDir - base folder of the manifest inside `zip`.
+ * @returns {Promise.<object>} canonical normalized tutorial payload with embedded Data URIs & base64 projects.
+ */
+const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
+    const readImageDataUri = async ref => {
+        if (!ref || typeof ref !== 'string') {
+            return '';
+        }
+        if (ref.startsWith('data:image/')) {
+            return ref;
+        }
+        const zipEntry = findZipEntry(zip, baseDir, ref);
+        if (!zipEntry) {
+            return '';
+        }
+        const buf = await zipEntry.async('nodebuffer');
+        return imageBufferToDataUri(buf, zipEntry.name);
+    };
+
+    const readProjectAttachment = async (ref, fallbackName) => {
+        if (!ref || typeof ref !== 'string') {
+            return null;
+        }
+        const zipEntry = findZipEntry(zip, baseDir, ref);
+        if (!zipEntry) {
+            return null;
+        }
+        const buf = await zipEntry.async('nodebuffer');
+        const fileName = sanitizeAssetFileName(path.posix.basename(zipEntry.name), fallbackName);
+        return {
+            fileName,
+            base64: buf.toString('base64'),
+            relPath: `projects/${fileName}`
+        };
+    };
+
+    const coverRef = entry.image || entry.img || '';
+    const coverDataUri = await readImageDataUri(coverRef);
+    const defaultProjRef = entry.sampleProject || entry.sampleProjectUrl || '';
+    const defaultProj = await readProjectAttachment(
+        defaultProjRef,
+        `${sanitizeTutorialId(entry.id || 'sample')}.mkeb`
+    );
+
+    const rawSteps = Array.isArray(entry.steps) ? entry.steps : [];
+    const hydratedSteps = [];
+    for (let i = 0; i < rawSteps.length; i++) {
+        const step = rawSteps[i] || {};
+        const stepImgUri = await readImageDataUri(step.image || step.img || '');
+        const stepProjRef = step.sampleProject || step.sampleProjectUrl || '';
+        const stepProj = await readProjectAttachment(stepProjRef, `step-${i + 1}.mkeb`);
+        hydratedSteps.push({
+            title: step.title || '',
+            description: step.description || '',
+            code: typeof step.code === 'string' ? step.code : '',
+            codeLanguage: step.codeLanguage || 'cpp',
+            imageDataUri: stepImgUri,
+            imageRelPath: stepImgUri ? `images/step-${i + 1}.png` : '',
+            sampleProject: stepProj
+        });
+    }
+
+    return normalizeTutorialPayload({
+        id: entry.id,
+        name: entry.name,
+        description: entry.description,
+        author: entry.author,
+        version: entry.version,
+        deviceId: entry.deviceId,
+        tags: entry.tags,
+        imageDataUri: coverDataUri,
+        imageRelPath: coverDataUri ? 'images/cover.png' : '',
+        sampleProject: defaultProj,
+        steps: hydratedSteps
+    });
+};
+
+/**
+ * Unpack one or more tutorials from a `.mket` or `.zip` Buffer.
+ * Supports:
+ * 1) Single-tutorial `.mket` / `.zip` (`tutorial.json` + assets)
+ * 2) Multi-lesson `.zip` containing embedded `*.mket` packages
+ * 3) Bundle `.zip` containing `tutorials.json` (array or `{tutorials: [...]}`) + assets / `package` pointers.
+ * @param {Buffer} zipBuffer - raw `.mket` or `.zip` archive bytes.
+ * @returns {Promise.<Array.<object>>} array of hydrated canonical tutorial payloads.
+ */
+const unpackTutorialsFromArchiveBuffer = async zipBuffer => {
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const fileKeys = Object.keys(zip.files).filter(k => !zip.files[k].dir);
+
+    const tutorialJsonKey = fileKeys.find(k => /(^|\/)tutorial\.json$/i.test(k));
+    if (tutorialJsonKey) {
+        const text = await zip.files[tutorialJsonKey].async('string');
+        const parsed = JSON.parse(text);
+        const baseDir = path.posix.dirname(tutorialJsonKey) === '.' ? '' : path.posix.dirname(tutorialJsonKey);
+        const hydrated = await hydrateManifestEntryFromZip(parsed, zip, baseDir);
+        return [hydrated];
+    }
+
+    const nestedMketKeys = fileKeys.filter(k => /\.mket$/i.test(k));
+    const tutorials = [];
+
+    const tutorialsJsonKey = fileKeys.find(k => /(^|\/)tutorials\.json$/i.test(k));
+    if (tutorialsJsonKey) {
+        const text = await zip.files[tutorialsJsonKey].async('string');
+        const parsed = JSON.parse(text);
+        const baseDir = path.posix.dirname(tutorialsJsonKey) === '.' ? '' : path.posix.dirname(tutorialsJsonKey);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.tutorials) ? parsed.tutorials : []);
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            if (!item || typeof item !== 'object') {
+                continue;
+            }
+            const pkgRef = item.package || item.packageUrl || '';
+            const pkgEntry = pkgRef ? findZipEntry(zip, baseDir, pkgRef) : null;
+            if (pkgEntry) {
+                const subBuf = await pkgEntry.async('nodebuffer');
+                const subTutorials = await unpackTutorialsFromArchiveBuffer(subBuf);
+                subTutorials.forEach(sub => tutorials.push(sub));
+            } else {
+                const hydrated = await hydrateManifestEntryFromZip(item, zip, baseDir);
+                tutorials.push(hydrated);
+            }
+        }
+        if (tutorials.length > 0) {
+            return tutorials;
+        }
+    }
+
+    if (nestedMketKeys.length > 0) {
+        for (let i = 0; i < nestedMketKeys.length; i++) {
+            const subBuf = await zip.files[nestedMketKeys[i]].async('nodebuffer');
+            const subTutorials = await unpackTutorialsFromArchiveBuffer(subBuf);
+            subTutorials.forEach(sub => tutorials.push(sub));
+        }
+        return tutorials;
+    }
+
+    throw new Error('Archive does not contain tutorial.json, tutorials.json, or .mket files.');
+};
+
+export {
+    imageBufferToDataUri,
+    normalizeBilingualText,
+    normalizeCodeLanguage,
+    normalizeTags,
+    normalizeTutorialPayload,
+    packTutorialToMketBuffer,
+    parseImageDataUri,
+    sanitizeAssetFileName,
+    sanitizeTutorialId,
+    serializeTutorialPackageAssets,
+    unpackTutorialsFromArchiveBuffer
+};

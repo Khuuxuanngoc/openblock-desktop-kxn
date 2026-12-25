@@ -1,6 +1,7 @@
 import {ipcRenderer} from 'electron';
 
 const onlineDecksMap = {};
+const customDecksMap = {};
 const deckListeners = new Set();
 
 const SAMPLE_CARD_STATUS = {
@@ -88,6 +89,17 @@ const pickLocalizedField = (value, locale = 'en') => {
     return '';
 };
 
+const arrayBufferToBase64 = arrayBuffer => {
+    const bytes = new Uint8Array(arrayBuffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        const sub = bytes.subarray(i, i + chunkSize);
+        binary += String.fromCharCode.apply(null, sub);
+    }
+    return window.btoa(binary);
+};
+
 /**
  * Decode a base64 string into an ArrayBuffer suitable for `vm.loadProject`.
  * @param {string} base64 - base64-encoded binary content.
@@ -119,11 +131,34 @@ const registerOnlineTutorials = tutorials => {
 };
 
 /**
- * Return a merged map of built-in Scratch decks plus loaded `myBlockTutorial` decks.
+ * Replace the local custom tutorials map so created, edited, and deleted `.mket` tutorials stay in sync.
+ * @param {Array.<object>} tutorials - custom tutorial manifests from main process.
+ */
+const registerCustomTutorials = tutorials => {
+    Object.keys(customDecksMap).forEach(key => {
+        delete customDecksMap[key];
+    });
+    if (Array.isArray(tutorials)) {
+        tutorials.forEach(item => {
+            if (item && item.id) {
+                customDecksMap[item.id] = item;
+            }
+        });
+    }
+    emitDecksChanged();
+};
+
+/**
+ * Return a merged map of built-in Scratch decks plus online and custom `.mket` tutorial decks.
  * @param {object} baseContent - `state.scratchGui.cards.content`.
  * @returns {object} combined dictionary keyed by deck ID.
  */
-const getMergedDeckContent = baseContent => Object.assign({}, baseContent || {}, onlineDecksMap);
+const getMergedDeckContent = baseContent => Object.assign(
+    {},
+    baseContent || {},
+    onlineDecksMap,
+    customDecksMap
+);
 
 /**
  * Download (or load offline cache) a `.ob` sample project and open it inside the active OpenBlock VM.
@@ -178,10 +213,12 @@ const loadSampleProjectIntoVm = async ({vm, projectUrl, tutorialId, tutorialName
 };
 
 export {
+    arrayBufferToBase64,
     base64ToArrayBuffer,
     getMergedDeckContent,
     loadSampleProjectIntoVm,
     pickLocalizedField,
+    registerCustomTutorials,
     registerOnlineTutorials,
     subscribeOnlineTutorials,
     subscribeSampleProjectStatus

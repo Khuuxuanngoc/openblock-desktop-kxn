@@ -14,7 +14,6 @@ import {activateDeck} from 'openblock-gui/src/reducers/cards';
 import {closeTipsLibrary} from 'openblock-gui/src/reducers/modals';
 import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
 
-import {createTimestampHex} from '../../../common/hexId';
 import {createAddonSlotComponent} from '../../addonRuntime';
 import DeveloperBadge from '../custom-library-item/DeveloperBadge.jsx';
 import {
@@ -42,15 +41,12 @@ class CustomTipsLibrary extends React.PureComponent {
             'handleSearchChange',
             'handleRepoInputChange',
             'handleToggleRepoInput',
-            'handleToggleGuide',
-            'handleImportLocal',
+            'handleRemoveRepo',
             'handleImportArchive',
             'handleOpenBuilder',
             'handleEditCustomCardClick',
             'handleCloseBuilder',
             'handleBuilderSaved',
-            'handleToggleTemplate',
-            'handleCopyTemplate',
             'handleOpenDeck',
             'handleLoadSample',
             'handleFilterClick',
@@ -64,15 +60,12 @@ class CustomTipsLibrary extends React.PureComponent {
             customTutorials: [],
             builderOpen: false,
             editingTutorialId: '',
-            activeRegistryUrl: '',
-            repoInput: 'Khuuxuanngoc/myBlockTutorial',
+            officialCount: 0,
+            userRegistries: [],
+            repoStatuses: [],
+            repoInput: '',
             showRepoInput: false,
-            showGuide: false,
-            showTemplate: false,
-            copiedTemplate: false,
             offlineFallback: false,
-            notInitialized: false,
-            sampleManifest: '',
             error: '',
             filter: FILTER_ALL,
             searchQuery: '',
@@ -123,18 +116,17 @@ class CustomTipsLibrary extends React.PureComponent {
         try {
             const res = await ipcRenderer.invoke('online-tutorials:fetch-registry', registryUrl);
             const tutorials = Array.isArray(res && res.tutorials) ? res.tutorials : [];
-            if (tutorials.length > 0) {
-                registerOnlineTutorials(tutorials);
-            }
+            registerOnlineTutorials(tutorials);
+            const addedOk = Boolean(registryUrl && res && res.ok);
             this.setState({
                 loading: false,
                 onlineTutorials: tutorials,
-                activeRegistryUrl: (res && res.registryUrl) || '',
-                repoInput: (res && res.registryUrl) || this.state.repoInput,
+                officialCount: Number(res && res.officialCount) || 0,
+                userRegistries: Array.isArray(res && res.userRegistries) ? res.userRegistries : [],
+                repoStatuses: Array.isArray(res && res.repoStatuses) ? res.repoStatuses : [],
+                repoInput: addedOk ? '' : this.state.repoInput,
                 offlineFallback: Boolean(res && res.offlineFallback),
-                notInitialized: Boolean(res && res.notInitialized),
-                sampleManifest: (res && res.sampleManifest) || '',
-                error: (res && !res.ok && !res.notInitialized) ? (res.error || 'Failed to load tutorials.') : ''
+                error: (res && !res.ok && res.error) ? res.error : ''
             });
         } catch (err) {
             this.setState({
@@ -145,7 +137,7 @@ class CustomTipsLibrary extends React.PureComponent {
     }
 
     handleRefresh () {
-        this.loadTutorials(this.state.activeRegistryUrl || null);
+        this.loadTutorials(null);
     }
 
     handleRepoSubmit (e) {
@@ -155,6 +147,32 @@ class CustomTipsLibrary extends React.PureComponent {
             return;
         }
         this.loadTutorials(url);
+    }
+
+    async handleRemoveRepo (e) {
+        const targetUrl = e && e.currentTarget ? e.currentTarget.getAttribute('data-url') : '';
+        if (!targetUrl) {
+            return;
+        }
+        this.setState({loading: true, error: ''});
+        try {
+            const res = await ipcRenderer.invoke('online-tutorials:remove-registry', targetUrl);
+            const tutorials = Array.isArray(res && res.tutorials) ? res.tutorials : [];
+            registerOnlineTutorials(tutorials);
+            this.setState({
+                loading: false,
+                onlineTutorials: tutorials,
+                officialCount: Number(res && res.officialCount) || 0,
+                userRegistries: Array.isArray(res && res.userRegistries) ? res.userRegistries : [],
+                repoStatuses: Array.isArray(res && res.repoStatuses) ? res.repoStatuses : [],
+                offlineFallback: Boolean(res && res.offlineFallback)
+            });
+        } catch (err) {
+            this.setState({
+                loading: false,
+                error: err.message || 'Failed to remove repository.'
+            });
+        }
     }
 
     handleFilterChange (filter) {
@@ -210,46 +228,6 @@ class CustomTipsLibrary extends React.PureComponent {
 
     handleToggleRepoInput () {
         this.setState(prev => ({showRepoInput: !prev.showRepoInput}));
-    }
-
-    handleToggleGuide () {
-        this.setState(prev => ({showGuide: !prev.showGuide}));
-    }
-
-    async handleImportLocal () {
-        this.setState({loading: true, error: ''});
-        try {
-            const res = await ipcRenderer.invoke('online-tutorials:import-local');
-            if (res && res.canceled) {
-                this.setState({loading: false});
-                return;
-            }
-            const tutorials = Array.isArray(res && res.tutorials) ? res.tutorials : [];
-            if (res && res.ok) {
-                if (tutorials.length > 0) {
-                    registerOnlineTutorials(tutorials);
-                }
-                this.setState({
-                    loading: false,
-                    onlineTutorials: tutorials,
-                    activeRegistryUrl: res.registryUrl || '',
-                    offlineFallback: false,
-                    notInitialized: false,
-                    filter: FILTER_ONLINE,
-                    error: ''
-                });
-            } else {
-                this.setState({
-                    loading: false,
-                    error: (res && res.error) || 'Failed to import local tutorials.json.'
-                });
-            }
-        } catch (err) {
-            this.setState({
-                loading: false,
-                error: err.message || 'Unable to import local tutorials.json.'
-            });
-        }
     }
 
     async handleImportArchive () {
@@ -310,27 +288,6 @@ class CustomTipsLibrary extends React.PureComponent {
 
     async handleBuilderSaved () {
         await this.loadCustomTutorials();
-    }
-
-    handleToggleTemplate () {
-        this.setState(prev => ({showTemplate: !prev.showTemplate}));
-    }
-
-    handleCopyTemplate () {
-        if (!this.state.sampleManifest) {
-            return;
-        }
-        const uniqueTemplate = String(this.state.sampleManifest).replace(
-            /"id"\s*:\s*"[^"]+"/,
-            `"id": "mke_tutorial_${createTimestampHex()}"`
-        );
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(uniqueTemplate);
-        }
-        this.setState({copiedTemplate: true});
-        setTimeout(() => {
-            this.setState({copiedTemplate: false});
-        }, 1800);
     }
 
     handleOpenDeck (item) {
@@ -462,12 +419,10 @@ class CustomTipsLibrary extends React.PureComponent {
         const {
             loading,
             showRepoInput,
-            showGuide,
-            showTemplate,
-            copiedTemplate,
+            officialCount,
+            userRegistries,
+            repoStatuses,
             offlineFallback,
-            notInitialized,
-            sampleManifest,
             error,
             sampleStatus,
             builderOpen,
@@ -487,26 +442,8 @@ class CustomTipsLibrary extends React.PureComponent {
                                     id="gui.tipsLibrary.tutorials"
                                 />
                             </h2>
-                            <span className={styles.repoBadge}>
-                                myBlockTutorial
-                            </span>
                         </div>
                         <div className={styles.headerActions}>
-                            <button
-                                className={styles.headerButton}
-                                type="button"
-                                onClick={this.handleToggleGuide}
-                            >
-                                {showGuide ? 'Hide Guide' : 'Create Guide'}
-                            </button>
-                            <button
-                                className={styles.headerButton}
-                                disabled={loading}
-                                type="button"
-                                onClick={this.handleImportLocal}
-                            >
-                                Test Local (.json)
-                            </button>
                             <button
                                 className={styles.headerButton}
                                 disabled={loading}
@@ -520,7 +457,9 @@ class CustomTipsLibrary extends React.PureComponent {
                                 type="button"
                                 onClick={this.handleToggleRepoInput}
                             >
-                                Repo URL
+                                {userRegistries.length > 0 ?
+                                    `Repo URLs (${userRegistries.length})` :
+                                    'Repo URLs'}
                             </button>
                             <button
                                 className={styles.headerButton}
@@ -589,7 +528,7 @@ class CustomTipsLibrary extends React.PureComponent {
                                     type="button"
                                     onClick={this.handleFilterClick}
                                 >
-                                    MakerEDU Online ({this.state.onlineTutorials.length})
+                                    Online ({this.state.onlineTutorials.length})
                                 </button>
                                 <button
                                     className={classNames(
@@ -606,86 +545,89 @@ class CustomTipsLibrary extends React.PureComponent {
                         </div>
 
                         {showRepoInput ? (
-                            <form
-                                className={styles.repoInputRow}
-                                onSubmit={this.handleRepoSubmit}
-                            >
-                                <input
-                                    className={styles.repoInput}
-                                    placeholder="Khuuxuanngoc/myBlockTutorial or raw tutorials.json URL"
-                                    type="text"
-                                    value={this.state.repoInput}
-                                    onChange={this.handleRepoInputChange}
-                                />
-                                <button
-                                    className={styles.smallButton}
-                                    disabled={loading}
-                                    type="submit"
+                            <div className={styles.repoManagerBox}>
+                                <div className={styles.repoBuiltInRow}>
+                                    <span>Built-in: MKE Official Tutorials (running in background)</span>
+                                    <span className={styles.alwaysOnBadge}>
+                                        Always On ({officialCount})
+                                    </span>
+                                </div>
+                                <form
+                                    className={styles.repoInputRow}
+                                    onSubmit={this.handleRepoSubmit}
                                 >
-                                    Load Repo
-                                </button>
-                            </form>
+                                    <input
+                                        className={styles.repoInput}
+                                        placeholder="Add custom repo: owner/repo, GitHub URL, or .mket/.zip URL"
+                                        type="text"
+                                        value={this.state.repoInput}
+                                        onChange={this.handleRepoInputChange}
+                                    />
+                                    <button
+                                        className={styles.smallButton}
+                                        disabled={loading}
+                                        type="submit"
+                                    >
+                                        + Add Repo
+                                    </button>
+                                </form>
+                                {userRegistries.length > 0 ? (
+                                    <div className={styles.repoList}>
+                                        {userRegistries.map(repo => {
+                                            const status = repoStatuses.find(s => s.url === repo.url);
+                                            let subText = 'Ready';
+                                            if (status) {
+                                                if (status.ok) {
+                                                    subText = status.offlineFallback ?
+                                                        `${status.count} tutorial(s) • Offline cache` :
+                                                        `${status.count} tutorial(s)`;
+                                                } else {
+                                                    subText = status.error || 'Unable to load';
+                                                }
+                                            }
+                                            return (
+                                                <div
+                                                    className={styles.repoListItem}
+                                                    key={repo.url}
+                                                >
+                                                    <div className={styles.repoItemMeta}>
+                                                        <div
+                                                            className={styles.repoItemUrl}
+                                                            title={repo.url}
+                                                        >
+                                                            {repo.url}
+                                                        </div>
+                                                        <div className={styles.repoItemSub}>
+                                                            {repo.name && repo.name !== repo.url ?
+                                                                `${repo.name} • ${subText}` :
+                                                                subText}
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        className={styles.repoRemoveBtn}
+                                                        data-url={repo.url}
+                                                        type="button"
+                                                        onClick={this.handleRemoveRepo}
+                                                    >
+                                                        Remove
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className={styles.repoEmptyHint}>
+                                        No custom repositories added yet. Add as many GitHub or .mket repo URLs
+                                        above as you need.
+                                    </div>
+                                )}
+                            </div>
                         ) : null}
                     </div>
-
-                    {showGuide ? (
-                        <div className={classNames(styles.noticeBanner, styles.noticeInfo)}>
-                            <div>
-                                <strong>Hướng dẫn Giáo viên / Cộng đồng tạo &amp; chia sẻ Tutorial (.mket):</strong>
-                            </div>
-                            <div>
-                                1. Bấm <strong>+ Create Tutorial</strong> để mở trình tạo trực quan: thêm từng
-                                trang hướng dẫn, chụp trực tiếp khối lệnh đang mở, viết code mẫu và gắn dự án{' '}
-                                <code>.mkeb</code> từ workspace hoặc file có sẵn.
-                            </div>
-                            <div>
-                                2. Bấm <strong>Export .mket</strong> để xuất thành 1 file đóng gói duy nhất{' '}
-                                <code>ten-bai-hoc.mket</code> (chứa sẵn <code>tutorial.json</code>, ảnh và{' '}
-                                <code>.mkeb</code>) gửi cho học sinh hoặc đẩy lên GitHub.
-                            </div>
-                            <div>
-                                3. <strong>Chia sẻ nhiều bài qua GitHub Repo:</strong> Học sinh chỉ cần mở{' '}
-                                <strong>Repo URL</strong> và dán <code>ten-giao-vien/bai-hoc-mke</code> — app
-                                hỗ trợ cả repo có nhiều file <code>.mket</code> trực tiếp lẫn repo dùng{' '}
-                                <code>tutorials.json</code> trỏ tới các file <code>.mket</code>!
-                            </div>
-                        </div>
-                    ) : null}
 
                     {offlineFallback ? (
                         <div className={classNames(styles.noticeBanner, styles.noticeInfo)}>
                             Offline mode: displaying cached tutorials &amp; offline `.mkeb` samples.
-                        </div>
-                    ) : null}
-
-                    {notInitialized ? (
-                        <div className={classNames(styles.noticeBanner, styles.noticeWarn)}>
-                            <div>
-                                Repository <strong>Khuuxuanngoc/myBlockTutorial</strong> does not have{' '}
-                                <code>tutorials.json</code> or <code>.mket</code> packages yet. Push{' '}
-                                <code>.mket</code> files or <code>tutorials.json</code> and click Refresh.
-                            </div>
-                            <div className={styles.toolbarRow}>
-                                <button
-                                    className={styles.secondaryButton}
-                                    type="button"
-                                    onClick={this.handleToggleTemplate}
-                                >
-                                    {showTemplate ? 'Hide tutorials.json Template' : 'Show tutorials.json Template'}
-                                </button>
-                                {sampleManifest ? (
-                                    <button
-                                        className={styles.secondaryButton}
-                                        type="button"
-                                        onClick={this.handleCopyTemplate}
-                                    >
-                                        {copiedTemplate ? 'Copied!' : 'Copy Template'}
-                                    </button>
-                                ) : null}
-                            </div>
-                            {showTemplate && sampleManifest ? (
-                                <pre className={styles.templatePre}>{sampleManifest}</pre>
-                            ) : null}
                         </div>
                     ) : null}
 

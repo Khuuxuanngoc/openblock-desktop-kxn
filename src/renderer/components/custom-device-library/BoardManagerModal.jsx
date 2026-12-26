@@ -509,8 +509,11 @@ class BoardManagerModal extends React.Component {
                         Repository does not have a boards.json file yet
                     </h4>
                     <p>
-                        {`Add a file named boards.json to ${repoUrl || 'your GitHub repository'} ` +
-                            'to configure board hiding, base-board restrictions, parameter overrides, ' +
+                        {`Add a file named boards.json to ${
+                            /khuuxuanngoc/i.test(repoUrl || '') ?
+                                'Built-in MKE Board Repository' :
+                                (repoUrl || 'your GitHub repository')
+                        } to configure board hiding, base-board restrictions, parameter overrides, ` +
                             'and downloadable boards, then click Retry.'}
                     </p>
                     <div className={styles.toolbarGroup}>

@@ -14,6 +14,10 @@ import {
 } from '../../addonRuntime';
 import styles from './AddonManagerModal.css';
 
+const maskInternalRepoText = text => String(text || '')
+    .replace(/https?:\/\/[^\s]*khuuxuanngoc[^\s]*/gi, 'MKE Built-in Repository')
+    .replace(/khuuxuanngoc\/[^\s"'`]+/gi, 'MKE Built-in Repository');
+
 class AddonManagerModal extends React.Component {
     constructor (props) {
         super(props);
@@ -29,7 +33,7 @@ class AddonManagerModal extends React.Component {
         ]);
         this.state = {
             loading: false,
-            repoInput: 'Khuuxuanngoc/myBlockAddon',
+            repoInput: '',
             status: null,
             remoteCheck: null,
             runtimeState: getAddonHostRuntimeState(),
@@ -64,10 +68,12 @@ class AddonManagerModal extends React.Component {
         this.setState({loading: true, error: ''});
         try {
             const status = await ipcRenderer.invoke('addons:get-status');
+            const rawActiveUrl = (status && status.config && status.config.activeRegistryUrl) || '';
+            const safeActiveUrl = /khuuxuanngoc/i.test(rawActiveUrl) ? '' : rawActiveUrl;
             this.setState({
                 loading: false,
                 status,
-                repoInput: (status && status.config && status.config.activeRegistryUrl) || this.state.repoInput,
+                repoInput: safeActiveUrl || this.state.repoInput,
                 runtimeState: getAddonHostRuntimeState()
             });
         } catch (err) {
@@ -93,7 +99,9 @@ class AddonManagerModal extends React.Component {
             this.setState({
                 loading: false,
                 remoteCheck: res,
-                error: res && !res.ok && !res.notInitialized ? (res.error || 'Update check failed.') : ''
+                error: res && !res.ok && !res.notInitialized ?
+                    maskInternalRepoText(res.error || 'Update check failed.') :
+                    ''
             });
         } catch (err) {
             this.setState({
@@ -389,7 +397,7 @@ class AddonManagerModal extends React.Component {
                             <div className={styles.row}>
                                 <input
                                     className={styles.input}
-                                    placeholder="Khuuxuanngoc/myBlockAddon or raw addon-manifest.json URL"
+                                    placeholder="Leave blank for MKE built-in addon repo, or enter custom repo / URL"
                                     type="text"
                                     value={repoInput}
                                     onChange={this.handleRepoInputChange}
@@ -448,7 +456,11 @@ class AddonManagerModal extends React.Component {
 
                             {remoteCheck && remoteCheck.notInitialized ? (
                                 <div className={classNames(styles.banner, styles.bannerWarn)}>
-                                    Repo <code>{repoInput}</code> chưa có file <code>addon-manifest.json</code>.
+                                    Repo{' '}
+                                    <code>
+                                        {maskInternalRepoText(repoInput) || 'MKE Built-in Repository'}
+                                    </code>{' '}
+                                    chưa có file <code>addon-manifest.json</code>.
                                     Dùng script <code>node scripts/build-addon-bundle.js</code> để đóng gói và
                                     tạo file manifest mẫu đưa lên GitHub.
                                 </div>

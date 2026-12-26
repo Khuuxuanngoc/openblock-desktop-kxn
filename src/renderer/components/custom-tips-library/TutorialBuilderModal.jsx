@@ -5,7 +5,7 @@ import PropTypes from 'prop-types';
 import React from 'react';
 import VM from 'openblock-vm';
 
-import {append4ByteHexSuffix} from '../../../common/hexId';
+import {append4ByteHexSuffix, createTimestamp4ByteHex} from '../../../common/hexId';
 import {sanitizeTutorialId} from '../../../common/tutorialPackage';
 import {createAddonSlotComponent} from '../../addonRuntime';
 import {captureWorkspaceVisual} from '../../blockExportUtils';
@@ -46,7 +46,7 @@ const createEmptyStep = index => ({
 });
 
 const createBlankDraft = (defaultDeviceId = '') => ({
-    id: 'my-first-tutorial',
+    id: append4ByteHexSuffix('my-first-tutorial', '-'),
     name: {
         vi: 'Bài hướng dẫn mới',
         en: 'New Tutorial'
@@ -188,6 +188,8 @@ class TutorialBuilderModal extends React.Component {
         if (this.props.visible && !prevProps.visible) {
             if (this.props.editingTutorialId) {
                 this.loadTutorialIntoEditor(this.props.editingTutorialId);
+            } else if (this.state.loadedTutorialId) {
+                this.handleNewTutorial();
             }
         } else if (
             this.props.visible &&
@@ -437,8 +439,12 @@ class TutorialBuilderModal extends React.Component {
         this.setState(prev => {
             const updatedObj = Object.assign({}, prev.draft[field], {[lang]: value});
             const nextDraft = Object.assign({}, prev.draft, {[field]: updatedObj});
-            if (field === 'name' && !prev.idManuallyEdited) {
-                nextDraft.id = sanitizeTutorialId(updatedObj.en || updatedObj.vi || 'custom-tutorial');
+            if (field === 'name' && !prev.idManuallyEdited && !prev.loadedTutorialId) {
+                const hexMatch = /-([0-9a-f]{8})$/i.exec(String(prev.draft.id || ''));
+                const hex = hexMatch ? hexMatch[1].toLowerCase() : createTimestamp4ByteHex();
+                const baseSlug = sanitizeTutorialId(updatedObj.en || updatedObj.vi || 'custom-tutorial')
+                    .replace(/-[0-9a-f]{8}$/i, '') || 'custom-tutorial';
+                nextDraft.id = `${baseSlug}-${hex}`;
             }
             return {draft: nextDraft};
         });

@@ -30,6 +30,59 @@ import {
 const DEFAULT_TUTORIALS_URL =
     `https://raw.githubusercontent.com/${DEFAULT_TUTORIALS_REPO}/main/tutorials.json`;
 
+/**
+ * Determine whether a repository URL or owner/repo string refers to MKEBlock's hidden built-in
+ * official tutorial repository (always enabled in background and never exposed or removable in UI).
+ * @param {string} rawUrl - URL or `owner/repo` shorthand.
+ * @returns {boolean} true if URL points to the built-in official MKE tutorial repository.
+ */
+const isOfficialTutorialRepoUrl = rawUrl => {
+    const clean = String(rawUrl || '').trim();
+    if (!clean) {
+        return false;
+    }
+    return /khuuxuanngoc\/myblocktutorial/i.test(clean) || isOfficialRegistryUrl(clean);
+};
+
+/**
+ * Filter a tutorial registry config down to user-added custom repositories only, hiding MKE's built-in repo.
+ * @param {object} config - stored `onlineTutorials` config.
+ * @returns {Array.<{name: string, url: string}>} custom user repositories.
+ */
+const extractUserRegistries = config => {
+    const list = config && Array.isArray(config.registries) ? config.registries : [];
+    const seen = new Set();
+    const out = [];
+    list.forEach(item => {
+        if (!item || !item.url || item.isDefault || isOfficialTutorialRepoUrl(item.url)) {
+            return;
+        }
+        const key = String(item.url).trim();
+        if (key && !seen.has(key.toLowerCase())) {
+            seen.add(key.toLowerCase());
+            out.push({
+                name: item.name || key,
+                url: key
+            });
+        }
+    });
+    return out;
+};
+
+/**
+ * Mask or omit any built-in official repo coordinates from text returned to UI error banners.
+ * @param {string} text - raw status or error message.
+ * @param {boolean} isOfficial - whether this originated from the built-in official repository.
+ * @returns {string} safe user-facing message.
+ */
+const sanitizeErrorForUi = (text, isOfficial) => {
+    if (isOfficial) {
+        return 'MKE Official online tutorials are temporarily unavailable.';
+    }
+    return String(text || '').replace(/https?:\/\/[^\s]*khuuxuanngoc[^\s]*/gi, '[built-in]')
+        .replace(/khuuxuanngoc\/[^\s"']+/gi, '[built-in]');
+};
+
 const STORE_KEY = 'onlineTutorials';
 const MAX_SAMPLE_PROJECT_BYTES = 30 * 1024 * 1024;
 
@@ -684,20 +737,49 @@ const cacheTutorialAssets = async tutorials => {
 const getOnlineTutorialConfig = storage => {
     const saved = storage ? storage.get(STORE_KEY) : null;
     const resolved = resolveStoredRegistries(saved, DEFAULT_TUTORIALS_URL, DEFAULT_TUTORIALS_NAME);
+    const cleanedRegistries = [];
+    const seenUrls = new Set();
+    resolved.registries.forEach(entry => {
+        if (!entry || !entry.url) {
+            return;
+        }
+        if (isOfficialTutorialRepoUrl(entry.url) && entry.url !== DEFAULT_TUTORIALS_URL) {
+            return;
+        }
+        const normKey = String(entry.url)
+            .trim()
+            .toLowerCase();
+        if (!seenUrls.has(normKey)) {
+            seenUrls.add(normKey);
+            cleanedRegistries.push(Object.assign({}, entry, {
+                isDefault: Boolean(entry.isDefault || isOfficialTutorialRepoUrl(entry.url))
+            }));
+        }
+    });
     const cachedCatalogs = (saved && saved.cachedCatalogs && typeof saved.cachedCatalogs === 'object') ?
         saved.cachedCatalogs :
         {};
     const result = {
         schemaVersion: STORE_SCHEMA_VERSION,
-        registries: resolved.registries,
+        registries: cleanedRegistries,
         activeRegistryUrl: resolved.activeRegistryUrl,
         cachedCatalogs
     };
-    if (storage && (!saved || resolved.migrated)) {
+    if (storage && (!saved || resolved.migrated || cleanedRegistries.length !== resolved.registries.length)) {
         storage.set(STORE_KEY, result);
     }
     return result;
 };
+
+/**
+ * Return a privacy-safe configuration summary for the renderer UI without exposing built-in MKE repo URLs.
+ * @param {object} storage - ElectronStore instance.
+ * @returns {{hasOfficialDefault: boolean, userRegistries: Array.<{name: string, url: string}>}} UI config.
+ */
+const getSanitizedTutorialConfigForRenderer = storage => ({
+    hasOfficialDefault: true,
+    userRegistries: extractUserRegistries(getOnlineTutorialConfig(storage))
+});
 
 /**
  * Save updated tutorial registry configuration to ElectronStore.
@@ -721,7 +803,7 @@ const saveOnlineTutorialConfig = (storage, config) => {
 };
 
 /**
- * Remove a user-added tutorial registry URL (default URL cannot be removed).
+ * Remove a user-added tutorial registry URL (default built-in MKE repo cannot be removed).
  * @param {object} storage - ElectronStore instance.
  * @param {string} urlToRemove - registry URL.
  * @returns {object} updated configuration.
@@ -729,7 +811,7 @@ const saveOnlineTutorialConfig = (storage, config) => {
 const removeTutorialRegistryUrl = (storage, urlToRemove) => {
     const config = getOnlineTutorialConfig(storage);
     const clean = String(urlToRemove || '').trim();
-    if (!clean || clean === DEFAULT_TUTORIALS_URL) {
+    if (!clean || clean === DEFAULT_TUTORIALS_URL || isOfficialTutorialRepoUrl(clean)) {
         return config;
     }
     config.registries = config.registries.filter(r => r.url !== clean);
@@ -761,7 +843,7 @@ const addOrActivateTutorialRegistry = (storage, registryUrl, displayName) => {
         config.registries.push({
             name: displayName || cleanUrl,
             url: cleanUrl,
-            isDefault: cleanUrl === DEFAULT_TUTORIALS_URL
+            isDefault: cleanUrl === DEFAULT_TUTORIALS_URL || isOfficialTutorialRepoUrl(cleanUrl)
         });
     }
     config.activeRegistryUrl = cleanUrl;
@@ -859,18 +941,21 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
 
     if (parsedCatalog) {
         const finalRegistryUrl = parsedCatalog.registryUrlOverride || resolvedUrl;
+        const isOfficial = isOfficialTutorialRepoUrl(targetInput) || isOfficialTutorialRepoUrl(finalRegistryUrl);
         const expandedTutorials = await resolveTutorialPackages(parsedCatalog.tutorials, finalRegistryUrl, options);
         const cachedTutorials = await cacheTutorialAssets(expandedTutorials);
-        if (config.registries.every(
+        if (!isOfficial && config.registries.every(
             r => r.url !== normalizedUrl && r.url !== finalRegistryUrl && r.url !== targetInput
         )) {
             config.registries.push({
                 name: parsedCatalog.name || (repoInfo ? `${repoInfo.owner}/${repoInfo.repo}` : finalRegistryUrl),
                 url: finalRegistryUrl,
-                isDefault: finalRegistryUrl === DEFAULT_TUTORIALS_URL
+                isDefault: false
             });
         }
-        config.activeRegistryUrl = finalRegistryUrl;
+        if (!isOfficial) {
+            config.activeRegistryUrl = finalRegistryUrl;
+        }
         config.cachedCatalogs = buildUpdatedCatalogCache(
             storage,
             STORE_KEY,
@@ -885,26 +970,34 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
 
         return {
             ok: true,
-            registryUrl: finalRegistryUrl,
-            registryName: parsedCatalog.name,
+            isOfficial,
+            registryUrl: isOfficial ? '' : finalRegistryUrl,
+            registryName: isOfficial ? DEFAULT_TUTORIALS_NAME : parsedCatalog.name,
             tutorials: cachedTutorials,
-            config,
+            config: getSanitizedTutorialConfigForRenderer(storage),
             offlineFallback: false,
             notInitialized: false
         };
     }
 
     const cachedEntry = readCachedCatalog(storage, STORE_KEY, [targetInput, normalizedUrl, resolvedUrl]);
+    const isOfficialTarget = isOfficialTutorialRepoUrl(targetInput) || isOfficialTutorialRepoUrl(resolvedUrl);
     if (cachedEntry && Array.isArray(cachedEntry.items)) {
         return {
             ok: true,
-            registryUrl: cachedEntry.registryUrl || resolvedUrl,
-            registryName: cachedEntry.registryName || DEFAULT_TUTORIALS_NAME,
+            isOfficial: isOfficialTarget,
+            registryUrl: isOfficialTarget ? '' : (cachedEntry.registryUrl || resolvedUrl),
+            registryName: isOfficialTarget ?
+                DEFAULT_TUTORIALS_NAME :
+                (cachedEntry.registryName || DEFAULT_TUTORIALS_NAME),
             tutorials: cachedEntry.items,
-            config,
+            config: getSanitizedTutorialConfigForRenderer(storage),
             offlineFallback: true,
             notInitialized: false,
-            warning: lastError ? lastError.message : 'Using cached tutorials offline.'
+            warning: sanitizeErrorForUi(
+                lastError ? lastError.message : 'Using cached tutorials offline.',
+                isOfficialTarget
+            )
         };
     }
 
@@ -912,24 +1005,136 @@ const fetchOnlineTutorialsRegistry = async (registryUrl, storage, options = {}) 
         const repoLabel = repoInfo ? `${repoInfo.owner}/${repoInfo.repo}` : resolvedUrl;
         return {
             ok: false,
-            notInitialized: true,
-            registryUrl: resolvedUrl,
+            isOfficial: isOfficialTarget,
+            notInitialized: !isOfficialTarget,
+            registryUrl: isOfficialTarget ? '' : resolvedUrl,
             tutorials: [],
-            config,
+            config: getSanitizedTutorialConfigForRenderer(storage),
             sampleManifest: SAMPLE_TUTORIALS_JSON,
-            error: `Repository "${repoLabel}" does not contain tutorials.json yet.`
+            error: isOfficialTarget ?
+                'MKE Official online tutorials are temporarily unavailable.' :
+                `Repository "${repoLabel}" does not contain tutorials.json or .mket files yet.`
         };
     }
 
     return {
         ok: false,
+        isOfficial: isOfficialTarget,
         offlineFallback: false,
-        registryUrl: resolvedUrl,
+        registryUrl: isOfficialTarget ? '' : resolvedUrl,
         tutorials: [],
-        config,
+        config: getSanitizedTutorialConfigForRenderer(storage),
         sampleManifest: SAMPLE_TUTORIALS_JSON,
-        error: lastError ? lastError.message : 'Unable to fetch online tutorials.'
+        error: sanitizeErrorForUi(
+            lastError ? lastError.message : 'Unable to fetch online tutorials.',
+            isOfficialTarget
+        )
     };
+};
+
+/**
+ * Fetch and merge tutorials from:
+ * 1) MKE's built-in official repository (always active in background, never exposed or removable)
+ * 2) All user-added repositories in `userRegistries`.
+ * @param {object} storage - ElectronStore instance.
+ * @param {object} [options] - `{timeoutMs}` fetch options.
+ * @returns {Promise.<object>} merged tutorial catalog + per-repo statuses + sanitized config.
+ */
+const fetchAllOnlineTutorials = async (storage, options = {}) => {
+    const config = getOnlineTutorialConfig(storage);
+    const userRepos = extractUserRegistries(config);
+
+    const officialRes = await fetchOnlineTutorialsRegistry(DEFAULT_TUTORIALS_URL, storage, options);
+    const merged = [];
+    const seenIds = new Set();
+
+    const appendUniqueTutorials = items => {
+        if (!Array.isArray(items)) {
+            return 0;
+        }
+        let addedCount = 0;
+        items.forEach(item => {
+            if (!item || !item.id || seenIds.has(item.id)) {
+                return;
+            }
+            seenIds.add(item.id);
+            merged.push(item);
+            addedCount++;
+        });
+        return addedCount;
+    };
+
+    const officialCount = appendUniqueTutorials(officialRes && officialRes.tutorials);
+    let anyOffline = Boolean(officialRes && officialRes.offlineFallback);
+
+    const userRepoStatuses = [];
+    for (let i = 0; i < userRepos.length; i++) {
+        const repo = userRepos[i];
+        const res = await fetchOnlineTutorialsRegistry(repo.url, storage, options);
+        const count = res && res.ok ? appendUniqueTutorials(res.tutorials) : 0;
+        if (res && res.offlineFallback) {
+            anyOffline = true;
+        }
+        userRepoStatuses.push({
+            url: repo.url,
+            name: (res && res.registryName) || repo.name || repo.url,
+            count,
+            ok: Boolean(res && res.ok),
+            offlineFallback: Boolean(res && res.offlineFallback),
+            notInitialized: Boolean(res && res.notInitialized),
+            error: res && res.ok ? '' : ((res && res.error) || 'Failed to load repository.')
+        });
+    }
+
+    const sanitizedConfig = getSanitizedTutorialConfigForRenderer(storage);
+    return {
+        ok: Boolean((officialRes && officialRes.ok) || userRepoStatuses.some(r => r.ok)),
+        tutorials: merged,
+        officialCount,
+        userRegistries: sanitizedConfig.userRegistries,
+        repoStatuses: userRepoStatuses,
+        config: sanitizedConfig,
+        offlineFallback: anyOffline,
+        notInitialized: false,
+        sampleManifest: SAMPLE_TUTORIALS_JSON,
+        error: officialRes && !officialRes.ok && userRepos.length === 0 ? officialRes.error : ''
+    };
+};
+
+/**
+ * Validate and add a new custom repository to the user's tutorial repository list,
+ * then return the merged catalog (built-in official MKE + all user repositories).
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} rawInput - GitHub `owner/repo`, GitHub URL, `tutorials.json` URL, or `.mket`/`.zip` URL.
+ * @param {object} [options] - `{timeoutMs}` fetch options.
+ * @returns {Promise.<object>} merged catalog result with status of the newly added repo.
+ */
+const addUserTutorialRegistry = async (storage, rawInput, options = {}) => {
+    const cleanInput = String(rawInput || '').trim();
+    if (!cleanInput) {
+        return {
+            ok: false,
+            error: 'Please enter a GitHub repo (owner/repo) or URL.',
+            tutorials: []
+        };
+    }
+    if (isOfficialTutorialRepoUrl(cleanInput)) {
+        const current = await fetchAllOnlineTutorials(storage, options);
+        return Object.assign({}, current, {
+            ok: true,
+            alreadyBuiltIn: true
+        });
+    }
+    const singleRes = await fetchOnlineTutorialsRegistry(cleanInput, storage, options);
+    const merged = await fetchAllOnlineTutorials(storage, options);
+    if (!singleRes || !singleRes.ok) {
+        return Object.assign({}, merged, {
+            ok: false,
+            notInitialized: Boolean(singleRes && singleRes.notInitialized),
+            error: (singleRes && singleRes.error) || 'Unable to load repository.'
+        });
+    }
+    return merged;
 };
 
 const extractProjectExtension = rawPath => {
@@ -1095,12 +1300,17 @@ export {
     SAMPLE_TUTORIALS_JSON,
     STORE_KEY,
     addOrActivateTutorialRegistry,
+    addUserTutorialRegistry,
     cacheTutorialAssets,
+    extractUserRegistries,
+    fetchAllOnlineTutorials,
     fetchOnlineTutorialsRegistry,
     getOnlineTutorialConfig,
     getSampleProjectCachePath,
+    getSanitizedTutorialConfigForRenderer,
     getTutorialProjectsCacheDir,
     importLocalTutorialsManifest,
+    isOfficialTutorialRepoUrl,
     loadTutorialSampleProject,
     normalizeLocalizedText,
     normalizeTutorialEntry,

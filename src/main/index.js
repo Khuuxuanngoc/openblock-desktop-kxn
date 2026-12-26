@@ -69,8 +69,10 @@ import {
 } from './customTutorialsStore';
 import {
     addOrActivateTutorialRegistry,
-    fetchOnlineTutorialsRegistry,
+    addUserTutorialRegistry,
+    fetchAllOnlineTutorials,
     getOnlineTutorialConfig,
+    getSanitizedTutorialConfigForRenderer,
     importLocalTutorialsManifest,
     loadTutorialSampleProject,
     removeTutorialRegistryUrl
@@ -1412,26 +1414,42 @@ ipcMain.handle('online-boards:remove-registry', (event, registryUrl) => ({
 
 ipcMain.handle('online-tutorials:get-config', () => ({
     ok: true,
-    config: getOnlineTutorialConfig(storage)
+    config: getSanitizedTutorialConfigForRenderer(storage)
 }));
 
 ipcMain.handle('online-tutorials:fetch-registry', async (event, registryUrl) => {
     try {
-        return await fetchOnlineTutorialsRegistry(registryUrl, storage);
+        if (typeof registryUrl === 'string' && registryUrl.trim()) {
+            return await addUserTutorialRegistry(storage, registryUrl);
+        }
+        return await fetchAllOnlineTutorials(storage);
     } catch (err) {
         return {
             ok: false,
             error: err.message,
-            config: getOnlineTutorialConfig(storage),
+            config: getSanitizedTutorialConfigForRenderer(storage),
             tutorials: []
         };
     }
 });
 
-ipcMain.handle('online-tutorials:remove-registry', (event, registryUrl) => ({
-    ok: true,
-    config: removeTutorialRegistryUrl(storage, registryUrl)
-}));
+ipcMain.handle('online-tutorials:add-registry', async (event, registryUrl) => {
+    try {
+        return await addUserTutorialRegistry(storage, registryUrl);
+    } catch (err) {
+        return {
+            ok: false,
+            error: err.message,
+            config: getSanitizedTutorialConfigForRenderer(storage),
+            tutorials: []
+        };
+    }
+});
+
+ipcMain.handle('online-tutorials:remove-registry', (event, registryUrl) => {
+    removeTutorialRegistryUrl(storage, registryUrl);
+    return fetchAllOnlineTutorials(storage);
+});
 
 ipcMain.handle('online-tutorials:load-project', async (event, projectUrl, tutorialId) => {
     try {

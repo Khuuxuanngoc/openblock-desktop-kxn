@@ -293,7 +293,7 @@ class DeviceLibrary extends React.PureComponent {
             rawURL: device.iconURL || deviceIcon,
             ...device
         }));
-        registerCardBuyUrls('device', deviceLibraryThumbnailData);
+        registerCardBuyUrls('device', deviceLibraryThumbnailData, this.props.locale);
 
         return (
             <React.Fragment>
@@ -314,6 +314,7 @@ class DeviceLibrary extends React.PureComponent {
                 ) : null}
                 {this.state.boardManagerModalOpen ? (
                     <BoardManagerModal
+                        locale={this.props.locale}
                         onBoardsChanged={this.handleRefreshDeviceList}
                         onImportConfig={this.handleImportConfig}
                         onOpenCustomBoardModal={this.handleOpenCustomBoardModal}
@@ -375,6 +376,7 @@ class DeviceLibrary extends React.PureComponent {
 DeviceLibrary.propTypes = {
     deviceData: PropTypes.instanceOf(Array).isRequired,
     intl: intlShape.isRequired,
+    locale: PropTypes.string,
     onDeviceSelected: PropTypes.func,
     onRequestClose: PropTypes.func,
     onSetDeviceData: PropTypes.func.isRequired,
@@ -382,7 +384,8 @@ DeviceLibrary.propTypes = {
 };
 
 const mapStateToProps = state => ({
-    deviceData: state.scratchGui.deviceData.deviceData
+    deviceData: state.scratchGui.deviceData.deviceData,
+    locale: state.locales.locale
 });
 
 const mapDispatchToProps = dispatch => ({

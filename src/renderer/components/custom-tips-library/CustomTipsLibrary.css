@@ -271,7 +271,7 @@
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
-    overflow: hidden;
+    overflow: visible;
     display: flex;
     flex-direction: column;
     cursor: pointer;
@@ -287,6 +287,7 @@
 .cardImageWrap {
     position: relative;
     height: 145px;
+    border-radius: 10px 10px 0 0;
     background: linear-gradient(135deg, #e0f2fe 0%, #f1f5f9 100%);
     display: flex;
     align-items: center;

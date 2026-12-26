@@ -9,6 +9,7 @@ import {
     sanitizeAssetFileName,
     unpackTutorialsFromArchiveBuffer
 } from '../common/tutorialPackage';
+import {isOfficialRegistryUrl} from '../common/developerAttribution';
 import {
     DEFAULT_TUTORIALS_NAME,
     DEFAULT_TUTORIALS_REPO,
@@ -262,7 +263,11 @@ const normalizeTutorialEntry = (rawItem, baseUrl, index = 0) => {
         packageUrl,
         steps,
         source: 'online',
-        registryUrl: baseUrl
+        registryUrl: baseUrl,
+        sourceRegistryUrl: baseUrl,
+        developerOrigin: /^https?:\/\//i.test(String(baseUrl || '')) ?
+            (isOfficialRegistryUrl(baseUrl) ? 'official' : 'third-party') :
+            'user'
     };
 };
 
@@ -521,7 +526,11 @@ const materializeArchiveTutorials = async (packageUrl, overrideMeta, registryUrl
             steps,
             source: 'online',
             isOnline: true,
-            registryUrl
+            registryUrl,
+            sourceRegistryUrl: registryUrl || cleanUrl,
+            developerOrigin: /^https?:\/\//i.test(String(registryUrl || cleanUrl)) ?
+                (isOfficialRegistryUrl(registryUrl || cleanUrl) ? 'official' : 'third-party') :
+                'user'
         });
     }
     return results;

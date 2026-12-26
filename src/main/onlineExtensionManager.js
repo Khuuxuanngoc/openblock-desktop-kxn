@@ -3,9 +3,11 @@ import fs from 'fs-extra';
 import path from 'path';
 import {URL} from 'url';
 
+import {isOfficialRegistryUrl} from '../common/developerAttribution';
 import {
     importCustomExtensionFromFile,
-    listCustomExtensions
+    listCustomExtensions,
+    saveExtensionOriginMetadata
 } from './customExtensionsStore';
 import {
     DEFAULT_REGISTRY_NAME,
@@ -380,6 +382,8 @@ const normalizeRegistryItems = (rawItems, baseUrl, locale = 'en') => {
                 supportDevice: Array.isArray(item.supportDevice) && item.supportDevice.length > 0 ?
                     item.supportDevice.slice() :
                     ['*'],
+                developerOrigin: isOfficialRegistryUrl(baseUrl) ? 'official' : 'third-party',
+                sourceRegistryUrl: baseUrl,
                 isInstalled: Boolean(installedExt),
                 installedVersion,
                 hasUpdate
@@ -637,6 +641,21 @@ const installOnlineExtension = async (payload, storage, locale = 'en') => {
         importResult = await resolveGitHubRepoSource(repoInfo, storage, locale, true);
     } else {
         importResult = await downloadAndImportArchiveUrl(rawTarget, locale, '.zip');
+    }
+
+    const sourceRegUrl = (payload && (payload.registryUrl || payload.sourceRegistryUrl)) || rawTarget;
+    const devOrigin = isOfficialRegistryUrl(sourceRegUrl) ? 'official' : 'third-party';
+    if (importResult && Array.isArray(importResult.imported)) {
+        importResult.imported.forEach(item => {
+            if (item && item.extDir) {
+                saveExtensionOriginMetadata(item.extDir, {
+                    developerOrigin: devOrigin,
+                    sourceRegistryUrl: sourceRegUrl
+                });
+            }
+        });
+        const refreshedLocal = listCustomExtensions(locale);
+        importResult.extensions = refreshedLocal.extensions;
     }
 
     let refreshedRegistry = null;

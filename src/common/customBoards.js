@@ -521,7 +521,7 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
             baseBoard,
         name: name,
         version: rawConfig.version ? String(rawConfig.version).trim() : '1.0.0',
-        manufactor: rawConfig.manufactor ? String(rawConfig.manufactor).trim() : 'Custom',
+        manufactor: rawConfig.manufactor ? String(rawConfig.manufactor).trim() : 'User',
         description: rawConfig.description ?
             String(rawConfig.description).trim() :
             `Custom board based on ${baseTemplate.label || baseBoard}.`,
@@ -552,6 +552,16 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     }
     if (rawConfig.firmware || baseTemplate.firmware) {
         normalized.firmware = rawConfig.firmware || baseTemplate.firmware;
+    }
+    if (
+        rawConfig.developerOrigin === 'official' ||
+        rawConfig.developerOrigin === 'user' ||
+        rawConfig.developerOrigin === 'third-party'
+    ) {
+        normalized.developerOrigin = rawConfig.developerOrigin;
+    }
+    if (typeof rawConfig.sourceRegistryUrl === 'string' && rawConfig.sourceRegistryUrl.trim()) {
+        normalized.sourceRegistryUrl = rawConfig.sourceRegistryUrl.trim();
     }
     if (typeof rawConfig.firmwareUrl === 'string' && rawConfig.firmwareUrl.trim()) {
         normalized.firmwareUrl = rawConfig.firmwareUrl.trim();
@@ -652,6 +662,12 @@ const toSerializableBoardConfig = board => {
     }
     if (normalized.firmware) {
         out.firmware = normalized.firmware;
+    }
+    if (normalized.developerOrigin) {
+        out.developerOrigin = normalized.developerOrigin;
+    }
+    if (normalized.sourceRegistryUrl) {
+        out.sourceRegistryUrl = normalized.sourceRegistryUrl;
     }
     if (normalized.firmwareUrl) {
         out.firmwareUrl = normalized.firmwareUrl;

@@ -22,7 +22,9 @@ import programLanguageCppIconURL from 'openblock-gui/src/components/library-item
 import programLanguagePythonIconURL from 'openblock-gui/src/components/library-item/program-language-python.svg';
 import programLanguageMicroPythonIconURL from 'openblock-gui/src/components/library-item/program-language-microPython.svg';
 
-import {getCardBuyUrl} from './cardLinksRegistry';
+import {resolveDeveloperAttribution} from '../../../common/developerAttribution';
+import {getCardBuyUrl, getCardDeveloperMeta} from './cardLinksRegistry';
+import DeveloperBadge from './DeveloperBadge.jsx';
 import customStyles from './CustomLibraryItem.css';
 
 /* eslint-disable react/prefer-stateless-function */
@@ -30,6 +32,27 @@ class LibraryItemComponent extends React.PureComponent {
     render () {
         const buyUrl = this.props.buyUrl || getCardBuyUrl(this.props.deviceId, this.props.extensionId);
         const isDeviceOrExt = Boolean(this.props.extensionId || this.props.deviceId);
+        const registeredDevMeta = getCardDeveloperMeta(this.props.deviceId, this.props.extensionId);
+        const resolvedDevMeta = registeredDevMeta || resolveDeveloperAttribution(
+            {
+                author: this.props.author,
+                manufactor: this.props.manufactor,
+                deviceId: this.props.deviceId,
+                extensionId: this.props.extensionId
+            },
+            this.props.deviceId && !this.props.extensionId ? 'device' : 'extension',
+            'en'
+        );
+
+        const showAuthorBadge = Boolean(
+            resolvedDevMeta.displayAuthor &&
+            (
+                Boolean(this.props.extensionId) ||
+                resolvedDevMeta.origin !== 'upstream' ||
+                Boolean(this.props.author)
+            )
+        );
+        const showMetadataFirstRow = Boolean(this.props.version || showAuthorBadge);
 
         if (this.props.featured) {
             return (
@@ -37,6 +60,7 @@ class LibraryItemComponent extends React.PureComponent {
                     className={classNames(
                         styles.libraryItem,
                         styles.featuredItem,
+                        customStyles.featuredItemOverflowVisible,
                         {
                             [styles.disabled]: this.props.disabled
                         },
@@ -45,7 +69,7 @@ class LibraryItemComponent extends React.PureComponent {
                     )}
                     onClick={this.props.onClick}
                 >
-                    <div className={styles.featuredImageContainer}>
+                    <div className={classNames(styles.featuredImageContainer, customStyles.featuredImageClip)}>
                         {this.props.disabled ? (
                             <div className={styles.comingSoonText}>
                                 <FormattedMessage
@@ -150,8 +174,13 @@ class LibraryItemComponent extends React.PureComponent {
                                 </div>
                             </div>
                         ) : null}
-                    {this.props.author || this.props.version ? (
-                        <div className={styles.featuredExtensionMetadataFirstRow}>
+                    {showMetadataFirstRow ? (
+                        <div
+                            className={classNames(
+                                styles.featuredExtensionMetadataFirstRow,
+                                customStyles.metadataRowSolidHover
+                            )}
+                        >
                             <div className={styles.featuredExtensionVersion}>
                                 {this.props.version ? (
                                     <div>
@@ -168,8 +197,8 @@ class LibraryItemComponent extends React.PureComponent {
                                     </div>
                                 ) : null}
                             </div>
-                            <div className={styles.featuredExtensionAuthor}>
-                                {this.props.author ? (
+                            {showAuthorBadge ? (
+                                <div className={styles.featuredExtensionAuthor}>
                                     <div>
                                         <div>
                                             <FormattedMessage
@@ -178,12 +207,15 @@ class LibraryItemComponent extends React.PureComponent {
                                                 id="gui.extensionLibrary.author"
                                             />
                                         </div>
-                                        <div className={styles.featuredExtensionAuthorDetail}>
-                                            {this.props.author}
+                                        <div className={classNames(styles.featuredExtensionAuthorDetail, customStyles.authorRowWrap)}>
+                                            <DeveloperBadge
+                                                developerInfo={resolvedDevMeta}
+                                                placement="top"
+                                            />
                                         </div>
                                     </div>
-                                ) : null}
-                            </div>
+                                </div>
+                            ) : null}
                         </div>
                     ) : null}
                     {this.props.programMode || this.props.programLanguage ? (

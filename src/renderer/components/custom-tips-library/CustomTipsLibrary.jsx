@@ -16,6 +16,7 @@ import {setProjectTitle} from 'openblock-gui/src/reducers/project-title';
 
 import {createTimestampHex} from '../../../common/hexId';
 import {createAddonSlotComponent} from '../../addonRuntime';
+import DeveloperBadge from '../custom-library-item/DeveloperBadge.jsx';
 import {
     loadSampleProjectIntoVm,
     pickLocalizedField,
@@ -762,13 +763,20 @@ class CustomTipsLibrary extends React.PureComponent {
                                                         {descText}
                                                     </div>
                                                 ) : null}
-                                                {item.deviceId ? (
-                                                    <div className={styles.cardMetaRow}>
+                                                <div className={styles.cardMetaRow}>
+                                                    <DeveloperBadge
+                                                        item={item}
+                                                        kind="tutorial"
+                                                        locale={locale}
+                                                        placement="top"
+                                                        prefixLabel="Author:"
+                                                    />
+                                                    {item.deviceId ? (
                                                         <span className={styles.metaBadge}>
                                                             {item.deviceId}
                                                         </span>
-                                                    </div>
-                                                ) : null}
+                                                    ) : null}
+                                                </div>
                                                 <div className={styles.cardFooter}>
                                                     <button
                                                         className={styles.openGuideBtn}

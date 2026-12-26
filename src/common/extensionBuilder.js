@@ -276,7 +276,7 @@ const createDefaultBuilderProject = (preset = 'arduino') => {
                 extensionTarget: EXTENSION_TARGETS.DEVICE,
                 deviceLanguage: 'dual',
                 version: '0.0.1',
-                author: 'MakerEDU',
+                author: 'User',
                 description: 'Hybrid device extension supporting both Arduino C++ and MicroPython.',
                 tag: 'actuator',
                 learnMore: '',
@@ -360,7 +360,7 @@ const createDefaultBuilderProject = (preset = 'arduino') => {
                 extensionId: 'myMicroPython',
                 extensionTarget: EXTENSION_TARGETS.DEVICE,
                 version: '0.0.1',
-                author: 'Maker',
+                author: 'User',
                 description: 'Custom MicroPython extension built with Extension Builder.',
                 tag: 'actuator',
                 learnMore: '',
@@ -431,7 +431,7 @@ const createDefaultBuilderProject = (preset = 'arduino') => {
                 extensionId: 'mySpriteIot',
                 extensionTarget: EXTENSION_TARGETS.SPRITE,
                 version: '0.0.1',
-                author: 'MakerEDU Internal',
+                author: 'User',
                 description: 'Custom Sprite JavaScript extension (HTTP / IoT / AI).',
                 tag: 'communication',
                 learnMore: '',
@@ -496,7 +496,7 @@ const createDefaultBuilderProject = (preset = 'arduino') => {
             extensionId: 'myHardware',
             extensionTarget: EXTENSION_TARGETS.DEVICE,
             version: '0.0.1',
-            author: 'Maker',
+            author: 'User',
             description: 'Custom hardware extension built with Extension Builder.',
             tag: 'actuator',
             learnMore: '',
@@ -730,7 +730,7 @@ const compileSpriteBuilderProject = (project, options = {}) => {
     const extensionId = sanitizeExtensionId(meta.extensionId, meta.name || 'customSpriteExt');
     const name = String(meta.name || extensionId).trim() || extensionId;
     const version = String(meta.version || '0.0.1').trim() || '0.0.1';
-    const author = String(meta.author || 'MakerEDU').trim();
+    const author = String(meta.author || 'User').trim();
     const description = String(meta.description || `${name} sprite extension.`).trim();
     const learnMore = String(meta.learnMore || '').trim();
     const helpLink = String(meta.helpLink || '').trim();
@@ -1095,7 +1095,7 @@ const compileBuilderProject = (project, options = {}) => {
     const prefix = toMsgPrefix(extensionId);
     const name = String(meta.name || extensionId).trim() || extensionId;
     const version = String(meta.version || '0.0.1').trim() || '0.0.1';
-    const author = String(meta.author || 'Custom Author').trim();
+    const author = String(meta.author || 'User').trim();
     const description = String(meta.description || `${name} extension.`).trim();
     const learnMore = String(meta.learnMore || '').trim();
     const helpLink = String(meta.helpLink || '').trim();

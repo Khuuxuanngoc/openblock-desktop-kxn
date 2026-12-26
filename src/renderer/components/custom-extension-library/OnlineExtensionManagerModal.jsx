@@ -8,6 +8,7 @@ import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite
 
 import {createAddonSlotComponent} from '../../addonRuntime';
 import CardExternalLinks from '../custom-library-item/CardExternalLinks.jsx';
+import DeveloperBadge from '../custom-library-item/DeveloperBadge.jsx';
 import styles from './OnlineExtensionManagerModal.css';
 
 class OnlineExtensionManagerModal extends React.Component {
@@ -524,6 +525,16 @@ class OnlineExtensionManagerModal extends React.Component {
                             {item.description ? (
                                 <p className={styles.cardDesc}>{item.description}</p>
                             ) : null}
+                            <div className={styles.cardDevices}>
+                                <DeveloperBadge
+                                    item={item}
+                                    kind="extension"
+                                    locale={this.props.locale}
+                                    placement="bottom"
+                                    prefixLabel="Developers:"
+                                    showOriginTag
+                                />
+                            </div>
                             <div className={styles.cardDevices}>
                                 {`Devices: ${(item.supportDevice || ['*']).join(', ')}`}
                             </div>

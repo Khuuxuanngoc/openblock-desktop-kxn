@@ -75,7 +75,7 @@ const generateExtensionFiles = form => {
     const extensionId = sanitizeExtensionId(form.extensionId, form.name || 'customExtension');
     const name = (form.name && String(form.name).trim()) || extensionId;
     const version = (form.version && String(form.version).trim()) || '0.0.1';
-    const author = (form.author && String(form.author).trim()) || 'Custom Author';
+    const author = (form.author && String(form.author).trim()) || 'User';
     const description = (form.description && String(form.description).trim()) || `${name} custom extension.`;
     const learnMore = (form.learnMore && String(form.learnMore).trim()) || '';
     const helpLink = (form.helpLink && String(form.helpLink).trim()) || '';

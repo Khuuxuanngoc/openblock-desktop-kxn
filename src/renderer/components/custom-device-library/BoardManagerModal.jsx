@@ -8,6 +8,7 @@ import deviceIcon from 'openblock-gui/src/components/action-menu/icon--sprite.sv
 
 import {createAddonSlotComponent} from '../../addonRuntime';
 import CardExternalLinks from '../custom-library-item/CardExternalLinks.jsx';
+import DeveloperBadge from '../custom-library-item/DeveloperBadge.jsx';
 import styles from '../custom-extension-library/OnlineExtensionManagerModal.css';
 
 class BoardManagerModal extends React.Component {
@@ -585,6 +586,16 @@ class BoardManagerModal extends React.Component {
                                 <p className={styles.cardDesc}>{item.description}</p>
                             ) : null}
                             <div className={styles.cardDevices}>
+                                <DeveloperBadge
+                                    item={item}
+                                    kind="device"
+                                    locale={this.props.locale}
+                                    placement="bottom"
+                                    prefixLabel="Author:"
+                                    showOriginTag
+                                />
+                            </div>
+                            <div className={styles.cardDevices}>
                                 {`Base: ${item.baseBoard || 'custom'} • Manufacturer: ${item.manufactor}`}
                             </div>
                             <CardExternalLinks
@@ -750,6 +761,7 @@ class BoardManagerModal extends React.Component {
 }
 
 BoardManagerModal.propTypes = {
+    locale: PropTypes.string,
     onBoardsChanged: PropTypes.func,
     onImportConfig: PropTypes.func,
     onOpenCustomBoardModal: PropTypes.func,

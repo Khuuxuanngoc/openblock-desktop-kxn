@@ -369,7 +369,7 @@ class ExtensionLibrary extends React.PureComponent {
         } else {
             extensionLibraryThumbnailData = filterAndSort(this.state.deviceExtensions);
         }
-        registerCardBuyUrls('extension', extensionLibraryThumbnailData);
+        registerCardBuyUrls('extension', extensionLibraryThumbnailData, this.props.locale);
 
         const {statusNotice} = this.state;
 

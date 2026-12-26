@@ -5,6 +5,7 @@ import path from 'path';
 import {URL} from 'url';
 
 import defaultBoardsSnapshot from './defaultBoardsSnapshot.json';
+import {isOfficialRegistryUrl} from '../common/developerAttribution';
 import {normalizeCustomBoardConfig} from '../common/customBoards';
 import {
     importCustomBoardFromFile,
@@ -598,6 +599,8 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
                 downloadUrl: latest ? latest.downloadUrl : '',
                 inlineConfig: latest ? latest.inlineConfig : null,
                 versions,
+                developerOrigin: isOfficialRegistryUrl(baseUrl) ? 'official' : 'third-party',
+                sourceRegistryUrl: baseUrl,
                 defaultInstalled: Boolean(item.defaultInstalled),
                 isInstalled: Boolean(installedBoard),
                 installedVersion,
@@ -614,8 +617,15 @@ const normalizeBoardRegistryItems = (rawItems, baseUrl) => {
  * install result.
  */
 const installBoardFromSource = async payload => {
+    const sourceRegUrl = String((payload && (payload.registryUrl || payload.downloadUrl)) || '').trim();
+    const resolvedOrigin = (payload && payload.developerOrigin) ||
+        (sourceRegUrl ? (isOfficialRegistryUrl(sourceRegUrl) ? 'official' : 'third-party') : 'third-party');
+
     if (payload && payload.inlineConfig && !payload.downloadUrl) {
-        const inline = Object.assign({}, payload.inlineConfig);
+        const inline = Object.assign({}, payload.inlineConfig, {
+            developerOrigin: resolvedOrigin,
+            sourceRegistryUrl: sourceRegUrl
+        });
         applyResolvedBoardIcons(inline, payload);
         await cacheImageFields([inline], BOARD_IMAGE_FIELDS);
         const saveRes = saveCustomBoard(inline);
@@ -679,18 +689,13 @@ const installBoardFromSource = async payload => {
                 const jsonPath = path.join(stagingDir, norm);
                 latestRes = importCustomBoardFromFile(jsonPath);
                 for (const boardItem of latestRes.imported) {
-                    const cachedItem = Object.assign({}, boardItem);
+                    const cachedItem = Object.assign({}, boardItem, {
+                        developerOrigin: resolvedOrigin,
+                        sourceRegistryUrl: sourceRegUrl
+                    });
                     await cacheImageFields([cachedItem], BOARD_IMAGE_FIELDS);
-                    if (
-                        cachedItem.iconURL !== boardItem.iconURL ||
-                        cachedItem.connectionIconURL !== boardItem.connectionIconURL ||
-                        cachedItem.connectionSmallIconURL !== boardItem.connectionSmallIconURL
-                    ) {
-                        latestRes = saveCustomBoard(cachedItem);
-                        imported.push(latestRes.board);
-                    } else {
-                        imported.push(boardItem);
-                    }
+                    latestRes = saveCustomBoard(cachedItem);
+                    imported.push(latestRes.board);
                 }
             }
             return {
@@ -719,7 +724,10 @@ const installBoardFromSource = async payload => {
     let latestRes = null;
     const baseFileUrl = res.finalUrl || normalizedUrl;
     for (const entry of entries) {
-        const withIcon = Object.assign({}, entry);
+        const withIcon = Object.assign({}, entry, {
+            developerOrigin: resolvedOrigin,
+            sourceRegistryUrl: sourceRegUrl || baseFileUrl
+        });
         applyResolvedBoardIcons(withIcon, payload || {});
         ['learnMore', 'helpLink', 'buyUrl'].forEach(field => {
             if (!withIcon[field] && payload && typeof payload[field] === 'string' && payload[field].trim()) {

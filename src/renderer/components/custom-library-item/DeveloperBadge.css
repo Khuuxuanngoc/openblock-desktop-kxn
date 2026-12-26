@@ -1,0 +1,112 @@
+.badgeWrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    cursor: help;
+}
+
+.prefix {
+    font-size: inherit;
+    color: inherit;
+    opacity: 0.85;
+    white-space: nowrap;
+}
+
+.authorText {
+    font-weight: 600;
+    border-bottom: 1px dotted currentColor;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 165px;
+}
+
+.originPill {
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+.originOfficial {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.originUpstream {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.originUser {
+    background: #ecfdf5;
+    color: #047857;
+}
+
+.originThirdParty {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.tooltip {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 240px;
+    min-width: 170px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: rgba(24, 26, 31, 0.94);
+    color: #ffffff;
+    font-size: 0.74rem;
+    font-weight: 500;
+    line-height: 1.38;
+    text-align: left;
+    white-space: normal;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    z-index: 90;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.12s ease;
+}
+
+.tooltipTop {
+    bottom: calc(100% + 7px);
+}
+
+.tooltipTop::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    margin-left: -5px;
+    border-width: 5px;
+    border-style: solid;
+    border-color: rgba(24, 26, 31, 0.94) transparent transparent transparent;
+}
+
+.tooltipBottom {
+    top: calc(100% + 7px);
+}
+
+.tooltipBottom::after {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    margin-left: -5px;
+    border-width: 5px;
+    border-style: solid;
+    border-color: transparent transparent rgba(24, 26, 31, 0.94) transparent;
+}
+
+.badgeWrap:hover .tooltip,
+.badgeWrap:focus-within .tooltip {
+    opacity: 1;
+    visibility: visible;
+}

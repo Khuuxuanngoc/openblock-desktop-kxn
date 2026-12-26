@@ -258,6 +258,16 @@ const loadExtensionMetadataFromDir = (extDir, locale = 'en') => {
         tags.push('custom');
     }
 
+    let originMeta = null;
+    const originMetaPath = path.join(extDir, '.mke-meta.json');
+    if (fs.existsSync(originMetaPath)) {
+        try {
+            originMeta = fs.readJsonSync(originMetaPath);
+        } catch (_) {
+            originMeta = null;
+        }
+    }
+
     return {
         ...content,
         extensionId: extensionId,
@@ -284,6 +294,8 @@ const loadExtensionMetadataFromDir = (extDir, locale = 'en') => {
         toolbox: toolboxRel,
         translations: translationsRel,
         isCustomExtension: true,
+        developerOrigin: (originMeta && originMeta.developerOrigin) || '',
+        sourceRegistryUrl: (originMeta && originMeta.sourceRegistryUrl) || '',
         extDir: extDir
     };
 };
@@ -805,6 +817,22 @@ const exportCustomExtensionToZip = async (payload, targetZipPath) => {
  * @returns {{ok: boolean, extensions: Array.<object>, extensionsDir: string}}
  * delete result with updated extension list.
  */
+/**
+ * Persist provenance metadata (official vs third-party registry URL) inside an extension directory.
+ * @param {string} extDir - extension directory on disk.
+ * @param {object} meta - `{developerOrigin, sourceRegistryUrl}`.
+ */
+const saveExtensionOriginMetadata = (extDir, meta) => {
+    if (!extDir || !fs.existsSync(extDir)) {
+        return;
+    }
+    const metaPath = path.join(extDir, '.mke-meta.json');
+    fs.writeJsonSync(metaPath, {
+        developerOrigin: (meta && meta.developerOrigin) || 'third-party',
+        sourceRegistryUrl: (meta && meta.sourceRegistryUrl) || ''
+    }, {spaces: 2});
+};
+
 const deleteCustomExtension = (extensionId, locale = 'en') => {
     const extDir = findExtensionDirById(extensionId);
     if (extDir) {
@@ -832,5 +860,6 @@ export {
     importCustomExtensionFromFolder,
     listCustomExtensions,
     readLibFilesRecursive,
-    saveCustomExtension
+    saveCustomExtension,
+    saveExtensionOriginMetadata
 };

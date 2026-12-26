@@ -27,8 +27,7 @@ import {
 import {
     getCachedUserCustomExtensionsInfo,
     isSpriteExtensionBuilderEnabled,
-    subscribeExtensionBuilderPolicy,
-    toggleSpriteExtensionBuilderInternal
+    subscribeExtensionBuilderPolicy
 } from '../../customExtensionsRuntime';
 
 import BlockPreview from './BlockPreview.jsx';
@@ -123,7 +122,6 @@ class CustomExtensionModal extends React.Component {
             'handleInsertParamIntoCpp',
             'handleInsertSpriteSnippet',
             'handleToggleCppFieldMode',
-            'handleKeyDown',
             'handleOpenCppCodeEditor',
             'handleOpenLibCodeEditor',
             'handleOpenRawCodeEditor',
@@ -201,34 +199,47 @@ class CustomExtensionModal extends React.Component {
 
     componentDidMount () {
         this._unsubBuilderPolicy = subscribeExtensionBuilderPolicy(policy => {
-            this.setState({allowSpriteBuilder: Boolean(policy && policy.allowSpriteBuilder)});
+            const enabled = Boolean(policy && policy.allowSpriteBuilder);
+            this.setState(prev => {
+                const nextState = {
+                    allowSpriteBuilder: enabled,
+                    notice: {
+                        type: enabled ? 'success' : 'info',
+                        text: enabled ?
+                            'MKE Internal: Sprite (JavaScript) Builder mode is now UNLOCKED.' :
+                            'MKE Internal: Sprite (JavaScript) Builder mode hidden.'
+                    }
+                };
+                if (!enabled) {
+                    const meta = (prev.project && prev.project.meta) || {};
+                    const isCurrentlySprite = String(meta.extensionTarget || '').toLowerCase() ===
+                        EXTENSION_TARGETS.SPRITE;
+                    if (isCurrentlySprite) {
+                        const fresh = createDefaultBuilderProject('arduino');
+                        nextState.project = fresh;
+                        nextState.rawFiles = compileBuilderProject(fresh, {hasLibrary: false});
+                        nextState.originalExtensionId = null;
+                        nextState.rawCodeMode = false;
+                        nextState.mainTab = 'basic';
+                        nextState.advancedTab = 'blocksJs';
+                        nextState.activeLangTab = 'arduino';
+                        nextState.libFiles = [];
+                        nextState.selectedLibIndex = 0;
+                        nextState.selectedCategoryIndex = 0;
+                        nextState.selectedBlockIndex = 0;
+                        nextState.editingCategoryIndex = null;
+                        nextState.selectedParamIndex = 0;
+                    }
+                }
+                return nextState;
+            });
         });
-        window.addEventListener('keydown', this.handleKeyDown);
         this.loadUserExtensions();
     }
 
     componentWillUnmount () {
-        window.removeEventListener('keydown', this.handleKeyDown);
         if (this._unsubBuilderPolicy) {
             this._unsubBuilderPolicy();
-        }
-    }
-
-    handleKeyDown (event) {
-        const isModifierMatch = (event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey;
-        if (isModifierMatch && event.code === 'KeyS') {
-            event.preventDefault();
-            event.stopPropagation();
-            const enabled = toggleSpriteExtensionBuilderInternal();
-            this.setState({
-                allowSpriteBuilder: enabled,
-                notice: {
-                    type: enabled ? 'success' : 'info',
-                    text: enabled ?
-                        'MKE Internal: Sprite (JavaScript) Builder mode is now UNLOCKED.' :
-                        'MKE Internal: Sprite (JavaScript) Builder mode hidden.'
-                }
-            });
         }
     }
 
@@ -1909,13 +1920,22 @@ class CustomExtensionModal extends React.Component {
         );
     }
 
+    getVisibleUserExtensions () {
+        const {userExtensions, allowSpriteBuilder} = this.state;
+        if (allowSpriteBuilder) {
+            return userExtensions;
+        }
+        return userExtensions.filter(ext => ext && ext.target !== EXTENSION_TARGETS.SPRITE);
+    }
+
     renderSavedDrawer () {
-        const {userExtensions, extensionsDir} = this.state;
+        const {extensionsDir} = this.state;
+        const visibleExtensions = this.getVisibleUserExtensions();
         return (
             <div className={styles.drawerPanel}>
                 <div className={styles.drawerHeader}>
                     <h4 className={styles.drawerTitle}>
-                        Installed Custom Extensions ({userExtensions.length})
+                        Installed Custom Extensions ({visibleExtensions.length})
                     </h4>
                     <div className={styles.itemActions}>
                         <button
@@ -1947,11 +1967,11 @@ class CustomExtensionModal extends React.Component {
                     </p>
                 ) : null}
                 <div className={styles.savedList}>
-                    {userExtensions.length === 0 ? (
+                    {visibleExtensions.length === 0 ? (
                         <span className={styles.hint}>
                             No custom extensions installed yet.
                         </span>
-                    ) : userExtensions.map(ext => (
+                    ) : visibleExtensions.map(ext => (
                         <div
                             className={styles.savedItem}
                             key={ext.extensionId}
@@ -3248,10 +3268,10 @@ class CustomExtensionModal extends React.Component {
             infoDrawerOpen,
             savedDrawerOpen,
             project,
-            userExtensions,
             notice,
             isSaving
         } = this.state;
+        const visibleUserExtensions = this.getVisibleUserExtensions();
         const {meta} = project;
         const previewId = sanitizeExtensionId(meta.extensionId, meta.name || 'customExtension');
 
@@ -3338,7 +3358,7 @@ class CustomExtensionModal extends React.Component {
                                 type="button"
                                 onClick={this.handleToggleSavedDrawer}
                             >
-                                {`My Extensions (${userExtensions.length})`}
+                                {`My Extensions (${visibleUserExtensions.length})`}
                             </button>
                             <button
                                 className={styles.button}

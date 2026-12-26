@@ -17,3 +17,24 @@
 .featured-extension-buy-link a:hover {
     text-decoration: underline;
 }
+
+.featuredItemOverflowVisible {
+    overflow: visible;
+}
+
+.featuredImageClip {
+    overflow: hidden;
+    border-radius: 0.5rem 0.5rem 0 0;
+}
+
+.metadataRowSolidHover:hover {
+    opacity: 1;
+    z-index: 20;
+}
+
+.authorRowWrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}

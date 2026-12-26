@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
 import path from 'path';
 
+import {normalizeGifProject} from './gifMotion';
+
 const MIME_BY_EXT = {
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
@@ -206,6 +208,7 @@ const normalizeTutorialPayload = raw => {
             codeLanguage: normalizeCodeLanguage(s.codeLanguage),
             imageDataUri,
             imageRelPath,
+            gifProject: normalizeGifProject(s.gifProject),
             sampleProject: stepProject,
             deckIds
         };
@@ -222,6 +225,7 @@ const normalizeTutorialPayload = raw => {
             codeLanguage: 'cpp',
             imageDataUri: '',
             imageRelPath: '',
+            gifProject: null,
             sampleProject: null,
             deckIds: []
         });
@@ -241,14 +245,78 @@ const normalizeTutorialPayload = raw => {
         id,
         name: nameObj,
         description: descriptionObj,
-        author: typeof source.author === 'string' && source.author.trim() ? source.author.trim() : 'MKEBlock',
+        author: typeof source.author === 'string' && source.author.trim() ? source.author.trim() : 'User',
         version: typeof source.version === 'string' && source.version.trim() ? source.version.trim() : '1.0.0',
         deviceId: typeof source.deviceId === 'string' ? source.deviceId.trim() : '',
         tags: normalizeTags(source.tags),
         imageDataUri: coverImageDataUri,
         imageRelPath: coverImageRelPath,
+        gifProject: normalizeGifProject(source.gifProject),
         sampleProject: defaultSampleProject,
         steps
+    };
+};
+
+/**
+ * Serialize a `gifProject` (image slides + mouse effects) into a lightweight manifest `gifSource`
+ * object plus binary asset buffers relative to `assetPrefix`.
+ * @param {?object} gifProject - editable GIF project descriptor.
+ * @param {string} assetPrefix - relative folder prefix (e.g. `"images/gif-sources/step-1"`).
+ * @returns {?{gifSource: object, assets: Array.<{relPath: string, buffer: Buffer}>}} serialized result or null.
+ */
+const serializeGifProjectToSource = (gifProject, assetPrefix = 'images/gif-sources') => {
+    const normalizedProject = normalizeGifProject(gifProject);
+    if (!normalizedProject) {
+        return null;
+    }
+    const cleanPrefix = String(assetPrefix || 'images/gif-sources').replace(/\/+$/, '');
+    const assets = [];
+    const manifestFrames = [];
+
+    normalizedProject.frames.forEach((frame, fIdx) => {
+        if (frame.type === 'effect') {
+            manifestFrames.push({
+                type: 'effect',
+                effectType: frame.effectType,
+                name: frame.name,
+                durationMs: frame.durationMs,
+                cursor: frame.cursor
+            });
+            return;
+        }
+        let relPath = frame.imageRelPath || '';
+        const parsedFrame = parseImageDataUri(frame.dataUri);
+        if (parsedFrame) {
+            relPath = `${cleanPrefix}/frame-${fIdx + 1}${parsedFrame.ext}`;
+            assets.push({
+                relPath,
+                buffer: parsedFrame.buffer
+            });
+        }
+        if (relPath) {
+            manifestFrames.push({
+                type: 'image',
+                name: frame.name,
+                image: relPath,
+                width: frame.width,
+                height: frame.height,
+                durationMs: frame.durationMs,
+                cursor: frame.cursor
+            });
+        }
+    });
+
+    if (!manifestFrames.some(item => item.type !== 'effect')) {
+        return null;
+    }
+
+    return {
+        gifSource: {
+            version: normalizedProject.version,
+            settings: normalizedProject.settings,
+            frames: manifestFrames
+        },
+        assets
     };
 };
 
@@ -286,6 +354,15 @@ const serializeTutorialPackageAssets = tutorial => {
         return relPath;
     };
 
+    const serializeGifSource = (gifProject, subFolder) => {
+        const serialized = serializeGifProjectToSource(gifProject, `images/gif-sources/${subFolder}`);
+        if (!serialized) {
+            return null;
+        }
+        serialized.assets.forEach(asset => assets.push(asset));
+        return serialized.gifSource;
+    };
+
     let coverRelPath = '';
     const parsedCover = parseImageDataUri(normalized.imageDataUri);
     if (parsedCover) {
@@ -297,6 +374,7 @@ const serializeTutorialPackageAssets = tutorial => {
     } else if (normalized.imageRelPath) {
         coverRelPath = normalized.imageRelPath;
     }
+    const coverGifSource = coverRelPath ? serializeGifSource(normalized.gifProject, 'cover') : null;
 
     const defaultProjectRelPath = registerProjectAsset(
         normalized.sampleProject,
@@ -316,6 +394,8 @@ const serializeTutorialPackageAssets = tutorial => {
             stepImgRelPath = step.imageRelPath;
         }
 
+        const stepGifSource = stepImgRelPath ? serializeGifSource(step.gifProject, `step-${idx + 1}`) : null;
+
         const stepProjectRelPath = registerProjectAsset(
             step.sampleProject,
             `step-${idx + 1}.mkeb`
@@ -327,6 +407,9 @@ const serializeTutorialPackageAssets = tutorial => {
         };
         if (stepImgRelPath) {
             outStep.image = stepImgRelPath;
+        }
+        if (stepGifSource) {
+            outStep.gifSource = stepGifSource;
         }
         if (step.code) {
             outStep.code = step.code;
@@ -355,6 +438,9 @@ const serializeTutorialPackageAssets = tutorial => {
     }
     if (coverRelPath) {
         manifest.image = coverRelPath;
+    }
+    if (coverGifSource) {
+        manifest.gifSource = coverGifSource;
     }
     if (defaultProjectRelPath) {
         manifest.sampleProject = defaultProjectRelPath;
@@ -422,6 +508,55 @@ const findZipEntry = (zip, baseDir, relPath) => {
 };
 
 /**
+ * Hydrate a serialized `gifSource` manifest block back into a builder-editable `gifProject`.
+ * @param {?object} rawGifSource - serialized `gifSource` object from `tutorial.json`.
+ * @param {Function} readImageDataUri - async `(relPath) => dataUri` resolver.
+ * @returns {Promise.<?object>} hydrated `gifProject` or null.
+ */
+const hydrateGifSource = async (rawGifSource, readImageDataUri) => {
+    if (!rawGifSource || typeof rawGifSource !== 'object' || !Array.isArray(rawGifSource.frames)) {
+        return null;
+    }
+    const hydratedFrames = [];
+    for (let i = 0; i < rawGifSource.frames.length; i++) {
+        const frame = rawGifSource.frames[i];
+        if (!frame || typeof frame !== 'object') {
+            continue;
+        }
+        if (frame.type === 'effect') {
+            hydratedFrames.push({
+                type: 'effect',
+                effectType: frame.effectType,
+                name: frame.name,
+                durationMs: frame.durationMs,
+                cursor: frame.cursor
+            });
+            continue;
+        }
+        const imageRef = typeof frame.image === 'string' ? frame.image : '';
+        const dataUri = frame.dataUri || await readImageDataUri(imageRef);
+        if (!dataUri) {
+            continue;
+        }
+        hydratedFrames.push({
+            type: 'image',
+            name: frame.name || `Frame ${hydratedFrames.length + 1}`,
+            dataUri,
+            imageRelPath: imageRef,
+            width: frame.width,
+            height: frame.height,
+            durationMs: frame.durationMs,
+            cursor: frame.cursor
+        });
+    }
+    return normalizeGifProject({
+        version: rawGifSource.version,
+        settings: rawGifSource.settings,
+        frames: hydratedFrames
+    });
+};
+
+/**
  * Convert a single JSON manifest object + sibling zip assets into a canonical builder payload.
  * @param {object} entry - parsed manifest object.
  * @param {JSZip} zip - zip containing relative image/project assets.
@@ -463,6 +598,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
 
     const coverRef = entry.image || entry.img || '';
     const coverDataUri = await readImageDataUri(coverRef);
+    const coverGifProject = await hydrateGifSource(entry.gifSource, readImageDataUri);
     const defaultProjRef = entry.sampleProject || entry.sampleProjectUrl || '';
     const defaultProj = await readProjectAttachment(
         defaultProjRef,
@@ -474,6 +610,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
     for (let i = 0; i < rawSteps.length; i++) {
         const step = rawSteps[i] || {};
         const stepImgUri = await readImageDataUri(step.image || step.img || '');
+        const stepGifProject = await hydrateGifSource(step.gifSource, readImageDataUri);
         const stepProjRef = step.sampleProject || step.sampleProjectUrl || '';
         const stepProj = await readProjectAttachment(stepProjRef, `step-${i + 1}.mkeb`);
         hydratedSteps.push({
@@ -483,6 +620,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
             codeLanguage: step.codeLanguage || 'cpp',
             imageDataUri: stepImgUri,
             imageRelPath: stepImgUri ? `images/step-${i + 1}.png` : '',
+            gifProject: stepGifProject,
             sampleProject: stepProj,
             deckIds: normalizeTags(step.deckIds || step.nextTutorialIds)
         });
@@ -498,6 +636,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
         tags: entry.tags,
         imageDataUri: coverDataUri,
         imageRelPath: coverDataUri ? 'images/cover.png' : '',
+        gifProject: coverGifProject,
         sampleProject: defaultProj,
         steps: hydratedSteps
     });
@@ -568,6 +707,7 @@ const unpackTutorialsFromArchiveBuffer = async zipBuffer => {
 };
 
 export {
+    hydrateGifSource,
     imageBufferToDataUri,
     normalizeBilingualText,
     normalizeCodeLanguage,
@@ -577,6 +717,7 @@ export {
     parseImageDataUri,
     sanitizeAssetFileName,
     sanitizeTutorialId,
+    serializeGifProjectToSource,
     serializeTutorialPackageAssets,
     unpackTutorialsFromArchiveBuffer
 };

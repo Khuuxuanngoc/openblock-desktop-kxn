@@ -312,6 +312,16 @@
     background: #dbeafe;
 }
 
+.smallBtnPurple {
+    border-color: #7c3aed;
+    background: #f5f3ff;
+    color: #5b21b6;
+}
+
+.smallBtnPurple:hover {
+    background: #ede9fe;
+}
+
 .smallBtnGreen {
     border-color: #16a34a;
     background: #ecfdf5;
@@ -790,4 +800,103 @@
     font-size: 0.72rem;
     font-weight: 700;
     color: #1e293b;
+}
+
+.reuseOverlay {
+    position: fixed;
+    inset: 0;
+    z-index: 5450;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.reuseDialog {
+    width: 100%;
+    max-width: 720px;
+    max-height: 76vh;
+    background: #ffffff;
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+}
+
+.reuseHeader {
+    background: #7c3aed;
+    color: #ffffff;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.reuseBody {
+    padding: 12px 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.reuseSectionTitle {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.reuseGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+}
+
+.reuseCard {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+    padding: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.reuseThumb {
+    width: 64px;
+    height: 46px;
+    object-fit: contain;
+    border-radius: 5px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    flex-shrink: 0;
+}
+
+.reuseCardBody {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.reuseCardTitle {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0f172a;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.reuseCardActions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
 }

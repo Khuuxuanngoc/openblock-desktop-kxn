@@ -11,6 +11,7 @@ import {createAddonSlotComponent} from '../../addonRuntime';
 import {captureWorkspaceVisual} from '../../blockExportUtils';
 import {arrayBufferToBase64, pickLocalizedField} from '../../onlineTutorialsRuntime';
 import BlockCapturePickerModal from './BlockCapturePickerModal.jsx';
+import GifMakerModal from './GifMakerModal.jsx';
 import styles from './TutorialBuilderModal.css';
 
 const DEVICE_OPTIONS = [
@@ -39,6 +40,7 @@ const createEmptyStep = index => ({
     code: '',
     codeLanguage: 'cpp',
     imageDataUri: '',
+    gifProject: null,
     sampleProject: null,
     deckIds: []
 });
@@ -53,11 +55,12 @@ const createBlankDraft = (defaultDeviceId = '') => ({
         vi: 'Hướng dẫn từng bước thực hành cùng MKEBlock.',
         en: 'Step-by-step hands-on guide with MKEBlock.'
     },
-    author: 'MakerEDU',
+    author: 'User',
     version: '1.0.0',
     deviceId: defaultDeviceId || '',
     tagsText: 'mke, tutorial',
     imageDataUri: '',
+    gifProject: null,
     sampleProject: null,
     steps: [createEmptyStep(0)]
 });
@@ -115,6 +118,7 @@ class TutorialBuilderModal extends React.Component {
             'handlePickCoverImage',
             'handleCaptureCoverBlocks',
             'handleOpenCoverBlockPicker',
+            'handleOpenCoverGifMaker',
             'handleClearCoverImage',
             'handleUseOpenProjectDefault',
             'handleBrowseProjectDefault',
@@ -132,9 +136,17 @@ class TutorialBuilderModal extends React.Component {
             'handlePickStepImage',
             'handleCaptureStepBlocks',
             'handleOpenStepBlockPicker',
+            'handleOpenStepGifMaker',
             'handleClearStepImage',
             'handleBlockPickerApply',
             'handleBlockPickerClose',
+            'handleGifMakerApply',
+            'handleGifMakerClose',
+            'handleOpenCoverReuseGif',
+            'handleOpenStepReuseGif',
+            'handleCloseReuseGif',
+            'handleApplyReusedGif',
+            'handleEditReusedGif',
             'handleUseOpenProjectStep',
             'handleBrowseProjectStep',
             'handleClearStepProject',
@@ -155,6 +167,10 @@ class TutorialBuilderModal extends React.Component {
             showInfo: true,
             showSavedDrawer: false,
             blockPickerTarget: '',
+            gifMakerTarget: '',
+            reuseGifTarget: '',
+            reuseLibraryGifs: [],
+            reuseDraftOverride: null,
             previewLang: initLang,
             busy: false,
             statusMessage: '',
@@ -203,6 +219,7 @@ class TutorialBuilderModal extends React.Component {
                 .map(t => t.trim())
                 .filter(Boolean),
             imageDataUri: d.imageDataUri || '',
+            gifProject: d.gifProject || null,
             sampleProject: d.sampleProject || null,
             steps: (d.steps || []).map(step => ({
                 title: step.title,
@@ -210,6 +227,7 @@ class TutorialBuilderModal extends React.Component {
                 code: step.code || '',
                 codeLanguage: step.codeLanguage || 'cpp',
                 imageDataUri: step.imageDataUri || '',
+                gifProject: step.gifProject || null,
                 sampleProject: step.sampleProject || null,
                 deckIds: Array.isArray(step.deckIds) ? step.deckIds : []
             }))
@@ -231,11 +249,12 @@ class TutorialBuilderModal extends React.Component {
                     id: t.id || 'custom-tutorial',
                     name: t.name || {vi: '', en: ''},
                     description: t.description || {vi: '', en: ''},
-                    author: t.author || 'MakerEDU',
+                    author: t.author || 'User',
                     version: t.version || '1.0.0',
                     deviceId: t.deviceId || '',
                     tagsText: Array.isArray(t.tags) ? t.tags.join(', ') : '',
                     imageDataUri: t.imageDataUri || '',
+                    gifProject: t.gifProject || null,
                     sampleProject: t.sampleProject || null,
                     steps: Array.isArray(t.steps) && t.steps.length > 0 ? t.steps : [createEmptyStep(0)]
                 },
@@ -429,7 +448,10 @@ class TutorialBuilderModal extends React.Component {
         const res = await ipcRenderer.invoke('custom-tutorials:pick-image');
         if (res && res.ok && res.dataUri) {
             this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {imageDataUri: res.dataUri})
+                draft: Object.assign({}, prev.draft, {
+                    imageDataUri: res.dataUri,
+                    gifProject: null
+                })
             }));
             this.setStatus('Updated cover image.', 'info');
         } else if (res && res.error) {
@@ -441,7 +463,10 @@ class TutorialBuilderModal extends React.Component {
         const pngDataUri = await this.captureBlocksPngDataUri();
         if (pngDataUri) {
             this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {imageDataUri: pngDataUri})
+                draft: Object.assign({}, prev.draft, {
+                    imageDataUri: pngDataUri,
+                    gifProject: null
+                })
             }));
             this.setStatus('Captured workspace blocks as cover image.', 'success');
         }
@@ -451,9 +476,20 @@ class TutorialBuilderModal extends React.Component {
         this.setState({blockPickerTarget: 'cover'});
     }
 
+    handleOpenCoverGifMaker () {
+        this.setState({gifMakerTarget: 'cover', reuseDraftOverride: null});
+    }
+
+    handleOpenCoverReuseGif () {
+        this.openReuseGifPicker('cover');
+    }
+
     handleClearCoverImage () {
         this.setState(prev => ({
-            draft: Object.assign({}, prev.draft, {imageDataUri: ''})
+            draft: Object.assign({}, prev.draft, {
+                imageDataUri: '',
+                gifProject: null
+            })
         }));
     }
 
@@ -618,7 +654,10 @@ class TutorialBuilderModal extends React.Component {
             this.setState(prev => {
                 const idx = prev.selectedStepIndex;
                 const steps = prev.draft.steps.slice();
-                steps[idx] = Object.assign({}, steps[idx], {imageDataUri: res.dataUri});
+                steps[idx] = Object.assign({}, steps[idx], {
+                    imageDataUri: res.dataUri,
+                    gifProject: null
+                });
                 return {draft: Object.assign({}, prev.draft, {steps})};
             });
             this.setStatus('Updated step illustration image.', 'info');
@@ -633,7 +672,10 @@ class TutorialBuilderModal extends React.Component {
             this.setState(prev => {
                 const idx = prev.selectedStepIndex;
                 const steps = prev.draft.steps.slice();
-                steps[idx] = Object.assign({}, steps[idx], {imageDataUri: pngDataUri});
+                steps[idx] = Object.assign({}, steps[idx], {
+                    imageDataUri: pngDataUri,
+                    gifProject: null
+                });
                 return {draft: Object.assign({}, prev.draft, {steps})};
             });
             this.setStatus('Captured workspace blocks into current step.', 'success');
@@ -642,6 +684,163 @@ class TutorialBuilderModal extends React.Component {
 
     handleOpenStepBlockPicker () {
         this.setState({blockPickerTarget: 'step'});
+    }
+
+    handleOpenStepGifMaker () {
+        this.setState({gifMakerTarget: 'step', reuseDraftOverride: null});
+    }
+
+    handleOpenStepReuseGif () {
+        this.openReuseGifPicker('step');
+    }
+
+    async openReuseGifPicker (target) {
+        this.setState({reuseGifTarget: target});
+        try {
+            const res = await ipcRenderer.invoke('custom-gifs:list');
+            if (res && res.ok && Array.isArray(res.gifs)) {
+                this.setState({reuseLibraryGifs: res.gifs});
+            }
+        } catch (err) {
+            // Keep existing list on error.
+        }
+    }
+
+    handleCloseReuseGif () {
+        this.setState({reuseGifTarget: ''});
+    }
+
+    collectTutorialGifSources () {
+        const {draft} = this.state;
+        const results = [];
+        const hasCoverGif = Boolean(
+            (draft.gifProject && draft.gifProject.frames && draft.gifProject.frames.length > 0) ||
+            (draft.imageDataUri && draft.imageDataUri.startsWith('data:image/gif'))
+        );
+        if (hasCoverGif && draft.imageDataUri) {
+            results.push({
+                key: 'cover',
+                label: 'Cover Image',
+                gifDataUri: draft.imageDataUri,
+                gifProject: draft.gifProject || null
+            });
+        }
+        const steps = Array.isArray(draft.steps) ? draft.steps : [];
+        steps.forEach((step, idx) => {
+            const hasStepGif = Boolean(
+                (step.gifProject && step.gifProject.frames && step.gifProject.frames.length > 0) ||
+                (step.imageDataUri && step.imageDataUri.startsWith('data:image/gif'))
+            );
+            if (hasStepGif && step.imageDataUri) {
+                const titleLabel = pickLocalizedField(step.title, this.props.locale) || `Step ${idx + 1}`;
+                results.push({
+                    key: `step-${idx}`,
+                    label: `Step ${idx + 1}: ${titleLabel}`,
+                    gifDataUri: step.imageDataUri,
+                    gifProject: step.gifProject || null
+                });
+            }
+        });
+        return results;
+    }
+
+    findReuseGifEntry (kind, key) {
+        if (kind === 'tutorial') {
+            return this.collectTutorialGifSources().find(item => item.key === key) || null;
+        }
+        return this.state.reuseLibraryGifs.find(item => item.id === key) || null;
+    }
+
+    handleApplyReusedGif (event) {
+        const kind = event.currentTarget.dataset.kind;
+        const key = event.currentTarget.dataset.key;
+        const entry = this.findReuseGifEntry(kind, key);
+        if (!entry || !entry.gifDataUri) {
+            return;
+        }
+        const clonedProject = entry.gifProject ? JSON.parse(JSON.stringify(entry.gifProject)) : null;
+        if (this.state.reuseGifTarget === 'cover') {
+            this.setState(prev => ({
+                draft: Object.assign({}, prev.draft, {
+                    imageDataUri: entry.gifDataUri,
+                    gifProject: clonedProject
+                }),
+                reuseGifTarget: ''
+            }));
+            this.setStatus(`Reused GIF "${entry.label || entry.name}" as Cover Image.`, 'success');
+            return;
+        }
+        this.setState(prev => {
+            const idx = prev.selectedStepIndex;
+            const steps = prev.draft.steps.slice();
+            steps[idx] = Object.assign({}, steps[idx], {
+                imageDataUri: entry.gifDataUri,
+                gifProject: clonedProject
+            });
+            return {
+                draft: Object.assign({}, prev.draft, {steps}),
+                reuseGifTarget: ''
+            };
+        });
+        this.setStatus(`Reused GIF "${entry.label || entry.name}" in current step.`, 'success');
+    }
+
+    handleEditReusedGif (event) {
+        const kind = event.currentTarget.dataset.kind;
+        const key = event.currentTarget.dataset.key;
+        const entry = this.findReuseGifEntry(kind, key);
+        if (!entry) {
+            return;
+        }
+        const clonedProject = entry.gifProject ? JSON.parse(JSON.stringify(entry.gifProject)) : null;
+        this.setState(prev => ({
+            gifMakerTarget: prev.reuseGifTarget || 'step',
+            reuseGifTarget: '',
+            reuseDraftOverride: {
+                gifDataUri: entry.gifDataUri,
+                gifProject: clonedProject
+            }
+        }));
+    }
+
+    handleGifMakerClose () {
+        this.setState({gifMakerTarget: '', reuseDraftOverride: null});
+    }
+
+    handleGifMakerApply (gifDataUri, meta) {
+        if (!gifDataUri) {
+            this.setState({gifMakerTarget: '', reuseDraftOverride: null});
+            return;
+        }
+        const gifProject = (meta && meta.gifProject) || null;
+        const kb = meta && meta.sizeBytes ? `${Math.round(meta.sizeBytes / 1024)} KB` : 'GIF';
+        const framesLabel = meta && meta.frameCount ? `${meta.frameCount} frames, ` : '';
+        if (this.state.gifMakerTarget === 'cover') {
+            this.setState(prev => ({
+                draft: Object.assign({}, prev.draft, {
+                    imageDataUri: gifDataUri,
+                    gifProject
+                }),
+                gifMakerTarget: '',
+                reuseDraftOverride: null
+            }));
+            this.setStatus(`Generated animated cover GIF (${framesLabel}${kb}).`, 'success');
+            return;
+        }
+        this.setState(prev => {
+            const idx = prev.selectedStepIndex;
+            const steps = prev.draft.steps.slice();
+            steps[idx] = Object.assign({}, steps[idx], {
+                imageDataUri: gifDataUri,
+                gifProject
+            });
+            return {
+                draft: Object.assign({}, prev.draft, {steps}),
+                gifMakerTarget: '',
+                reuseDraftOverride: null
+            };
+        });
+        this.setStatus(`Generated animated step GIF (${framesLabel}${kb}).`, 'success');
     }
 
     handleBlockPickerClose () {
@@ -655,7 +854,10 @@ class TutorialBuilderModal extends React.Component {
         }
         if (this.state.blockPickerTarget === 'cover') {
             this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {imageDataUri: pngDataUri}),
+                draft: Object.assign({}, prev.draft, {
+                    imageDataUri: pngDataUri,
+                    gifProject: null
+                }),
                 blockPickerTarget: ''
             }));
             this.setStatus('Applied selected workspace blocks as cover image.', 'success');
@@ -664,7 +866,10 @@ class TutorialBuilderModal extends React.Component {
         this.setState(prev => {
             const idx = prev.selectedStepIndex;
             const steps = prev.draft.steps.slice();
-            steps[idx] = Object.assign({}, steps[idx], {imageDataUri: pngDataUri});
+            steps[idx] = Object.assign({}, steps[idx], {
+                imageDataUri: pngDataUri,
+                gifProject: null
+            });
             return {
                 draft: Object.assign({}, prev.draft, {steps}),
                 blockPickerTarget: ''
@@ -711,7 +916,10 @@ class TutorialBuilderModal extends React.Component {
         this.setState(prev => {
             const idx = prev.selectedStepIndex;
             const steps = prev.draft.steps.slice();
-            steps[idx] = Object.assign({}, steps[idx], {imageDataUri: ''});
+            steps[idx] = Object.assign({}, steps[idx], {
+                imageDataUri: '',
+                gifProject: null
+            });
             return {draft: Object.assign({}, prev.draft, {steps})};
         });
     }
@@ -997,7 +1205,7 @@ class TutorialBuilderModal extends React.Component {
                             <input
                                 className={styles.input}
                                 data-field="author"
-                                placeholder="MakerEDU"
+                                placeholder="User"
                                 type="text"
                                 value={draft.author || ''}
                                 onChange={this.handleMetadataChange}
@@ -1055,6 +1263,24 @@ class TutorialBuilderModal extends React.Component {
                                 onClick={this.handleOpenCoverBlockPicker}
                             >
                                 Select Blocks...
+                            </button>
+                            <button
+                                className={classNames(styles.smallBtn, styles.smallBtnPurple)}
+                                title="Combine multiple PNG/JPG images or workspace captures into an animated GIF"
+                                type="button"
+                                onClick={this.handleOpenCoverGifMaker}
+                            >
+                                {draft.gifProject && draft.gifProject.frames && draft.gifProject.frames.length > 0 ?
+                                    'Edit GIF...' :
+                                    'Create GIF...'}
+                            </button>
+                            <button
+                                className={styles.smallBtn}
+                                title="Reuse a GIF already created in another step or My GIF Library"
+                                type="button"
+                                onClick={this.handleOpenCoverReuseGif}
+                            >
+                                Reuse GIF...
                             </button>
                             {draft.imageDataUri ? (
                                 <button
@@ -1119,6 +1345,140 @@ class TutorialBuilderModal extends React.Component {
         );
     }
 
+    renderReuseGifModal () {
+        if (!this.state.reuseGifTarget) {
+            return null;
+        }
+        const tutorialSources = this.collectTutorialGifSources();
+        const libraryGifs = Array.isArray(this.state.reuseLibraryGifs) ? this.state.reuseLibraryGifs : [];
+        const targetLabel = this.state.reuseGifTarget === 'cover' ?
+            'Cover Image' :
+            `Step ${this.state.selectedStepIndex + 1}`;
+
+        return (
+            <div className={styles.reuseOverlay}>
+                <div className={styles.reuseDialog}>
+                    <div className={styles.reuseHeader}>
+                        <span>Reuse Animated GIF for {targetLabel}</span>
+                        <button
+                            className={styles.closeBtn}
+                            type="button"
+                            onClick={this.handleCloseReuseGif}
+                        >
+                            &times;
+                        </button>
+                    </div>
+                    <div className={styles.reuseBody}>
+                        <div className={styles.reuseSectionTitle}>
+                            GIFs in This Tutorial ({tutorialSources.length})
+                        </div>
+                        {tutorialSources.length === 0 ? (
+                            <div className={styles.savedItemSub}>
+                                No GIFs created in Cover or other Steps yet.
+                            </div>
+                        ) : (
+                            <div className={styles.reuseGrid}>
+                                {tutorialSources.map(item => (
+                                    <div
+                                        className={styles.reuseCard}
+                                        key={item.key}
+                                    >
+                                        <img
+                                            alt={item.label}
+                                            className={styles.reuseThumb}
+                                            src={item.gifDataUri}
+                                        />
+                                        <div className={styles.reuseCardBody}>
+                                            <div
+                                                className={styles.reuseCardTitle}
+                                                title={item.label}
+                                            >
+                                                {item.label}
+                                            </div>
+                                            <div className={styles.reuseCardActions}>
+                                                <button
+                                                    className={classNames(styles.smallBtn, styles.smallBtnGreen)}
+                                                    data-key={item.key}
+                                                    data-kind="tutorial"
+                                                    type="button"
+                                                    onClick={this.handleApplyReusedGif}
+                                                >
+                                                    Use As-Is
+                                                </button>
+                                                <button
+                                                    className={classNames(styles.smallBtn, styles.smallBtnPurple)}
+                                                    data-key={item.key}
+                                                    data-kind="tutorial"
+                                                    type="button"
+                                                    onClick={this.handleEditReusedGif}
+                                                >
+                                                    Edit Copy...
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        <div className={styles.reuseSectionTitle}>
+                            My Saved GIF Library ({libraryGifs.length})
+                        </div>
+                        {libraryGifs.length === 0 ? (
+                            <div className={styles.savedItemSub}>
+                                Open Create GIF and click &quot;Save to My GIFs&quot; to reuse templates across
+                                tutorials.
+                            </div>
+                        ) : (
+                            <div className={styles.reuseGrid}>
+                                {libraryGifs.map(item => (
+                                    <div
+                                        className={styles.reuseCard}
+                                        key={item.id}
+                                    >
+                                        <img
+                                            alt={item.name}
+                                            className={styles.reuseThumb}
+                                            src={item.gifDataUri}
+                                        />
+                                        <div className={styles.reuseCardBody}>
+                                            <div
+                                                className={styles.reuseCardTitle}
+                                                title={item.name}
+                                            >
+                                                {item.name}
+                                            </div>
+                                            <div className={styles.reuseCardActions}>
+                                                <button
+                                                    className={classNames(styles.smallBtn, styles.smallBtnGreen)}
+                                                    data-key={item.id}
+                                                    data-kind="library"
+                                                    type="button"
+                                                    onClick={this.handleApplyReusedGif}
+                                                >
+                                                    Use As-Is
+                                                </button>
+                                                <button
+                                                    className={classNames(styles.smallBtn, styles.smallBtnPurple)}
+                                                    data-key={item.id}
+                                                    data-kind="library"
+                                                    type="button"
+                                                    onClick={this.handleEditReusedGif}
+                                                >
+                                                    Edit Copy...
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
     render () {
         if (!this.props.visible) {
             return null;
@@ -1130,6 +1490,8 @@ class TutorialBuilderModal extends React.Component {
             showInfo,
             showSavedDrawer,
             blockPickerTarget,
+            gifMakerTarget,
+            reuseDraftOverride,
             previewLang,
             busy,
             statusMessage,
@@ -1272,7 +1634,12 @@ class TutorialBuilderModal extends React.Component {
                                             <div className={styles.pageItemMeta}>
                                                 <div className={styles.pageBadges}>
                                                     {step.imageDataUri ? (
-                                                        <span className={styles.miniBadge}>IMG</span>
+                                                        <span className={styles.miniBadge}>
+                                                            {step.gifProject ||
+                                                                step.imageDataUri.startsWith('data:image/gif') ?
+                                                                'GIF' :
+                                                                'IMG'}
+                                                        </span>
                                                     ) : null}
                                                     {step.code ? (
                                                         <span className={styles.miniBadge}>CODE</span>
@@ -1419,6 +1786,26 @@ class TutorialBuilderModal extends React.Component {
                                         onClick={this.handleOpenStepBlockPicker}
                                     >
                                         Select Blocks...
+                                    </button>
+                                    <button
+                                        className={classNames(styles.smallBtn, styles.smallBtnPurple)}
+                                        title="Create animated GIF from images or block captures"
+                                        type="button"
+                                        onClick={this.handleOpenStepGifMaker}
+                                    >
+                                        {activeStep.gifProject &&
+                                            activeStep.gifProject.frames &&
+                                            activeStep.gifProject.frames.length > 0 ?
+                                            'Edit GIF...' :
+                                            'Create GIF...'}
+                                    </button>
+                                    <button
+                                        className={styles.smallBtn}
+                                        title="Reuse a GIF already created in Cover, another step, or My GIF Library"
+                                        type="button"
+                                        onClick={this.handleOpenStepReuseGif}
+                                    >
+                                        Reuse GIF...
                                     </button>
                                     {activeStep.imageDataUri ? (
                                         <button
@@ -1678,6 +2065,30 @@ class TutorialBuilderModal extends React.Component {
                     onApply={this.handleBlockPickerApply}
                     onClose={this.handleBlockPickerClose}
                 />
+                <GifMakerModal
+                    defaultTitle={
+                        gifMakerTarget === 'cover' ?
+                            (pickLocalizedField(draft.name, locale) || draft.id) :
+                            (pickLocalizedField(activeStep.title, locale) || draft.id)
+                    }
+                    deviceLabel={this.props.deviceLabel || this.props.defaultDeviceId}
+                    initialGifProject={
+                        reuseDraftOverride ?
+                            reuseDraftOverride.gifProject :
+                            (gifMakerTarget === 'cover' ? draft.gifProject : activeStep.gifProject)
+                    }
+                    initialImageDataUri={
+                        reuseDraftOverride ?
+                            reuseDraftOverride.gifDataUri :
+                            (gifMakerTarget === 'cover' ? draft.imageDataUri : activeStep.imageDataUri)
+                    }
+                    tutorialGifSources={this.collectTutorialGifSources()}
+                    visible={Boolean(gifMakerTarget)}
+                    vm={this.props.vm}
+                    onApply={this.handleGifMakerApply}
+                    onClose={this.handleGifMakerClose}
+                />
+                {this.renderReuseGifModal()}
             </div>
         );
     }

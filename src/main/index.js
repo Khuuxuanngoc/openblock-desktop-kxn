@@ -53,13 +53,18 @@ import {
     removeRegistryUrl
 } from './onlineExtensionManager';
 import {
+    deleteCustomGif,
     deleteCustomTutorial,
     exportCustomTutorialToArchive,
+    exportGifDataUriToFile,
     getCustomTutorialSources,
     getCustomTutorialsDir,
     importCustomTutorialFromArchive,
+    listCustomGifs,
     listCustomTutorials,
     readProjectFileAttachment,
+    readTutorialImageDataUri,
+    saveCustomGif,
     saveCustomTutorial
 } from './customTutorialsStore';
 import {
@@ -1559,7 +1564,7 @@ ipcMain.handle('custom-tutorials:pick-image', async () => {
         if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
             return {ok: false, canceled: true};
         }
-        const dataUri = await imageFileToDataUri(picked.filePaths[0]);
+        const dataUri = await readTutorialImageDataUri(picked.filePaths[0]);
         return {
             ok: true,
             filePath: picked.filePaths[0],
@@ -1567,6 +1572,43 @@ ipcMain.handle('custom-tutorials:pick-image', async () => {
         };
     } catch (err) {
         return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:pick-images', async () => {
+    try {
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const picked = await dialog.showOpenDialog(parentWindow, {
+            title: 'Select Multiple Images for Animation',
+            filters: [{name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']}],
+            properties: ['openFile', 'multiSelections']
+        });
+        if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+            return {ok: false, canceled: true};
+        }
+        const images = [];
+        const skipped = [];
+        for (let i = 0; i < picked.filePaths.length; i++) {
+            const filePath = picked.filePaths[i];
+            try {
+                const dataUri = await readTutorialImageDataUri(filePath);
+                images.push({
+                    filePath,
+                    fileName: path.basename(filePath),
+                    dataUri
+                });
+            } catch (fileErr) {
+                skipped.push(`${path.basename(filePath)}: ${fileErr.message}`);
+            }
+        }
+        return {
+            ok: images.length > 0,
+            images,
+            skipped,
+            error: images.length === 0 ? (skipped.join('; ') || 'No valid images selected.') : ''
+        };
+    } catch (err) {
+        return {ok: false, error: err.message, images: []};
     }
 });
 
@@ -1590,6 +1632,52 @@ ipcMain.handle('custom-tutorials:pick-project', async () => {
             filePath: picked.filePaths[0],
             project
         };
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:export-gif-file', async (event, payload) => {
+    try {
+        const opts = payload || {};
+        const parentWindow = BrowserWindow.getFocusedWindow() || _windows.main;
+        const safeName = String(opts.name || 'tutorial-animation')
+            .replace(/[^a-zA-Z0-9._-]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'tutorial-animation';
+        const picked = await dialog.showSaveDialog(parentWindow, {
+            title: 'Save Animated GIF (.gif)',
+            defaultPath: `${safeName}.gif`,
+            filters: [{name: 'Animated GIF (.gif)', extensions: ['gif']}]
+        });
+        if (picked.canceled || !picked.filePath) {
+            return {ok: false, canceled: true};
+        }
+        return await exportGifDataUriToFile(opts.gifDataUri, picked.filePath);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-gifs:list', async () => {
+    try {
+        const gifs = await listCustomGifs();
+        return {ok: true, gifs};
+    } catch (err) {
+        return {ok: false, error: err.message, gifs: []};
+    }
+});
+
+ipcMain.handle('custom-gifs:save', async (event, payload) => {
+    try {
+        return await saveCustomGif(payload);
+    } catch (err) {
+        return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-gifs:delete', async (event, gifId) => {
+    try {
+        return await deleteCustomGif(gifId);
     } catch (err) {
         return {ok: false, error: err.message};
     }

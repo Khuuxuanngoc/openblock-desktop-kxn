@@ -4,14 +4,17 @@ import path from 'path';
 
 import log from '../common/log';
 import {
+    hydrateGifSource,
     imageBufferToDataUri,
     normalizeBilingualText,
     normalizeCodeLanguage,
     normalizeTags,
     normalizeTutorialPayload,
     packTutorialToMketBuffer,
+    parseImageDataUri,
     sanitizeAssetFileName,
     sanitizeTutorialId,
+    serializeGifProjectToSource,
     serializeTutorialPackageAssets,
     unpackTutorialsFromArchiveBuffer
 } from '../common/tutorialPackage';
@@ -25,6 +28,19 @@ const getCustomTutorialsDir = overrideRoot => {
     const dir = overrideRoot ?
         path.resolve(overrideRoot) :
         path.join(app.getPath('userData'), 'custom-tutorials');
+    fs.ensureDirSync(dir);
+    return dir;
+};
+
+/**
+ * Get the user personal GIF template library directory and ensure it exists.
+ * @param {string} [overrideRoot] - optional base directory override (used in tests).
+ * @returns {string} absolute path to custom-gifs directory.
+ */
+const getCustomGifsDir = overrideRoot => {
+    const dir = overrideRoot ?
+        path.resolve(overrideRoot) :
+        path.join(app.getPath('userData'), 'custom-gifs');
     fs.ensureDirSync(dir);
     return dir;
 };
@@ -88,6 +104,10 @@ const readCustomTutorialDirectory = async tutorialDir => {
 
     const coverRef = manifest.image || manifest.img || '';
     const coverDataUri = await readLocalImageAsDataUri(tutorialDir, coverRef);
+    const coverGifProject = await hydrateGifSource(
+        manifest.gifSource,
+        ref => readLocalImageAsDataUri(tutorialDir, ref)
+    );
 
     const defaultProjRef = manifest.sampleProject || manifest.sampleProjectUrl || '';
     const defaultProjPath = resolveSafeTutorialPath(tutorialDir, defaultProjRef);
@@ -114,6 +134,10 @@ const readCustomTutorialDirectory = async tutorialDir => {
         const stepDesc = normalizeBilingualText(step.description, '');
         const stepImgRef = step.image || step.img || '';
         const stepImgDataUri = await readLocalImageAsDataUri(tutorialDir, stepImgRef);
+        const stepGifProject = await hydrateGifSource(
+            step.gifSource,
+            ref => readLocalImageAsDataUri(tutorialDir, ref)
+        );
         const stepProjRef = step.sampleProject || step.sampleProjectUrl || '';
         const stepProjPath = resolveSafeTutorialPath(tutorialDir, stepProjRef);
         const hasStepProj = Boolean(stepProjPath && fs.existsSync(stepProjPath));
@@ -154,6 +178,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
             codeLanguage,
             imageDataUri: stepImgDataUri,
             imageRelPath: stepImgRef,
+            gifProject: stepGifProject,
             sampleProject: stepProjAttachment,
             deckIds
         });
@@ -167,7 +192,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         id,
         name: normalizeBilingualText(manifest.name, id),
         description: normalizeBilingualText(manifest.description, ''),
-        author: typeof manifest.author === 'string' && manifest.author.trim() ? manifest.author.trim() : 'MKEBlock',
+        author: typeof manifest.author === 'string' && manifest.author.trim() ? manifest.author.trim() : 'User',
         version: typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version.trim() : '1.0.0',
         deviceId: typeof manifest.deviceId === 'string' ? manifest.deviceId.trim() : '',
         tags,
@@ -175,6 +200,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         sampleProjectUrl: hasDefaultProj ? defaultProjPath : '',
         sampleProjectName: hasDefaultProj ? path.basename(defaultProjPath) : '',
         source: 'custom',
+        developerOrigin: 'user',
         isCustom: true,
         isOnline: false,
         tutorialDir,
@@ -191,6 +217,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         tags,
         imageDataUri: coverDataUri,
         imageRelPath: coverRef,
+        gifProject: coverGifProject,
         sampleProject: defaultProjAttachment,
         steps: builderSteps
     };
@@ -342,6 +369,8 @@ const importCustomTutorialFromArchive = async (archivePath, overrideRoot) => {
     };
 };
 
+const MAX_TUTORIAL_IMAGE_BYTES = 15 * 1024 * 1024;
+
 /**
  * Read a `.mkeb`, `.ob`, or `.sb3` project file from disk as a base64 attachment.
  * @param {string} projectPath - path to project file.
@@ -357,13 +386,173 @@ const readProjectFileAttachment = async projectPath => {
     };
 };
 
+/**
+ * Read a tutorial image file (PNG, JPG, SVG, GIF, WebP) up to 15 MB as a Data URI.
+ * Preserves animated GIF binary payloads without rasterizing.
+ * @param {string} imagePath - path to image file on disk.
+ * @returns {Promise.<string>} `data:image/...;base64,...` URI.
+ */
+const readTutorialImageDataUri = async imagePath => {
+    if (!imagePath || !fs.existsSync(imagePath)) {
+        throw new Error('Selected image file does not exist.');
+    }
+    const stat = await fs.stat(imagePath);
+    if (stat.size > MAX_TUTORIAL_IMAGE_BYTES) {
+        throw new Error('Tutorial image is too large (max 15 MB).');
+    }
+    const buffer = await fs.readFile(imagePath);
+    return imageBufferToDataUri(buffer, imagePath);
+};
+
+/**
+ * Write a `data:image/gif;base64,...` URI as a binary `.gif` file on disk.
+ * @param {string} gifDataUri - generated GIF Data URI.
+ * @param {string} targetPath - destination `.gif` file path.
+ * @returns {Promise.<{ok: boolean, filePath: string, size: number}>} write result.
+ */
+const exportGifDataUriToFile = async (gifDataUri, targetPath) => {
+    const parsed = parseImageDataUri(gifDataUri);
+    if (!parsed || !parsed.buffer || parsed.buffer.length === 0) {
+        throw new Error('Invalid GIF data URI.');
+    }
+    await fs.ensureDir(path.dirname(targetPath));
+    await fs.writeFile(targetPath, parsed.buffer);
+    return {
+        ok: true,
+        filePath: targetPath,
+        size: parsed.buffer.length
+    };
+};
+
+/**
+ * List saved editable GIF templates from `<userData>/custom-gifs`.
+ * @param {string} [overrideRoot] - optional root directory override (used in tests).
+ * @returns {Promise.<Array.<object>>} array of hydrated GIF entries.
+ */
+const listCustomGifs = async overrideRoot => {
+    const rootDir = getCustomGifsDir(overrideRoot);
+    const entries = await fs.readdir(rootDir);
+    const results = [];
+    for (let i = 0; i < entries.length; i++) {
+        const gifDir = path.join(rootDir, entries[i]);
+        try {
+            const metaPath = path.join(gifDir, 'gif.json');
+            if (!fs.existsSync(metaPath)) {
+                continue;
+            }
+            const meta = await fs.readJson(metaPath);
+            const gifDataUri = await readLocalImageAsDataUri(gifDir, meta.preview || 'preview.gif');
+            if (!gifDataUri) {
+                continue;
+            }
+            const gifProject = await hydrateGifSource(
+                meta.gifSource,
+                ref => readLocalImageAsDataUri(gifDir, ref)
+            );
+            results.push({
+                id: sanitizeTutorialId(meta.id || path.basename(gifDir)),
+                name: String(meta.name || meta.id || path.basename(gifDir)),
+                width: Number(meta.width) || 0,
+                height: Number(meta.height) || 0,
+                frameCount: Number(meta.frameCount) || 0,
+                updatedAt: meta.updatedAt || '',
+                gifDataUri,
+                gifProject
+            });
+        } catch (err) {
+            log.warn(`Skipping invalid custom GIF in ${gifDir}: ${err.message}`);
+        }
+    }
+    results.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return results;
+};
+
+/**
+ * Save a generated GIF alongside its lossless source frames and mouse effects to `<userData>/custom-gifs`.
+ * @param {object} rawPayload - `{id, name, width, height, frameCount, gifDataUri, gifProject}`.
+ * @param {string} [overrideRoot] - optional root directory override (used in tests).
+ * @returns {Promise.<{ok: boolean, entry: object}>} saved GIF entry.
+ */
+const saveCustomGif = async (rawPayload, overrideRoot) => {
+    const payload = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
+    const parsedGif = parseImageDataUri(payload.gifDataUri);
+    if (!parsedGif || !parsedGif.buffer) {
+        throw new Error('Missing generated GIF payload.');
+    }
+    const cleanName = String(payload.name || '').trim() || `GIF Animation ${new Date().toLocaleTimeString()}`;
+    const id = sanitizeTutorialId(payload.id || `${cleanName}-${Date.now().toString(16)}`);
+    const rootDir = getCustomGifsDir(overrideRoot);
+    const targetDir = path.join(rootDir, id);
+    const stagingDir = path.join(rootDir, `.__staging_gif_${id}_${Date.now()}`);
+
+    const serialized = serializeGifProjectToSource(payload.gifProject, 'frames');
+    const updatedAt = new Date().toISOString();
+
+    await fs.ensureDir(stagingDir);
+    try {
+        await fs.writeFile(path.join(stagingDir, 'preview.gif'), parsedGif.buffer);
+        if (serialized && Array.isArray(serialized.assets)) {
+            for (let i = 0; i < serialized.assets.length; i++) {
+                const asset = serialized.assets[i];
+                const outPath = resolveSafeTutorialPath(stagingDir, asset.relPath);
+                if (outPath) {
+                    await fs.ensureDir(path.dirname(outPath));
+                    await fs.writeFile(outPath, asset.buffer);
+                }
+            }
+        }
+        const meta = {
+            id,
+            name: cleanName,
+            width: Number(payload.width) || 0,
+            height: Number(payload.height) || 0,
+            frameCount: Number(payload.frameCount) || 0,
+            preview: 'preview.gif',
+            gifSource: serialized ? serialized.gifSource : null,
+            updatedAt
+        };
+        await fs.writeJson(path.join(stagingDir, 'gif.json'), meta, {spaces: 2});
+        await fs.remove(targetDir);
+        await fs.move(stagingDir, targetDir, {overwrite: true});
+    } catch (err) {
+        await fs.remove(stagingDir).catch(() => {});
+        throw err;
+    }
+
+    const hydratedList = await listCustomGifs(overrideRoot);
+    const saved = hydratedList.find(item => item.id === id) || null;
+    return {ok: true, entry: saved};
+};
+
+/**
+ * Delete a saved GIF preset from `<userData>/custom-gifs`.
+ * @param {string} gifId - preset ID.
+ * @param {string} [overrideRoot] - optional root directory override.
+ * @returns {Promise.<{ok: boolean}>} deletion result.
+ */
+const deleteCustomGif = async (gifId, overrideRoot) => {
+    const rootDir = getCustomGifsDir(overrideRoot);
+    const safeId = sanitizeTutorialId(gifId);
+    const targetDir = path.join(rootDir, safeId);
+    if (fs.existsSync(targetDir)) {
+        await fs.remove(targetDir);
+    }
+    return {ok: true};
+};
+
 export {
+    deleteCustomGif,
     deleteCustomTutorial,
     exportCustomTutorialToArchive,
+    exportGifDataUriToFile,
+    getCustomGifsDir,
     getCustomTutorialSources,
     getCustomTutorialsDir,
     importCustomTutorialFromArchive,
+    listCustomGifs,
     listCustomTutorials,
     readProjectFileAttachment,
+    readTutorialImageDataUri,
+    saveCustomGif,
     saveCustomTutorial
 };

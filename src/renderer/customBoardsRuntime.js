@@ -15,6 +15,7 @@ import {
     registerMicroPythonPythonGenerators
 } from './micropythonDeviceExtension';
 import {getScratchBlocksInstance} from './addonBlocksBridge';
+import {applyEsp32S3ArduinoPinMenus} from './esp32S3PinMenus';
 
 const BUILTIN_CUSTOM_BOARDS = [
     normalizeCustomBoardConfig(makerEduUnoPlusConfig, {
@@ -434,6 +435,26 @@ const patchVmExtensionManager = vm => {
 
     const extensionManager = vm.extensionManager;
     extensionManager.__customBoardsPatched = true;
+    let activeResolvedDeviceConfig = null;
+    if (typeof extensionManager._registerInternalExtension === 'function') {
+        const origRegisterInternal = extensionManager._registerInternalExtension.bind(extensionManager);
+        extensionManager._registerInternalExtension = extensionObject => {
+            if (extensionObject &&
+                extensionObject.DEVICE_ID === 'arduinoEsp32S3' &&
+                typeof extensionObject.getInfo === 'function' &&
+                !extensionObject.__mkeS3PinsPatched) {
+                const origGetInfo = extensionObject.getInfo.bind(extensionObject);
+                extensionObject.__mkeS3PinsPatched = true;
+                extensionObject.getInfo = () => {
+                    const activeDev = vm.runtime && typeof vm.runtime.getDevice === 'function' ?
+                        vm.runtime.getDevice() : null;
+                    const devId = activeDev && activeDev.deviceId ? activeDev.deviceId : 'arduinoEsp32S3';
+                    return applyEsp32S3ArduinoPinMenus(origGetInfo(), devId, activeResolvedDeviceConfig);
+                };
+            }
+            return origRegisterInternal(extensionObject);
+        };
+    }
     registerMicroPythonPythonGenerators(
         getScratchBlocksInstance(),
         () => (vm.runtime && vm.runtime.getDevice ? vm.runtime.getDevice() : null)
@@ -481,6 +502,7 @@ const patchVmExtensionManager = vm => {
         }
 
         resolvedDevice = applyBoardOverride(resolvedDevice, findBoardOverride(resolvedDevice, overrides));
+        activeResolvedDeviceConfig = resolvedDevice;
         registerMicroPythonPythonGenerators(
             getScratchBlocksInstance(),
             () => (vm.runtime && vm.runtime.getDevice ? vm.runtime.getDevice() : null)

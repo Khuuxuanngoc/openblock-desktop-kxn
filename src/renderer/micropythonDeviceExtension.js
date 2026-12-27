@@ -2,6 +2,12 @@ import formatMessage from 'format-message';
 import ArgumentType from 'openblock-vm/src/extension-support/argument-type';
 import BlockType from 'openblock-vm/src/extension-support/block-type';
 import CommonPeripheral from 'openblock-vm/src/devices/common/common-peripheral';
+import {
+    getEsp32S3AnalogPinMenu,
+    getEsp32S3DigitalPinMenu,
+    isEsp32S3Device,
+    isMakerEduN16R8Device
+} from './esp32S3PinMenus';
 
 const DEFAULT_PNPID_LIST = [
     'USB\\VID_1A86&PID_7523',
@@ -19,7 +25,11 @@ const DEFAULT_SERIAL_CONFIG = {
     dtr: false
 };
 
-const buildEsp32PinMenu = () => {
+const buildEsp32PinMenu = (deviceConfig = {}, originalDeviceId = '') => {
+    if (isEsp32S3Device(originalDeviceId, deviceConfig)) {
+        const hideUsbAndPsram = isMakerEduN16R8Device(originalDeviceId, deviceConfig);
+        return getEsp32S3DigitalPinMenu({hideUsbAndPsram});
+    }
     const pins = [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
         17, 18, 19, 20, 21, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 47, 48
@@ -28,6 +38,14 @@ const buildEsp32PinMenu = () => {
         text: `IO${pin}`,
         value: String(pin)
     }));
+};
+
+const buildEsp32AnalogPinMenu = (deviceConfig = {}, originalDeviceId = '') => {
+    if (isEsp32S3Device(originalDeviceId, deviceConfig)) {
+        const hideUsb = isMakerEduN16R8Device(originalDeviceId, deviceConfig);
+        return getEsp32S3AnalogPinMenu({hideUsb});
+    }
+    return buildEsp32PinMenu(deviceConfig, originalDeviceId);
 };
 
 class MicroPythonPeripheral extends CommonPeripheral {
@@ -72,7 +90,8 @@ class OpenBlockMicroPythonDevice {
     }
 
     getInfo () {
-        const pinMenu = buildEsp32PinMenu();
+        const pinMenu = buildEsp32PinMenu(this.deviceConfig, this.originalDeviceId);
+        const analogMenu = buildEsp32AnalogPinMenu(this.deviceConfig, this.originalDeviceId);
         const levelMenu = [
             {
                 text: formatMessage({
@@ -151,12 +170,13 @@ class OpenBlockMicroPythonDevice {
                             description: 'Read MicroPython ADC analog pin'
                         }),
                         arguments: {
-                            PIN: {type: ArgumentType.STRING, menu: 'pins', defaultValue: '1'}
+                            PIN: {type: ArgumentType.STRING, menu: 'analogPins', defaultValue: '1'}
                         }
                     }
                 ],
                 menus: {
                     pins: {items: pinMenu},
+                    analogPins: {items: analogMenu},
                     level: {items: levelMenu}
                 }
             },

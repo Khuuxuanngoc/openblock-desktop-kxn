@@ -1,6 +1,7 @@
 import originalMakeToolboxXML from 'openblock-gui/src/lib/make-toolbox-xml';
 
 import {applyRegisteredToolboxOverrides} from './addonBlocksBridge';
+import {injectNonBlockingEventsToolbox} from './nonBlockingTimerBlocks';
 
 /**
  * Wrapped `makeToolboxXML` injecting Addon Block Packs (`device` / `sprite`) and running
@@ -38,7 +39,8 @@ const wrappedMakeToolboxXML = (
         backdropName,
         soundName
     );
-    return applyRegisteredToolboxOverrides(baseXml, {
+    const enrichedXml = injectNonBlockingEventsToolbox(baseXml);
+    return applyRegisteredToolboxOverrides(enrichedXml, {
         isInitialSetup,
         device,
         isStage,

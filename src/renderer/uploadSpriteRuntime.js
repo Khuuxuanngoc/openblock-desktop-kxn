@@ -135,6 +135,34 @@ const deviceTargetHasBlocks = vm => {
 };
 
 /**
+ * Switch the VM's active editing target cleanly, forcing a workspace XML refresh when
+ * `vm.addSprite` silently updated `vm.editingTarget` without emitting `workspaceUpdate`.
+ * @param {object} vm - OpenBlock VM instance.
+ * @param {?object} target - target instance to edit.
+ * @param {boolean} [forceEmit] - emit workspace/targets updates even when `editingTarget.id` already matches.
+ */
+const activateEditingTarget = (vm, target, forceEmit = false) => {
+    if (!vm || !target) {
+        return;
+    }
+    if (!vm.editingTarget || vm.editingTarget.id !== target.id) {
+        vm.setEditingTarget(target.id);
+        return;
+    }
+    if (forceEmit) {
+        if (typeof vm.emitTargetsUpdate === 'function') {
+            vm.emitTargetsUpdate(false);
+        }
+        if (typeof vm.emitWorkspaceUpdate === 'function') {
+            vm.emitWorkspaceUpdate();
+        }
+        if (vm.runtime && typeof vm.runtime.setEditingTarget === 'function') {
+            vm.runtime.setEditingTarget(target);
+        }
+    }
+};
+
+/**
  * Ensure a hidden device target (`__mkeblock_device__`) exists for Upload-mode device blocks
  * while keeping Sprites and Stage cleanly separated for `.ob` save/load.
  * @param {object} vm - OpenBlock VM instance.
@@ -184,7 +212,7 @@ const ensureDeviceTarget = vm => {
             if (created) {
                 created.setVisible(false);
                 if (state.workspaceScope === 'device') {
-                    vm.setEditingTarget(created.id);
+                    activateEditingTarget(vm, created, true);
                     setTimeout(() => {
                         if (vm.runtime && typeof vm.runtime.requestCodeUpdate === 'function') {
                             vm.runtime.requestCodeUpdate();
@@ -193,8 +221,9 @@ const ensureDeviceTarget = vm => {
                 } else if (prevWasVisibleTarget && prevTargetHasBlocks && prevEditingId) {
                     vm.setEditingTarget(prevEditingId);
                 }
+            } else if (vm.runtime && typeof vm.emitTargetsUpdate === 'function') {
+                vm.emitTargetsUpdate(false);
             }
-            vm.emitTargetsUpdate(false);
             return created;
         })
         .catch(() => null)
@@ -291,9 +320,7 @@ const setWorkspaceScope = (nextScope, vm) => {
             }
             ensureDeviceTarget(vm).then(deviceTarget => {
                 if (deviceTarget && state.workspaceScope === 'device') {
-                    if (!vm.editingTarget || vm.editingTarget.id !== deviceTarget.id) {
-                        vm.setEditingTarget(deviceTarget.id);
-                    }
+                    activateEditingTarget(vm, deviceTarget);
                     setTimeout(() => {
                         if (vm.runtime && typeof vm.runtime.requestCodeUpdate === 'function') {
                             vm.runtime.requestCodeUpdate();
@@ -305,14 +332,11 @@ const setWorkspaceScope = (nextScope, vm) => {
             const visibleTarget = findStageOrSpriteTarget(vm);
             if (visibleTarget && (!visibleTarget.isStage ||
                 vm.runtime.targets.some(t => !t.isStage && !isDeviceTarget(t)))) {
-                if (!vm.editingTarget || isDeviceTarget(vm.editingTarget) ||
-                    vm.editingTarget.id !== visibleTarget.id) {
-                    vm.setEditingTarget(visibleTarget.id);
-                }
+                activateEditingTarget(vm, visibleTarget);
             } else {
                 ensureVisibleSpriteIfEmpty(vm).then(createdSprite => {
                     if (createdSprite && state.workspaceScope === 'stage') {
-                        vm.setEditingTarget(createdSprite.id);
+                        activateEditingTarget(vm, createdSprite, true);
                     }
                 });
             }

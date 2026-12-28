@@ -6,7 +6,7 @@ import {
     getEsp32S3AnalogPinMenu,
     getEsp32S3DigitalPinMenu,
     isEsp32S3Device,
-    isMakerEduN16R8Device
+    resolveEsp32S3PinOptions
 } from './esp32S3PinMenus';
 
 const DEFAULT_PNPID_LIST = [
@@ -27,8 +27,7 @@ const DEFAULT_SERIAL_CONFIG = {
 
 const buildEsp32PinMenu = (deviceConfig = {}, originalDeviceId = '') => {
     if (isEsp32S3Device(originalDeviceId, deviceConfig)) {
-        const hideUsbAndPsram = isMakerEduN16R8Device(originalDeviceId, deviceConfig);
-        return getEsp32S3DigitalPinMenu({hideUsbAndPsram});
+        return getEsp32S3DigitalPinMenu(resolveEsp32S3PinOptions(originalDeviceId, deviceConfig));
     }
     const pins = [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -42,8 +41,7 @@ const buildEsp32PinMenu = (deviceConfig = {}, originalDeviceId = '') => {
 
 const buildEsp32AnalogPinMenu = (deviceConfig = {}, originalDeviceId = '') => {
     if (isEsp32S3Device(originalDeviceId, deviceConfig)) {
-        const hideUsb = isMakerEduN16R8Device(originalDeviceId, deviceConfig);
-        return getEsp32S3AnalogPinMenu({hideUsb});
+        return getEsp32S3AnalogPinMenu(resolveEsp32S3PinOptions(originalDeviceId, deviceConfig));
     }
     return buildEsp32PinMenu(deviceConfig, originalDeviceId);
 };

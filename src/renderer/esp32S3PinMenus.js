@@ -1,9 +1,11 @@
 /**
  * Pin menu definitions and notes for ESP32-S3 boards across Arduino C++ and MicroPython:
- *  - Standard ESP32-S3 DevKit: exposes all physical GPIO headers (IO0-IO21, IO35-IO48)
- *    with inline notes for Boot/Strapping, USB D-/D+, OPI PSRAM, and UART0 pins.
- *  - MakerEdu ESP32-S3 Plus / N16R8: hides OPI PSRAM (IO35-IO37) and USB (IO19-IO20)
- *    pins that are not broken out on hardware, while exposing IO45-IO48.
+ *  - Standard ESP32-S3 DevKit: exposes physical GPIO headers (IO0-IO21, IO35-IO48)
+ *    and automatically adapts IO35-IO37 notes based on `esp32S3Options.psram`:
+ *      * `opi` (e.g. N16R8): marks IO35-IO37 as `(OPI PSRAM)` (or hides them if configured)
+ *      * `disabled` / `qspi` (e.g. N4 / N8 / N16 DevKit): exposes IO35-IO37 as free GPIOs
+ *  - MakerEdu ESP32-S3 Plus / N16R8 (or custom boards with `hideUsbPins` / `hidePsramPins`):
+ *    hides IO19-IO20 (USB) and IO35-IO37 (OPI PSRAM), while exposing IO45-IO48.
  */
 
 const ESP32_S3_DEVKIT_DIGITAL_PINS = [
@@ -29,9 +31,9 @@ const ESP32_S3_DEVKIT_DIGITAL_PINS = [
     {num: 19, note: 'USB D-', usb: true},
     {num: 20, note: 'USB D+', usb: true},
     {num: 21},
-    {num: 35, note: 'OPI PSRAM', psram: true},
-    {num: 36, note: 'OPI PSRAM', psram: true},
-    {num: 37, note: 'OPI PSRAM', psram: true},
+    {num: 35, opiPsramNote: 'OPI PSRAM', psram: true},
+    {num: 36, opiPsramNote: 'OPI PSRAM', psram: true},
+    {num: 37, opiPsramNote: 'OPI PSRAM', psram: true},
     {num: 38},
     {num: 39},
     {num: 40},
@@ -55,11 +57,6 @@ const ESP32_S3_TOUCH_PIN_NUMS = new Set([
     11, 12, 13, 14
 ]);
 
-const formatEsp32S3PinItem = entry => ({
-    text: entry.note ? `IO${entry.num} (${entry.note})` : `IO${entry.num}`,
-    value: String(entry.num)
-});
-
 const isMakerEduN16R8Device = (deviceId = '', deviceConfig = null) => {
     const idStr = String(deviceId || '').trim();
     const cfgId = deviceConfig && deviceConfig.id ? String(deviceConfig.id).trim() : '';
@@ -80,26 +77,74 @@ const isEsp32S3Device = (deviceId = '', deviceConfig = null) => {
         idStr.includes('esp32s3');
 };
 
-const getEsp32S3DigitalPinMenu = ({hideUsbAndPsram = false} = {}) => ESP32_S3_DEVKIT_DIGITAL_PINS
-    .filter(entry => !(hideUsbAndPsram && (entry.usb || entry.psram)))
-    .map(formatEsp32S3PinItem);
+const resolveEsp32S3PinOptions = (deviceId = '', deviceConfig = null) => {
+    const isMakerEduN16R8 = isMakerEduN16R8Device(deviceId, deviceConfig);
+    const psramMode = deviceConfig && deviceConfig.esp32S3Options && deviceConfig.esp32S3Options.psram ?
+        String(deviceConfig.esp32S3Options.psram)
+            .trim()
+            .toLowerCase() :
+        'opi';
+    const hasOpiPsram = isMakerEduN16R8 || psramMode === 'opi';
+    const hideUsb = Boolean(
+        isMakerEduN16R8 || (deviceConfig && deviceConfig.hideUsbPins === true)
+    );
+    const hidePsram = Boolean(
+        isMakerEduN16R8 || (deviceConfig && deviceConfig.hidePsramPins === true)
+    );
+    const hiddenSet = new Set(
+        Array.isArray(deviceConfig && deviceConfig.hiddenPins) ?
+            deviceConfig.hiddenPins.map(n => Number(n)).filter(Number.isFinite) :
+            []
+    );
+    return {
+        hideUsb,
+        hidePsram,
+        hasOpiPsram,
+        hiddenSet
+    };
+};
 
-const getEsp32S3AnalogPinMenu = ({hideUsb = false} = {}) => ESP32_S3_DEVKIT_DIGITAL_PINS
-    .filter(entry => ESP32_S3_ANALOG_PIN_NUMS.has(entry.num) && !(hideUsb && entry.usb))
-    .map(formatEsp32S3PinItem);
+const formatEsp32S3PinItem = (entry, {hasOpiPsram = true} = {}) => {
+    const note = entry.note || (hasOpiPsram ? entry.opiPsramNote : '');
+    return {
+        text: note ? `IO${entry.num} (${note})` : `IO${entry.num}`,
+        value: String(entry.num)
+    };
+};
 
-const getEsp32S3TouchPinMenu = () => ESP32_S3_DEVKIT_DIGITAL_PINS
-    .filter(entry => ESP32_S3_TOUCH_PIN_NUMS.has(entry.num))
-    .map(formatEsp32S3PinItem);
+const getEsp32S3DigitalPinMenu = ({
+    hideUsbAndPsram = false,
+    hideUsb = hideUsbAndPsram,
+    hidePsram = hideUsbAndPsram,
+    hasOpiPsram = true,
+    hiddenSet = null
+} = {}) => ESP32_S3_DEVKIT_DIGITAL_PINS
+    .filter(entry => !(hideUsb && entry.usb) &&
+        !(hidePsram && entry.psram) &&
+        !(hiddenSet && hiddenSet.has(entry.num)))
+    .map(entry => formatEsp32S3PinItem(entry, {hasOpiPsram}));
+
+const getEsp32S3AnalogPinMenu = ({
+    hideUsb = false,
+    hiddenSet = null
+} = {}) => ESP32_S3_DEVKIT_DIGITAL_PINS
+    .filter(entry => ESP32_S3_ANALOG_PIN_NUMS.has(entry.num) &&
+        !(hideUsb && entry.usb) &&
+        !(hiddenSet && hiddenSet.has(entry.num)))
+    .map(entry => formatEsp32S3PinItem(entry));
+
+const getEsp32S3TouchPinMenu = ({hiddenSet = null} = {}) => ESP32_S3_DEVKIT_DIGITAL_PINS
+    .filter(entry => ESP32_S3_TOUCH_PIN_NUMS.has(entry.num) && !(hiddenSet && hiddenSet.has(entry.num)))
+    .map(entry => formatEsp32S3PinItem(entry));
 
 const applyEsp32S3ArduinoPinMenus = (categories, deviceId, deviceConfig = null) => {
     if (!Array.isArray(categories)) {
         return categories;
     }
-    const hideUsbAndPsram = isMakerEduN16R8Device(deviceId, deviceConfig);
-    const digitalMenu = getEsp32S3DigitalPinMenu({hideUsbAndPsram});
-    const analogMenu = getEsp32S3AnalogPinMenu({hideUsb: hideUsbAndPsram});
-    const touchMenu = getEsp32S3TouchPinMenu();
+    const opts = resolveEsp32S3PinOptions(deviceId, deviceConfig);
+    const digitalMenu = getEsp32S3DigitalPinMenu(opts);
+    const analogMenu = getEsp32S3AnalogPinMenu(opts);
+    const touchMenu = getEsp32S3TouchPinMenu(opts);
 
     return categories.map(cat => {
         if (!cat || cat.id !== 'pins' || !cat.menus) {
@@ -126,5 +171,6 @@ export {
     getEsp32S3DigitalPinMenu,
     getEsp32S3TouchPinMenu,
     isEsp32S3Device,
-    isMakerEduN16R8Device
+    isMakerEduN16R8Device,
+    resolveEsp32S3PinOptions
 };

@@ -616,6 +616,18 @@ const normalizeCustomBoardConfig = (rawConfig, meta = {}) => {
     if (typeof rawConfig.connectionSmallIconURL === 'string' && rawConfig.connectionSmallIconURL.trim()) {
         normalized.connectionSmallIconURL = rawConfig.connectionSmallIconURL.trim();
     }
+    if (Object.prototype.hasOwnProperty.call(rawConfig, 'hideUsbPins')) {
+        normalized.hideUsbPins = Boolean(rawConfig.hideUsbPins);
+    }
+    if (Object.prototype.hasOwnProperty.call(rawConfig, 'hidePsramPins')) {
+        normalized.hidePsramPins = Boolean(rawConfig.hidePsramPins);
+    }
+    if (typeof rawConfig.pinProfile === 'string' && rawConfig.pinProfile.trim()) {
+        normalized.pinProfile = rawConfig.pinProfile.trim();
+    }
+    if (Array.isArray(rawConfig.hiddenPins)) {
+        normalized.hiddenPins = rawConfig.hiddenPins.map(n => Number(n)).filter(Number.isFinite);
+    }
     if (rawConfig.icon && typeof rawConfig.icon === 'string' && !rawConfig.icon.startsWith('data:')) {
         normalized.icon = rawConfig.icon;
     }
@@ -686,6 +698,18 @@ const toSerializableBoardConfig = board => {
     }
     if (normalized.obmpyOptions) {
         out.obmpyOptions = normalized.obmpyOptions;
+    }
+    if (Object.prototype.hasOwnProperty.call(normalized, 'hideUsbPins')) {
+        out.hideUsbPins = Boolean(normalized.hideUsbPins);
+    }
+    if (Object.prototype.hasOwnProperty.call(normalized, 'hidePsramPins')) {
+        out.hidePsramPins = Boolean(normalized.hidePsramPins);
+    }
+    if (normalized.pinProfile) {
+        out.pinProfile = normalized.pinProfile;
+    }
+    if (Array.isArray(normalized.hiddenPins)) {
+        out.hiddenPins = normalized.hiddenPins.slice();
     }
     if (normalized.postUploadDelay) {
         out.postUploadDelay = normalized.postUploadDelay;

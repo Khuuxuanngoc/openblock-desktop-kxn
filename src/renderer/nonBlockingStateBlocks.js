@@ -32,6 +32,9 @@ const EVENT_CONTROL_SM_OPCODE = 'event_mkeControlSm';
 
 const EVENT_SEQUENCE_OPCODE = 'event_mkeSequence';
 const EVENT_SEQ_STEP_OPCODE = 'event_mkeSeqStep';
+const EVENT_SEQ_WAIT_UNTIL_OPCODE = 'event_mkeSeqWaitUntil';
+const EVENT_SEQ_STEP_UNTIL_OPCODE = 'event_mkeSeqStepUntil';
+const EVENT_SEQ_NEXT_STEP_OPCODE = 'event_mkeSeqNextStep';
 const EVENT_CONTROL_SEQ_OPCODE = 'event_mkeControlSeq';
 
 const STATE_MESSAGES_EN = {
@@ -51,6 +54,9 @@ const STATE_MESSAGES_EN = {
     EVENT_MKE_SEQ_LOOP: 'loop',
     EVENT_MKE_SEQ_ONCE: 'run once',
     EVENT_MKE_SEQ_STEP: 'step for %1 ms %2',
+    EVENT_MKE_SEQ_WAIT_UNTIL: 'step wait until %1',
+    EVENT_MKE_SEQ_STEP_UNTIL: 'step until %1 %2',
+    EVENT_MKE_SEQ_NEXT_STEP: 'next step',
     EVENT_MKE_STEP_ONCE: 'once on enter',
     EVENT_MKE_STEP_REPEAT: 'continuously',
     EVENT_MKE_CONTROL_SEQ: '%1 sequence %2'
@@ -73,6 +79,9 @@ const STATE_MESSAGES_VI = {
     EVENT_MKE_SEQ_LOOP: 'lặp lại',
     EVENT_MKE_SEQ_ONCE: 'chạy 1 lần',
     EVENT_MKE_SEQ_STEP: 'bước trong %1 ms %2',
+    EVENT_MKE_SEQ_WAIT_UNTIL: 'bước đợi tới khi %1',
+    EVENT_MKE_SEQ_STEP_UNTIL: 'bước chờ tới khi %1 %2',
+    EVENT_MKE_SEQ_NEXT_STEP: 'chuyển bước tiếp theo',
     EVENT_MKE_STEP_ONCE: 'chạy 1 lần',
     EVENT_MKE_STEP_REPEAT: 'chạy liên tục',
     EVENT_MKE_CONTROL_SEQ: '%1 chuỗi tuần tự %2'
@@ -109,6 +118,9 @@ const getStateMachineToolboxSnippet = () => [
     `        <block type="${EVENT_SEQ_STEP_OPCODE}" id="${EVENT_SEQ_STEP_OPCODE}">`,
     buildNumberShadowXml('DURATION', 1000),
     '        </block>',
+    `        <block type="${EVENT_SEQ_WAIT_UNTIL_OPCODE}" id="${EVENT_SEQ_WAIT_UNTIL_OPCODE}"/>`,
+    `        <block type="${EVENT_SEQ_STEP_UNTIL_OPCODE}" id="${EVENT_SEQ_STEP_UNTIL_OPCODE}"/>`,
+    `        <block type="${EVENT_SEQ_NEXT_STEP_OPCODE}" id="${EVENT_SEQ_NEXT_STEP_OPCODE}"/>`,
     `        <block type="${EVENT_CONTROL_SEQ_OPCODE}" id="${EVENT_CONTROL_SEQ_OPCODE}"/>`
 ].join('\n');
 
@@ -255,6 +267,41 @@ const registerStateMachineBlockDefinitions = ScratchBlocks => {
         extensions: ['colours_event', 'shape_statement']
     });
 
+    defineIfMissing(EVENT_SEQ_WAIT_UNTIL_OPCODE, {
+        id: EVENT_SEQ_WAIT_UNTIL_OPCODE,
+        message0: '%{BKY_EVENT_MKE_SEQ_WAIT_UNTIL}',
+        args0: [{type: 'input_value', name: 'CONDITION', check: 'Boolean'}],
+        category: eventCategory,
+        extensions: ['colours_event', 'shape_statement']
+    });
+
+    defineIfMissing(EVENT_SEQ_STEP_UNTIL_OPCODE, {
+        id: EVENT_SEQ_STEP_UNTIL_OPCODE,
+        message0: '%{BKY_EVENT_MKE_SEQ_STEP_UNTIL}',
+        args0: [
+            {type: 'input_value', name: 'CONDITION', check: 'Boolean'},
+            {
+                type: 'field_dropdown',
+                name: 'RUN_MODE',
+                options: [
+                    ['%{BKY_EVENT_MKE_STEP_ONCE}', 'once'],
+                    ['%{BKY_EVENT_MKE_STEP_REPEAT}', 'repeat']
+                ]
+            }
+        ],
+        message1: '%1',
+        args1: [{type: 'input_statement', name: 'SUBSTACK'}],
+        category: eventCategory,
+        extensions: ['colours_event', 'shape_statement']
+    });
+
+    defineIfMissing(EVENT_SEQ_NEXT_STEP_OPCODE, {
+        id: EVENT_SEQ_NEXT_STEP_OPCODE,
+        message0: '%{BKY_EVENT_MKE_SEQ_NEXT_STEP}',
+        category: eventCategory,
+        extensions: ['colours_event', 'shape_statement']
+    });
+
     defineIfMissing(EVENT_CONTROL_SEQ_OPCODE, {
         id: EVENT_CONTROL_SEQ_OPCODE,
         message0: '%{BKY_EVENT_MKE_CONTROL_SEQ}',
@@ -299,7 +346,7 @@ const ensureArduinoSmState = (Arduino, rawName, explicitInit = null) => {
     };
 };
 
-const ensureArduinoSeqState = (Arduino, rawName) => {
+const ensureArduinoSeqState = (Arduino, rawName, stepMeta = null) => {
     const slug = sanitizeSlug(rawName, 'seq1');
     const stepVar = `_mkeSeqStep_${slug}`;
     const timerVar = `_mkeSeqTimer_${slug}`;
@@ -307,6 +354,8 @@ const ensureArduinoSeqState = (Arduino, rawName) => {
     const startedVar = `_mkeSeqStarted_${slug}`;
     const doneVar = `_mkeSeqDone_${slug}`;
     const pausedVar = `_mkeSeqPaused_${slug}`;
+    const countVar = `_mkeSeqCount_${slug}`;
+    const loopVar = `_mkeSeqLoop_${slug}`;
 
     Arduino.includes_.arduino = '#include <Arduino.h>';
     Arduino.definitions_[`mke_seq_step_${slug}`] = `int ${stepVar} = 0;`;
@@ -315,6 +364,12 @@ const ensureArduinoSeqState = (Arduino, rawName) => {
     Arduino.definitions_[`mke_seq_started_${slug}`] = `bool ${startedVar} = false;`;
     Arduino.definitions_[`mke_seq_done_${slug}`] = `bool ${doneVar} = false;`;
     Arduino.definitions_[`mke_seq_paused_${slug}`] = `bool ${pausedVar} = false;`;
+    if (stepMeta || !Arduino.definitions_[`mke_seq_count_${slug}`]) {
+        const count = stepMeta && Number.isFinite(stepMeta.count) ? Math.max(0, stepMeta.count) : 1;
+        const loopFlag = !stepMeta || stepMeta.loop !== false;
+        Arduino.definitions_[`mke_seq_count_${slug}`] = `int ${countVar} = ${count};`;
+        Arduino.definitions_[`mke_seq_loop_${slug}`] = `bool ${loopVar} = ${loopFlag ? 'true' : 'false'};`;
+    }
 
     return {
         slug,
@@ -324,6 +379,8 @@ const ensureArduinoSeqState = (Arduino, rawName) => {
         startedVar,
         doneVar,
         pausedVar,
+        countVar,
+        loopVar,
         label: cleanCommentLabel(rawName, 'seq1')
     };
 };
@@ -526,7 +583,6 @@ const registerArduinoStateGenerators = ScratchBlocks => {
             const rawName = readSeqField(block);
             const mode = block && typeof block.getFieldValue === 'function' ?
                 (block.getFieldValue('MODE') || 'loop') : 'loop';
-            const seq = ensureArduinoSeqState(Arduino, rawName);
             const fnSuffix = buildSafeIdentifier(rawName, block.id, 'seq1');
             const fnName = `_mkeSeqRun_${fnSuffix}`;
             const indent = Arduino.INDENT || '  ';
@@ -534,23 +590,59 @@ const registerArduinoStateGenerators = ScratchBlocks => {
             const steps = [];
             let cur = getNextChainBlock(block);
             while (cur) {
-                if (cur.type === EVENT_SEQ_STEP_OPCODE) {
-                    const durCode = Arduino.valueToCode(cur, 'DURATION', Arduino.ORDER_NONE) || '1000';
-                    const runMode = typeof cur.getFieldValue === 'function' ?
-                        (cur.getFieldValue('RUN_MODE') || 'once') : 'once';
-                    const body = String(Arduino.statementToCode(cur, 'SUBSTACK') || '');
-                    steps.push({durCode, runMode, body});
+                if (
+                    cur.type === EVENT_SEQ_STEP_OPCODE ||
+                    cur.type === EVENT_SEQ_STEP_UNTIL_OPCODE ||
+                    cur.type === EVENT_SEQ_WAIT_UNTIL_OPCODE
+                ) {
+                    const isWaitFlat = cur.type === EVENT_SEQ_WAIT_UNTIL_OPCODE;
+                    const isUntil = cur.type === EVENT_SEQ_STEP_UNTIL_OPCODE || isWaitFlat;
+                    const durCode = isUntil ?
+                        '0' :
+                        (Arduino.valueToCode(cur, 'DURATION', Arduino.ORDER_NONE) || '1000');
+                    const condCode = isUntil ?
+                        (Arduino.valueToCode(cur, 'CONDITION', Arduino.ORDER_NONE) || 'false') : '';
+                    const runMode = isWaitFlat ?
+                        'once' :
+                        (typeof cur.getFieldValue === 'function' ? (cur.getFieldValue('RUN_MODE') || 'once') : 'once');
+                    const body = isWaitFlat ? '' : String(Arduino.statementToCode(cur, 'SUBSTACK') || '');
+                    steps.push({isUntil, isWaitFlat, durCode, condCode, runMode, body});
                 }
                 cur = getNextChainBlock(cur);
             }
+            const seq = ensureArduinoSeqState(Arduino, rawName, {
+                count: steps.length,
+                loop: mode !== 'once'
+            });
 
             const casesCode = steps.map((step, idx) => {
-                const durExpr = `((long)(${step.durCode}) > 0 ? (unsigned long)(${step.durCode}) : 0UL)`;
                 const nextTransition = idx + 1 < steps.length ?
                     `${seq.stepVar} = ${idx + 1};` :
                     (mode === 'once' ? `${seq.doneVar} = true;` : `${seq.stepVar} = 0;`);
 
                 const lines = [`${indent}${indent}case ${idx}: {`];
+                if (step.isUntil) {
+                    lines.push(
+                        `${indent}${indent}${indent}if ((${step.condCode})) {`,
+                        `${indent}${indent}${indent}${indent}${nextTransition}`,
+                        `${indent}${indent}${indent}${indent}${seq.timerVar} = millis();`,
+                        `${indent}${indent}${indent}${indent}${seq.enteredVar} = true;`,
+                        `${indent}${indent}${indent}${indent}break;`,
+                        `${indent}${indent}${indent}}`
+                    );
+                    if (!step.isWaitFlat && step.body.trim()) {
+                        if (step.runMode === 'once') {
+                            lines.push(`${indent}${indent}${indent}if (_mkeEnterNow) {`);
+                            lines.push(Arduino.prefixLines(step.body.replace(/\n$/, ''), `${indent}${indent}`));
+                            lines.push(`${indent}${indent}${indent}}`);
+                        } else {
+                            lines.push(Arduino.prefixLines(step.body.replace(/\n$/, ''), indent));
+                        }
+                    }
+                    lines.push(`${indent}${indent}${indent}break;`, `${indent}${indent}}`);
+                    return lines.join('\n');
+                }
+
                 if (step.body.trim()) {
                     if (step.runMode === 'once') {
                         lines.push(`${indent}${indent}${indent}if (_mkeEnterNow) {`);
@@ -560,6 +652,7 @@ const registerArduinoStateGenerators = ScratchBlocks => {
                         lines.push(Arduino.prefixLines(step.body.replace(/\n$/, ''), indent));
                     }
                 }
+                const durExpr = `((long)(${step.durCode}) > 0 ? (unsigned long)(${step.durCode}) : 0UL)`;
                 lines.push(
                     `${indent}${indent}${indent}if (millis() - ${seq.timerVar} >= ${durExpr}) {`,
                     `${indent}${indent}${indent}${indent}${nextTransition}`,
@@ -602,6 +695,40 @@ const registerArduinoStateGenerators = ScratchBlocks => {
 
     if (!Arduino[EVENT_SEQ_STEP_OPCODE]) {
         Arduino[EVENT_SEQ_STEP_OPCODE] = () => '// step block only runs stacked under sequence\n';
+    }
+
+    if (!Arduino[EVENT_SEQ_WAIT_UNTIL_OPCODE]) {
+        Arduino[EVENT_SEQ_WAIT_UNTIL_OPCODE] = () => '// step wait until block only runs stacked under sequence\n';
+    }
+
+    if (!Arduino[EVENT_SEQ_STEP_UNTIL_OPCODE]) {
+        Arduino[EVENT_SEQ_STEP_UNTIL_OPCODE] = () => '// step until block only runs stacked under sequence\n';
+    }
+
+    if (!Arduino[EVENT_SEQ_NEXT_STEP_OPCODE]) {
+        Arduino[EVENT_SEQ_NEXT_STEP_OPCODE] = block => {
+            const seqHat = findEnclosingBlock(block, EVENT_SEQUENCE_OPCODE);
+            const seqName = seqHat && typeof seqHat.getFieldValue === 'function' ?
+                seqHat.getFieldValue('SEQ_NAME') : 'seq1';
+            const seq = ensureArduinoSeqState(Arduino, seqName);
+            const indent = Arduino.INDENT || '  ';
+            const lines = [
+                `if (${seq.stepVar} + 1 < ${seq.countVar}) {`,
+                `${indent}${seq.stepVar}++;`,
+                `} else if (${seq.loopVar}) {`,
+                `${indent}${seq.stepVar} = 0;`,
+                '} else {',
+                `${indent}${seq.doneVar} = true;`,
+                '}',
+                `${seq.timerVar} = millis();`,
+                `${seq.enteredVar} = true;`,
+                `${seq.startedVar} = true;`
+            ];
+            if (seqHat) {
+                lines.push('return;');
+            }
+            return `${lines.join('\n')}\n`;
+        };
     }
 
     if (!Arduino[EVENT_CONTROL_SEQ_OPCODE]) {
@@ -665,7 +792,7 @@ const ensurePythonSmState = (Py, rawName, explicitInit, microbit) => {
     };
 };
 
-const ensurePythonSeqState = (Py, rawName, microbit) => {
+const ensurePythonSeqState = (Py, rawName, microbit, stepMeta = null) => {
     if (microbit) {
         Py.imports_.microbit = 'from microbit import *';
     } else {
@@ -678,6 +805,8 @@ const ensurePythonSeqState = (Py, rawName, microbit) => {
     const startedVar = `_mkeSeqStarted_${slug}`;
     const doneVar = `_mkeSeqDone_${slug}`;
     const pausedVar = `_mkeSeqPaused_${slug}`;
+    const countVar = `_mkeSeqCount_${slug}`;
+    const loopVar = `_mkeSeqLoop_${slug}`;
     const nowExpr = microbit ? 'running_time()' : 'time.ticks_ms()';
 
     Py.variables_[`mke_seq_step_${slug}`] = `${stepVar} = 0`;
@@ -686,6 +815,12 @@ const ensurePythonSeqState = (Py, rawName, microbit) => {
     Py.variables_[`mke_seq_started_${slug}`] = `${startedVar} = False`;
     Py.variables_[`mke_seq_done_${slug}`] = `${doneVar} = False`;
     Py.variables_[`mke_seq_paused_${slug}`] = `${pausedVar} = False`;
+    if (stepMeta || !Py.variables_[`mke_seq_count_${slug}`]) {
+        const count = stepMeta && Number.isFinite(stepMeta.count) ? Math.max(0, stepMeta.count) : 1;
+        const loopFlag = !stepMeta || stepMeta.loop !== false;
+        Py.variables_[`mke_seq_count_${slug}`] = `${countVar} = ${count}`;
+        Py.variables_[`mke_seq_loop_${slug}`] = `${loopVar} = ${loopFlag ? 'True' : 'False'}`;
+    }
 
     return {
         slug,
@@ -695,6 +830,8 @@ const ensurePythonSeqState = (Py, rawName, microbit) => {
         startedVar,
         doneVar,
         pausedVar,
+        countVar,
+        loopVar,
         nowExpr,
         label: cleanCommentLabel(rawName, 'seq1')
     };
@@ -910,7 +1047,6 @@ const registerPythonStateGenerators = ScratchBlocks => {
             const rawName = readSeqField(block);
             const mode = block && typeof block.getFieldValue === 'function' ?
                 (block.getFieldValue('MODE') || 'loop') : 'loop';
-            const seq = ensurePythonSeqState(Py, rawName, microbit);
             const fnSuffix = buildSafeIdentifier(rawName, block.id, 'seq1');
             const fnName = `_mkeSeqRun_${fnSuffix}`;
             const indent = Py.INDENT || '  ';
@@ -918,25 +1054,57 @@ const registerPythonStateGenerators = ScratchBlocks => {
             const steps = [];
             let cur = getNextChainBlock(block);
             while (cur) {
-                if (cur.type === EVENT_SEQ_STEP_OPCODE) {
-                    const durCode = Py.valueToCode(cur, 'DURATION', Py.ORDER_NONE) || '1000';
-                    const runMode = typeof cur.getFieldValue === 'function' ?
-                        (cur.getFieldValue('RUN_MODE') || 'once') : 'once';
-                    const body = String(Py.statementToCode(cur, 'SUBSTACK') || '');
-                    steps.push({durCode, runMode, body});
+                if (
+                    cur.type === EVENT_SEQ_STEP_OPCODE ||
+                    cur.type === EVENT_SEQ_STEP_UNTIL_OPCODE ||
+                    cur.type === EVENT_SEQ_WAIT_UNTIL_OPCODE
+                ) {
+                    const isWaitFlat = cur.type === EVENT_SEQ_WAIT_UNTIL_OPCODE;
+                    const isUntil = cur.type === EVENT_SEQ_STEP_UNTIL_OPCODE || isWaitFlat;
+                    const durCode = isUntil ? '0' : (Py.valueToCode(cur, 'DURATION', Py.ORDER_NONE) || '1000');
+                    const condCode = isUntil ?
+                        (Py.valueToCode(cur, 'CONDITION', Py.ORDER_NONE) || 'False') : '';
+                    const runMode = isWaitFlat ?
+                        'once' :
+                        (typeof cur.getFieldValue === 'function' ? (cur.getFieldValue('RUN_MODE') || 'once') : 'once');
+                    const body = isWaitFlat ? '' : String(Py.statementToCode(cur, 'SUBSTACK') || '');
+                    steps.push({isUntil, isWaitFlat, durCode, condCode, runMode, body});
                 }
                 cur = getNextChainBlock(cur);
             }
+            const seq = ensurePythonSeqState(Py, rawName, microbit, {
+                count: steps.length,
+                loop: mode !== 'once'
+            });
 
             const stepBranches = steps.map((step, idx) => {
                 const kw = idx === 0 ? 'if' : 'elif';
-                const durExpr = `max(0, int(${step.durCode}))`;
-                const cond = buildPythonElapsedCond(microbit, seq.timerVar, durExpr);
                 const nextTransition = idx + 1 < steps.length ?
                     `${seq.stepVar} = ${idx + 1}` :
                     (mode === 'once' ? `${seq.doneVar} = True` : `${seq.stepVar} = 0`);
 
                 const lines = [`${indent}${kw} ${seq.stepVar} == ${idx}:`];
+                if (step.isUntil) {
+                    lines.push(
+                        `${indent}${indent}if bool(${step.condCode}):`,
+                        `${indent}${indent}${indent}${nextTransition}`,
+                        `${indent}${indent}${indent}${seq.timerVar} = _mkeNow`,
+                        `${indent}${indent}${indent}${seq.enteredVar} = True`
+                    );
+                    if (!step.isWaitFlat && step.body.trim()) {
+                        lines.push(`${indent}${indent}else:`);
+                        if (step.runMode === 'once') {
+                            lines.push(`${indent}${indent}${indent}if _mkeEnterNow:`);
+                            lines.push(Py.prefixLines(step.body.replace(/\n$/, ''), `${indent}${indent}${indent}`));
+                        } else {
+                            lines.push(Py.prefixLines(step.body.replace(/\n$/, ''), `${indent}${indent}`));
+                        }
+                    }
+                    return lines.join('\n');
+                }
+
+                const durExpr = `max(0, int(${step.durCode}))`;
+                const cond = buildPythonElapsedCond(microbit, seq.timerVar, durExpr);
                 if (step.body.trim()) {
                     if (step.runMode === 'once') {
                         lines.push(`${indent}${indent}if _mkeEnterNow:`);
@@ -984,6 +1152,40 @@ const registerPythonStateGenerators = ScratchBlocks => {
         Py[EVENT_SEQ_STEP_OPCODE] = () => '# step block only runs stacked under sequence\n';
     }
 
+    if (!Py[EVENT_SEQ_WAIT_UNTIL_OPCODE]) {
+        Py[EVENT_SEQ_WAIT_UNTIL_OPCODE] = () => '# step wait until block only runs stacked under sequence\n';
+    }
+
+    if (!Py[EVENT_SEQ_STEP_UNTIL_OPCODE]) {
+        Py[EVENT_SEQ_STEP_UNTIL_OPCODE] = () => '# step until block only runs stacked under sequence\n';
+    }
+
+    if (!Py[EVENT_SEQ_NEXT_STEP_OPCODE]) {
+        Py[EVENT_SEQ_NEXT_STEP_OPCODE] = block => {
+            const microbit = isMicrobitDevice(ScratchBlocks);
+            const seqHat = findEnclosingBlock(block, EVENT_SEQUENCE_OPCODE);
+            const seqName = seqHat && typeof seqHat.getFieldValue === 'function' ?
+                seqHat.getFieldValue('SEQ_NAME') : 'seq1';
+            const seq = ensurePythonSeqState(Py, seqName, microbit);
+            const indent = Py.INDENT || '  ';
+            const lines = [
+                `if ${seq.stepVar} + 1 < ${seq.countVar}:`,
+                `${indent}${seq.stepVar} = ${seq.stepVar} + 1`,
+                `elif ${seq.loopVar}:`,
+                `${indent}${seq.stepVar} = 0`,
+                'else:',
+                `${indent}${seq.doneVar} = True`,
+                `${seq.timerVar} = ${seq.nowExpr}`,
+                `${seq.enteredVar} = True`,
+                `${seq.startedVar} = True`
+            ];
+            if (seqHat) {
+                lines.push('return');
+            }
+            return `${lines.join('\n')}\n`;
+        };
+    }
+
     if (!Py[EVENT_CONTROL_SEQ_OPCODE]) {
         Py[EVENT_CONTROL_SEQ_OPCODE] = block => {
             const seq = ensurePythonSeqState(Py, readSeqField(block), isMicrobitDevice(ScratchBlocks));
@@ -1007,6 +1209,16 @@ const registerPythonStateGenerators = ScratchBlocks => {
     }
 };
 
+const toVmBoolean = val => {
+    if (typeof val === 'boolean') {
+        return val;
+    }
+    if (typeof val === 'string') {
+        return val !== '' && val !== '0' && val.toLowerCase() !== 'false';
+    }
+    return Boolean(val);
+};
+
 const buildVmSequenceStepIds = (target, topBlockId) => {
     const blocks = target && target.blocks;
     const rawMap = blocks && blocks._blocks;
@@ -1020,7 +1232,11 @@ const buildVmSequenceStepIds = (target, topBlockId) => {
     let cur = readBlock(topBlockId);
     cur = cur && cur.next ? readBlock(cur.next) : null;
     while (cur) {
-        if (cur.opcode === EVENT_SEQ_STEP_OPCODE) {
+        if (
+            cur.opcode === EVENT_SEQ_STEP_OPCODE ||
+            cur.opcode === EVENT_SEQ_STEP_UNTIL_OPCODE ||
+            cur.opcode === EVENT_SEQ_WAIT_UNTIL_OPCODE
+        ) {
             stepIds.push(cur.id);
         }
         cur = cur.next ? readBlock(cur.next) : null;
@@ -1273,27 +1489,51 @@ const registerSpriteStateRuntime = vm => {
         };
     }
 
-    if (!runtime._primitives[EVENT_SEQ_STEP_OPCODE]) {
-        runtime._primitives[EVENT_SEQ_STEP_OPCODE] = (args, util) => {
-            const topBlock = findVmEnclosingTopBlock(util);
-            const seqName = topBlock && topBlock.opcode === EVENT_SEQUENCE_OPCODE ?
-                readVmFieldValue(topBlock, 'SEQ_NAME', 'seq1') : 'seq1';
-            const seq = ensureSeqEntry(buildKey(util, seqName, 'seq1'));
-            if (seq.paused || seq.done || seq.transitionedThisTick) {
+    const advanceSeqStep = (seq, now) => {
+        if (seq.activeStepIdx + 1 < seq.stepIds.length) {
+            seq.activeStepIdx++;
+        } else if (seq.mode === 'once') {
+            seq.done = true;
+        } else {
+            seq.activeStepIdx = 0;
+        }
+        seq.timer = now;
+        seq.stepEntered = true;
+        seq.transitionedThisTick = true;
+    };
+
+    const runVmSequenceStep = (args, util, stepKind) => {
+        const topBlock = findVmEnclosingTopBlock(util);
+        const seqName = topBlock && topBlock.opcode === EVENT_SEQUENCE_OPCODE ?
+            readVmFieldValue(topBlock, 'SEQ_NAME', 'seq1') : 'seq1';
+        const seq = ensureSeqEntry(buildKey(util, seqName, 'seq1'));
+        if (seq.paused || seq.done || seq.transitionedThisTick) {
+            return;
+        }
+        const currentId = util && util.thread && typeof util.thread.peekStack === 'function' ?
+            util.thread.peekStack() : null;
+        const myIdx = currentId && Array.isArray(seq.stepIds) ? seq.stepIds.indexOf(currentId) : -1;
+        if (myIdx === -1 || myIdx !== seq.activeStepIdx) {
+            return;
+        }
+
+        const now = Date.now();
+        const runMode = String((args && args.RUN_MODE) || 'once');
+
+        if (stepKind === 'waitUntil') {
+            seq.stepEntered = false;
+            seq.currentRunEnteredNow = false;
+            if (toVmBoolean(args && args.CONDITION)) {
+                advanceSeqStep(seq, now);
+            }
+            return;
+        }
+
+        if (stepKind === 'until') {
+            if (toVmBoolean(args && args.CONDITION)) {
+                advanceSeqStep(seq, now);
                 return;
             }
-            const currentId = util && util.thread && typeof util.thread.peekStack === 'function' ?
-                util.thread.peekStack() : null;
-            const myIdx = currentId && Array.isArray(seq.stepIds) ? seq.stepIds.indexOf(currentId) : -1;
-            if (myIdx === -1 || myIdx !== seq.activeStepIdx) {
-                return;
-            }
-
-            const now = Date.now();
-            const parsedDur = Number(args && args.DURATION);
-            const durMs = Number.isFinite(parsedDur) ? Math.max(0, parsedDur) : 1000;
-            const runMode = String((args && args.RUN_MODE) || 'once');
-
             if (seq.stepEntered) {
                 seq.stepEntered = false;
                 seq.timer = now;
@@ -1301,24 +1541,56 @@ const registerSpriteStateRuntime = vm => {
                 util.startBranch(1, false);
                 return;
             }
-
             seq.currentRunEnteredNow = false;
-            if ((now - seq.timer) >= durMs) {
-                if (seq.activeStepIdx + 1 < seq.stepIds.length) {
-                    seq.activeStepIdx++;
-                } else if (seq.mode === 'once') {
-                    seq.done = true;
-                } else {
-                    seq.activeStepIdx = 0;
-                }
-                seq.timer = now;
-                seq.stepEntered = true;
-                seq.transitionedThisTick = true;
-                return;
-            }
-
             if (runMode === 'repeat') {
                 util.startBranch(1, false);
+            }
+            return;
+        }
+
+        if (seq.stepEntered) {
+            seq.stepEntered = false;
+            seq.timer = now;
+            seq.currentRunEnteredNow = true;
+            util.startBranch(1, false);
+            return;
+        }
+
+        seq.currentRunEnteredNow = false;
+        const parsedDur = Number(args && args.DURATION);
+        const durMs = Number.isFinite(parsedDur) ? Math.max(0, parsedDur) : 1000;
+        if ((now - seq.timer) >= durMs) {
+            advanceSeqStep(seq, now);
+            return;
+        }
+
+        if (runMode === 'repeat') {
+            util.startBranch(1, false);
+        }
+    };
+
+    if (!runtime._primitives[EVENT_SEQ_STEP_OPCODE]) {
+        runtime._primitives[EVENT_SEQ_STEP_OPCODE] = (args, util) => runVmSequenceStep(args, util, 'timed');
+    }
+
+    if (!runtime._primitives[EVENT_SEQ_WAIT_UNTIL_OPCODE]) {
+        runtime._primitives[EVENT_SEQ_WAIT_UNTIL_OPCODE] = (args, util) => runVmSequenceStep(args, util, 'waitUntil');
+    }
+
+    if (!runtime._primitives[EVENT_SEQ_STEP_UNTIL_OPCODE]) {
+        runtime._primitives[EVENT_SEQ_STEP_UNTIL_OPCODE] = (args, util) => runVmSequenceStep(args, util, 'until');
+    }
+
+    if (!runtime._primitives[EVENT_SEQ_NEXT_STEP_OPCODE]) {
+        runtime._primitives[EVENT_SEQ_NEXT_STEP_OPCODE] = (args, util) => {
+            const topBlock = findVmEnclosingTopBlock(util);
+            const seqName = topBlock && topBlock.opcode === EVENT_SEQUENCE_OPCODE ?
+                readVmFieldValue(topBlock, 'SEQ_NAME', 'seq1') : 'seq1';
+            const seq = ensureSeqEntry(buildKey(util, seqName, 'seq1'));
+            advanceSeqStep(seq, Date.now());
+            if (topBlock && topBlock.opcode === EVENT_SEQUENCE_OPCODE &&
+                typeof util.stopThisScript === 'function') {
+                util.stopThisScript();
             }
         };
     }
@@ -1362,7 +1634,10 @@ export {
     EVENT_GOTO_STATE_OPCODE,
     EVENT_ON_ENTER_STATE_OPCODE,
     EVENT_SEQUENCE_OPCODE,
+    EVENT_SEQ_NEXT_STEP_OPCODE,
     EVENT_SEQ_STEP_OPCODE,
+    EVENT_SEQ_STEP_UNTIL_OPCODE,
+    EVENT_SEQ_WAIT_UNTIL_OPCODE,
     EVENT_SET_SM_STATE_OPCODE,
     EVENT_STATE_ELAPSED_OPCODE,
     EVENT_STATE_MACHINE_OPCODE,

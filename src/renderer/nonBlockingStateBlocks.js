@@ -1683,29 +1683,55 @@ const registerStructuralConnectionRules = ScratchBlocks => {
             return baseReason;
         }
 
-        const isNextChain = superiorConn === blockA.nextConnection;
-        const parentAllowsSeqStep = isNextChain &&
-            (blockA.type === EVENT_SEQUENCE_OPCODE || SEQ_STEP_TYPE_SET.has(blockA.type));
-        const childIsSeqStep = SEQ_STEP_TYPE_SET.has(blockB.type);
+        const isStructuralPairAllowed = (supConn, blkA, infConn, blkB) => {
+            const isNextChain = supConn === blkA.nextConnection;
+            const parentAllowsSeqStep = isNextChain &&
+                (blkA.type === EVENT_SEQUENCE_OPCODE || SEQ_STEP_TYPE_SET.has(blkA.type));
+            const childIsSeqStep = SEQ_STEP_TYPE_SET.has(blkB.type);
 
-        // `sequence` top-chain accepts ONLY `step ...` blocks; `step ...` ONLY snaps onto `sequence` chain.
-        if (parentAllowsSeqStep && !childIsSeqStep) {
+            // `sequence` top-chain accepts ONLY `step ...` blocks; `step ...` ONLY snaps onto `sequence` chain.
+            if (parentAllowsSeqStep && !childIsSeqStep) {
+                return false;
+            }
+            if (childIsSeqStep && !parentAllowsSeqStep) {
+                return false;
+            }
+
+            const parentAllowsWhenState = isNextChain &&
+                (blkA.type === EVENT_STATE_MACHINE_OPCODE || blkA.type === EVENT_WHEN_STATE_OPCODE);
+            const childIsWhenState = blkB.type === EVENT_WHEN_STATE_OPCODE;
+
+            // `state machine` top-chain accepts ONLY `when state is`; `when state is` ONLY snaps there.
+            if (parentAllowsWhenState && !childIsWhenState) {
+                return false;
+            }
+            if (childIsWhenState && !parentAllowsWhenState) {
+                return false;
+            }
+
+            return true;
+        };
+
+        if (!isStructuralPairAllowed(superiorConn, blockA, inferiorConn, blockB)) {
             return rejectCode;
         }
-        if (childIsSeqStep && !parentAllowsSeqStep) {
-            return rejectCode;
-        }
 
-        const parentAllowsWhenState = isNextChain &&
-            (blockA.type === EVENT_STATE_MACHINE_OPCODE || blockA.type === EVENT_WHEN_STATE_OPCODE);
-        const childIsWhenState = blockB.type === EVENT_WHEN_STATE_OPCODE;
-
-        // `state machine` top-chain accepts ONLY `when state is`; `when state is` ONLY snaps there.
-        if (parentAllowsWhenState && !childIsWhenState) {
-            return rejectCode;
-        }
-        if (childIsWhenState && !parentAllowsWhenState) {
-            return rejectCode;
+        // Prevent C-block SUBSTACK insertion markers from splicing `blockA` into an incompatible outer chain
+        // (which throws `Connection checks failed` inside `Connection.connect_` -> `previousParentConnection.connect`).
+        if (superiorConn !== blockA.nextConnection &&
+            superiorConn.type === nextStmtType &&
+            inferiorConn === blockB.previousConnection &&
+            inferiorConn.targetConnection &&
+            blockA.previousConnection) {
+            const outerParentConn = inferiorConn.targetConnection;
+            const outerParentBlock = typeof outerParentConn.getSourceBlock === 'function' ?
+                outerParentConn.getSourceBlock() :
+                null;
+            if (outerParentBlock && outerParentBlock !== blockA &&
+                !(typeof outerParentBlock.isShadow === 'function' && outerParentBlock.isShadow()) &&
+                !isStructuralPairAllowed(outerParentConn, outerParentBlock, blockA.previousConnection, blockA)) {
+                return rejectCode;
+            }
         }
 
         return baseReason;

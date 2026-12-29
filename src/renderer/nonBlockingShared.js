@@ -212,7 +212,55 @@ const AUTO_NAME_BLOCK_SPECS = {
 
 let bulkXmlLoadDepth = 0;
 
+const wrapEventDisableSafeMethod = (ScratchBlocks, hostObj, methodName) => {
+    if (!hostObj || typeof hostObj[methodName] !== 'function' ||
+        hostObj[methodName].__mkeEventDisableSafe) {
+        return;
+    }
+    const origFn = hostObj[methodName];
+    const wrapped = function (...args) {
+        const events = ScratchBlocks && ScratchBlocks.Events;
+        const prevDisabled = events && typeof events.disabled_ === 'number' ?
+            events.disabled_ :
+            0;
+        try {
+            // eslint-disable-next-line no-invalid-this
+            return origFn.apply(this, args);
+        } finally {
+            if (events && typeof events.disabled_ === 'number' && events.disabled_ > prevDisabled) {
+                events.disabled_ = prevDisabled;
+            }
+        }
+    };
+    wrapped.__mkeEventDisableSafe = true;
+    hostObj[methodName] = wrapped;
+};
+
 const wrapXmlBulkLoader = ScratchBlocks => {
+    if (ScratchBlocks && !ScratchBlocks.__mkeEventSafetyWrapped) {
+        wrapEventDisableSafeMethod(ScratchBlocks, ScratchBlocks.Events, 'disableOrphans');
+        wrapEventDisableSafeMethod(
+            ScratchBlocks,
+            ScratchBlocks.InsertionMarkerManager && ScratchBlocks.InsertionMarkerManager.prototype,
+            'update'
+        );
+        wrapEventDisableSafeMethod(
+            ScratchBlocks,
+            ScratchBlocks.InsertionMarkerManager && ScratchBlocks.InsertionMarkerManager.prototype,
+            'applyConnections'
+        );
+        wrapEventDisableSafeMethod(
+            ScratchBlocks,
+            ScratchBlocks.WorkspaceCommentSvg && ScratchBlocks.WorkspaceCommentSvg.prototype,
+            'dispose'
+        );
+        wrapEventDisableSafeMethod(
+            ScratchBlocks,
+            ScratchBlocks.WorkspaceCommentSvg && ScratchBlocks.WorkspaceCommentSvg.prototype,
+            'resizeMouseMove_'
+        );
+        ScratchBlocks.__mkeEventSafetyWrapped = true;
+    }
     const xmlApi = ScratchBlocks && ScratchBlocks.Xml;
     if (!xmlApi || xmlApi.__mkeBulkLoadWrapped) {
         return;
@@ -220,11 +268,31 @@ const wrapXmlBulkLoader = ScratchBlocks => {
     if (typeof xmlApi.clearWorkspaceAndLoadFromXml === 'function') {
         const origClearLoad = xmlApi.clearWorkspaceAndLoadFromXml;
         xmlApi.clearWorkspaceAndLoadFromXml = function (...args) {
+            const workspace = args[1];
+            const events = ScratchBlocks && ScratchBlocks.Events;
+            if (bulkXmlLoadDepth === 0 && events && typeof events.disabled_ === 'number' && events.disabled_ > 0) {
+                // Recover from any prior unguarded Blockly.Events.disable() leak across File -> New or Load.
+                events.disabled_ = 0;
+            }
+            const entryDisabled = events && typeof events.disabled_ === 'number' ?
+                events.disabled_ :
+                0;
             bulkXmlLoadDepth++;
             try {
                 return origClearLoad.apply(this, args);
             } finally {
                 bulkXmlLoadDepth = Math.max(0, bulkXmlLoadDepth - 1);
+                if (events && typeof events.disabled_ === 'number' && events.disabled_ !== entryDisabled) {
+                    events.disabled_ = entryDisabled;
+                }
+                if (workspace) {
+                    if (typeof workspace.setResizesEnabled === 'function') {
+                        workspace.setResizesEnabled(true);
+                    }
+                    if (typeof workspace.setToolboxRefreshEnabled === 'function') {
+                        workspace.setToolboxRefreshEnabled(true);
+                    }
+                }
             }
         };
     }

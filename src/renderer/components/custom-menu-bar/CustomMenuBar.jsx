@@ -6,7 +6,10 @@ import {connect} from 'react-redux';
 
 import OriginalMenuBar from 'openblock-gui/src/components/menu-bar/menu-bar.jsx';
 import ProjectTitleInput from 'openblock-gui/src/components/menu-bar/project-title-input.jsx';
+import {setCodeEditorValue, toggleLock as toggleCodeEditorLock} from 'openblock-gui/src/reducers/code';
 import {openDeviceLibrary} from 'openblock-gui/src/reducers/modals';
+import {LoadingState, LoadingStates} from 'openblock-gui/src/reducers/project-state';
+import {getScratchBlocksInstance} from '../../addonBlocksBridge';
 import CustomSB3Downloader from '../../CustomSB3Downloader.jsx';
 import {deviceTargetHasBlocks} from '../../uploadSpriteRuntime';
 import {
@@ -111,9 +114,23 @@ class BuiltInMenuBarWrapper extends React.Component {
         this.checkTitleVisibility();
     }
 
-    componentDidUpdate () {
+    componentDidUpdate (prevProps) {
         this.syncDomOverrides();
         this.checkTitleVisibility();
+        if (prevProps && this.props.loadingState !== prevProps.loadingState &&
+            (this.props.loadingState === LoadingState.FETCHING_NEW_DEFAULT ||
+                this.props.loadingState === LoadingState.LOADING_VM_NEW_DEFAULT)) {
+            if (!this.props.isCodeEditorLocked && typeof this.props.onToggleCodeEditorLock === 'function') {
+                this.props.onToggleCodeEditorLock();
+            }
+            if (typeof this.props.onResetCodeEditorValue === 'function') {
+                this.props.onResetCodeEditorValue();
+            }
+            const sb = getScratchBlocksInstance();
+            if (sb && sb.Events && typeof sb.Events.disabled_ === 'number' && sb.Events.disabled_ > 0) {
+                sb.Events.disabled_ = 0;
+            }
+        }
     }
 
     componentWillUnmount () {
@@ -434,12 +451,16 @@ BuiltInMenuBarWrapper.propTypes = {
     canEditTitle: PropTypes.bool,
     className: PropTypes.string,
     deviceId: PropTypes.string,
+    isCodeEditorLocked: PropTypes.bool,
+    loadingState: PropTypes.oneOf(LoadingStates),
     logo: PropTypes.string,
     onClickAbout: PropTypes.oneOfType([
         PropTypes.func,
         PropTypes.arrayOf(PropTypes.object)
     ]),
     onOpenDeviceLibrary: PropTypes.func,
+    onResetCodeEditorValue: PropTypes.func,
+    onToggleCodeEditorLock: PropTypes.func,
     vm: PropTypes.shape({})
 };
 
@@ -447,10 +468,18 @@ const ConnectedBuiltInMenuBar = connect(
     state => ({
         addonLocale: (state && state.locales && state.locales.locale) ? state.locales.locale : 'en',
         deviceId: state && state.scratchGui && state.scratchGui.device ? state.scratchGui.device.deviceId : null,
+        isCodeEditorLocked: state && state.scratchGui && state.scratchGui.code ?
+            state.scratchGui.code.isCodeEditorLocked !== false :
+            true,
+        loadingState: state && state.scratchGui && state.scratchGui.projectState ?
+            state.scratchGui.projectState.loadingState :
+            null,
         vm: state && state.scratchGui ? state.scratchGui.vm : null
     }),
     dispatch => ({
-        onOpenDeviceLibrary: () => dispatch(openDeviceLibrary())
+        onOpenDeviceLibrary: () => dispatch(openDeviceLibrary()),
+        onResetCodeEditorValue: () => dispatch(setCodeEditorValue('// Monaco editor')),
+        onToggleCodeEditorLock: () => dispatch(toggleCodeEditorLock())
     })
 )(BuiltInMenuBarWrapper);
 

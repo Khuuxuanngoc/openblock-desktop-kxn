@@ -33,6 +33,13 @@ import {
     unregisterBlockContextMenu
 } from './blockContextCapture';
 import {
+    clearAddonBlockHelp,
+    getBlockHelpRules,
+    openTutorialDeck,
+    registerBlockHelp,
+    unregisterBlockHelp
+} from './onlineTutorialsRuntime';
+import {
     patchTranslations,
     resetTranslations
 } from './customTranslationsBridge';
@@ -172,6 +179,7 @@ const clearAllSlotOverrides = () => {
     resetAllBlockOverrides();
     resetAllLayoutOverrides();
     clearBlockContextMenus();
+    clearAddonBlockHelp();
     resetTranslations();
     clearAddonBoardPolicy();
     clearAddonExtensionBuilderPolicy();
@@ -496,6 +504,11 @@ const initAddonHost = async (libs = {}) => {
             unregisterBlockContextMenu: id => unregisterBlockContextMenu(id),
             clearBlockContextMenus,
             configureBlockContextCapture,
+            registerBlockHelp: (ruleOrMap, maybeMeta) => registerBlockHelp(ruleOrMap, maybeMeta),
+            unregisterBlockHelp: id => unregisterBlockHelp(id),
+            clearBlockHelpOverrides: clearAddonBlockHelp,
+            getBlockHelpRules,
+            openTutorial: (tutorialId, stepIndex = 0) => openTutorialDeck(tutorialId, stepIndex),
             patchTranslations: (localeOrMap, entries) => {
                 const applied = patchTranslations(localeOrMap, entries);
                 emitHostChanged();

@@ -660,6 +660,9 @@ class CustomTipsLibrary extends React.PureComponent {
                                     const descText = isLocalized ?
                                         pickLocalizedField(item.description, locale) :
                                         '';
+                                    const coverImg = isLocalized ?
+                                        pickLocalizedField(item.img, locale) :
+                                        item.img;
                                     const hasSample = Boolean(
                                         item.sampleProjectUrl ||
                                         (Array.isArray(item.steps) && item.steps.some(s => s.sampleProjectUrl))
@@ -680,11 +683,11 @@ class CustomTipsLibrary extends React.PureComponent {
                                             onClick={this.handleCardClick}
                                         >
                                             <div className={styles.cardImageWrap}>
-                                                {item.img ? (
+                                                {coverImg ? (
                                                     <img
                                                         alt={typeof titleText === 'string' ? titleText : item.id}
                                                         className={styles.cardImage}
-                                                        src={item.img}
+                                                        src={coverImg}
                                                     />
                                                 ) : (
                                                     <span className={styles.cardPlaceholder}>MKE</span>

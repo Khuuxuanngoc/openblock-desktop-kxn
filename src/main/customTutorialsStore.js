@@ -102,8 +102,40 @@ const readCustomTutorialDirectory = async tutorialDir => {
     const folderId = path.basename(tutorialDir);
     const id = sanitizeTutorialId(manifest.id || folderId);
 
+    const readLocalizedDirImage = async refField => {
+        if (refField && typeof refField === 'object' && !Array.isArray(refField)) {
+            const dataUris = {};
+            const relPaths = {};
+            const langs = Object.keys(refField);
+            for (let i = 0; i < langs.length; i++) {
+                const lang = langs[i];
+                const uri = await readLocalImageAsDataUri(tutorialDir, refField[lang]);
+                if (uri) {
+                    dataUris[lang] = uri;
+                    relPaths[lang] = typeof refField[lang] === 'string' ? refField[lang].trim() : '';
+                }
+            }
+            const firstUri = dataUris.en || dataUris.vi || Object.values(dataUris)[0] || '';
+            const firstRel = relPaths.en || relPaths.vi || Object.values(relPaths)[0] || '';
+            return {
+                dataUri: firstUri,
+                relPath: firstRel,
+                localizedMap: Object.keys(dataUris).length > 0 ? dataUris : null,
+                localizedRelMap: Object.keys(relPaths).length > 0 ? relPaths : null
+            };
+        }
+        const uri = await readLocalImageAsDataUri(tutorialDir, refField);
+        return {
+            dataUri: uri,
+            relPath: typeof refField === 'string' ? refField : '',
+            localizedMap: null,
+            localizedRelMap: null
+        };
+    };
+
     const coverRef = manifest.image || manifest.img || '';
-    const coverDataUri = await readLocalImageAsDataUri(tutorialDir, coverRef);
+    const coverImgRes = await readLocalizedDirImage(coverRef);
+    const coverDataUri = coverImgRes.dataUri;
     const coverGifProject = await hydrateGifSource(
         manifest.gifSource,
         ref => readLocalImageAsDataUri(tutorialDir, ref)
@@ -133,7 +165,8 @@ const readCustomTutorialDirectory = async tutorialDir => {
         const stepTitle = normalizeBilingualText(step.title, `Step ${i + 1}`);
         const stepDesc = normalizeBilingualText(step.description, '');
         const stepImgRef = step.image || step.img || '';
-        const stepImgDataUri = await readLocalImageAsDataUri(tutorialDir, stepImgRef);
+        const stepImgRes = await readLocalizedDirImage(stepImgRef);
+        const stepImgDataUri = stepImgRes.dataUri;
         const stepGifProject = await hydrateGifSource(
             step.gifSource,
             ref => readLocalImageAsDataUri(tutorialDir, ref)
@@ -157,10 +190,15 @@ const readCustomTutorialDirectory = async tutorialDir => {
         const code = typeof step.code === 'string' ? step.code : '';
         const deckIds = normalizeTags(step.deckIds || step.nextTutorialIds);
 
+        const runtimeStepImg = stepImgRes.localizedMap ||
+            stepImgDataUri ||
+            coverImgRes.localizedMap ||
+            coverDataUri ||
+            '';
         const runtimeStep = {
             title: stepTitle,
             description: stepDesc,
-            image: stepImgDataUri || coverDataUri || '',
+            image: runtimeStepImg,
             code,
             codeLanguage,
             sampleProjectUrl: hasStepProj ? stepProjPath : '',
@@ -177,7 +215,9 @@ const readCustomTutorialDirectory = async tutorialDir => {
             code,
             codeLanguage,
             imageDataUri: stepImgDataUri,
-            imageRelPath: stepImgRef,
+            imageRelPath: stepImgRes.relPath,
+            localizedImages: stepImgRes.localizedMap,
+            localizedImageRelPaths: stepImgRes.localizedRelMap,
             gifProject: stepGifProject,
             sampleProject: stepProjAttachment,
             deckIds
@@ -185,7 +225,9 @@ const readCustomTutorialDirectory = async tutorialDir => {
     }
 
     const firstStepImg = runtimeSteps.find(s => Boolean(s.image));
-    const displayImg = coverDataUri || (firstStepImg ? firstStepImg.image : '');
+    const displayImg = coverImgRes.localizedMap ||
+        coverDataUri ||
+        (firstStepImg ? firstStepImg.image : '');
     const tags = normalizeTags(manifest.tags);
 
     const runtimeEntry = {
@@ -216,7 +258,9 @@ const readCustomTutorialDirectory = async tutorialDir => {
         deviceId: runtimeEntry.deviceId,
         tags,
         imageDataUri: coverDataUri,
-        imageRelPath: coverRef,
+        imageRelPath: coverImgRes.relPath,
+        localizedImages: coverImgRes.localizedMap,
+        localizedImageRelPaths: coverImgRes.localizedRelMap,
         gifProject: coverGifProject,
         sampleProject: defaultProjAttachment,
         steps: builderSteps

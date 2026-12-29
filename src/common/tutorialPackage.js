@@ -23,6 +23,45 @@ const EXT_BY_MIME = {
 const ALLOWED_CODE_LANGUAGES = new Set(['cpp', 'python', 'javascript', 'text']);
 
 /**
+ * Normalize a `{vi, en, ...}` map of image Data URIs or relative paths into a clean dictionary.
+ * Returns null if no valid entries are present.
+ * @param {?object} rawMap - localized image dictionary.
+ * @param {Function} validateFn - value validator returning trimmed string or `''`.
+ * @returns {?object} clean locale -> value map or null.
+ */
+const normalizeImageLocaleMap = (rawMap, validateFn) => {
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+        return null;
+    }
+    const out = {};
+    Object.keys(rawMap).forEach(lang => {
+        const clean = validateFn(rawMap[lang]);
+        if (clean) {
+            out[lang] = clean;
+        }
+    });
+    return Object.keys(out).length > 0 ? out : null;
+};
+
+const validateImageDataUri = val => (
+    typeof val === 'string' && val.trim().startsWith('data:image/') ? val.trim() : ''
+);
+
+const validateImageRelPath = val => (
+    typeof val === 'string' ? val.trim() : ''
+);
+
+const pickFallbackLocaleValue = (map, primary = '') => {
+    if (primary) {
+        return primary;
+    }
+    if (!map) {
+        return '';
+    }
+    return map.en || map.vi || Object.values(map)[0] || '';
+};
+
+/**
  * Sanitize an identifier for tutorial folders and JSON IDs.
  * @param {string} rawId - raw ID or title input.
  * @returns {string} safe filesystem and registry identifier.
@@ -192,10 +231,19 @@ const normalizeTutorialPayload = raw => {
             `Step ${index + 1}`
         );
         const stepDesc = normalizeBilingualText(s.description, '');
-        const imageDataUri = typeof s.imageDataUri === 'string' && s.imageDataUri.startsWith('data:image/') ?
-            s.imageDataUri.trim() :
-            '';
-        const imageRelPath = typeof s.imageRelPath === 'string' ? s.imageRelPath.trim() : '';
+        const stepLocalizedImages = normalizeImageLocaleMap(s.localizedImages, validateImageDataUri);
+        const stepLocalizedRelPaths = normalizeImageLocaleMap(
+            s.localizedImageRelPaths,
+            validateImageRelPath
+        );
+        const imageDataUri = pickFallbackLocaleValue(
+            stepLocalizedImages,
+            validateImageDataUri(s.imageDataUri)
+        );
+        const imageRelPath = pickFallbackLocaleValue(
+            stepLocalizedRelPaths,
+            validateImageRelPath(s.imageRelPath)
+        );
         const stepProject = normalizeProjectAttachment(
             s.sampleProject,
             `step-${index + 1}.mkeb`
@@ -208,6 +256,8 @@ const normalizeTutorialPayload = raw => {
             codeLanguage: normalizeCodeLanguage(s.codeLanguage),
             imageDataUri,
             imageRelPath,
+            localizedImages: stepLocalizedImages,
+            localizedImageRelPaths: stepLocalizedRelPaths,
             gifProject: normalizeGifProject(s.gifProject),
             sampleProject: stepProject,
             deckIds
@@ -225,17 +275,27 @@ const normalizeTutorialPayload = raw => {
             codeLanguage: 'cpp',
             imageDataUri: '',
             imageRelPath: '',
+            localizedImages: null,
+            localizedImageRelPaths: null,
             gifProject: null,
             sampleProject: null,
             deckIds: []
         });
     }
 
-    const coverImageDataUri = typeof source.imageDataUri === 'string' &&
-        source.imageDataUri.startsWith('data:image/') ?
-        source.imageDataUri.trim() :
-        '';
-    const coverImageRelPath = typeof source.imageRelPath === 'string' ? source.imageRelPath.trim() : '';
+    const coverLocalizedImages = normalizeImageLocaleMap(source.localizedImages, validateImageDataUri);
+    const coverLocalizedRelPaths = normalizeImageLocaleMap(
+        source.localizedImageRelPaths,
+        validateImageRelPath
+    );
+    const coverImageDataUri = pickFallbackLocaleValue(
+        coverLocalizedImages,
+        validateImageDataUri(source.imageDataUri)
+    );
+    const coverImageRelPath = pickFallbackLocaleValue(
+        coverLocalizedRelPaths,
+        validateImageRelPath(source.imageRelPath)
+    );
     const defaultSampleProject = normalizeProjectAttachment(
         source.sampleProject,
         `${id}.mkeb`
@@ -251,6 +311,8 @@ const normalizeTutorialPayload = raw => {
         tags: normalizeTags(source.tags),
         imageDataUri: coverImageDataUri,
         imageRelPath: coverImageRelPath,
+        localizedImages: coverLocalizedImages,
+        localizedImageRelPaths: coverLocalizedRelPaths,
         gifProject: normalizeGifProject(source.gifProject),
         sampleProject: defaultSampleProject,
         steps
@@ -363,18 +425,43 @@ const serializeTutorialPackageAssets = tutorial => {
         return serialized.gifSource;
     };
 
-    let coverRelPath = '';
-    const parsedCover = parseImageDataUri(normalized.imageDataUri);
-    if (parsedCover) {
-        coverRelPath = `images/cover${parsedCover.ext}`;
-        assets.push({
-            relPath: coverRelPath,
-            buffer: parsedCover.buffer
-        });
-    } else if (normalized.imageRelPath) {
-        coverRelPath = normalized.imageRelPath;
-    }
-    const coverGifSource = coverRelPath ? serializeGifSource(normalized.gifProject, 'cover') : null;
+    const serializeLocalizedImagesField = (localizedMap, singleDataUri, fallbackRelPath, baseStem) => {
+        if (localizedMap && Object.keys(localizedMap).length > 0) {
+            const relMap = {};
+            Object.keys(localizedMap).forEach(lang => {
+                const parsed = parseImageDataUri(localizedMap[lang]);
+                if (parsed) {
+                    const relPath = `images/${baseStem}-${lang}${parsed.ext}`;
+                    relMap[lang] = relPath;
+                    assets.push({
+                        relPath,
+                        buffer: parsed.buffer
+                    });
+                }
+            });
+            if (Object.keys(relMap).length > 0) {
+                return relMap;
+            }
+        }
+        const parsedSingle = parseImageDataUri(singleDataUri);
+        if (parsedSingle) {
+            const relPath = `images/${baseStem}${parsedSingle.ext}`;
+            assets.push({
+                relPath,
+                buffer: parsedSingle.buffer
+            });
+            return relPath;
+        }
+        return fallbackRelPath || '';
+    };
+
+    const coverImageField = serializeLocalizedImagesField(
+        normalized.localizedImages,
+        normalized.imageDataUri,
+        normalized.imageRelPath,
+        'cover'
+    );
+    const coverGifSource = coverImageField ? serializeGifSource(normalized.gifProject, 'cover') : null;
 
     const defaultProjectRelPath = registerProjectAsset(
         normalized.sampleProject,
@@ -382,19 +469,14 @@ const serializeTutorialPackageAssets = tutorial => {
     );
 
     const manifestSteps = normalized.steps.map((step, idx) => {
-        let stepImgRelPath = '';
-        const parsedStepImg = parseImageDataUri(step.imageDataUri);
-        if (parsedStepImg) {
-            stepImgRelPath = `images/step-${idx + 1}${parsedStepImg.ext}`;
-            assets.push({
-                relPath: stepImgRelPath,
-                buffer: parsedStepImg.buffer
-            });
-        } else if (step.imageRelPath) {
-            stepImgRelPath = step.imageRelPath;
-        }
+        const stepImgField = serializeLocalizedImagesField(
+            step.localizedImages,
+            step.imageDataUri,
+            step.imageRelPath,
+            `step-${idx + 1}`
+        );
 
-        const stepGifSource = stepImgRelPath ? serializeGifSource(step.gifProject, `step-${idx + 1}`) : null;
+        const stepGifSource = stepImgField ? serializeGifSource(step.gifProject, `step-${idx + 1}`) : null;
 
         const stepProjectRelPath = registerProjectAsset(
             step.sampleProject,
@@ -405,8 +487,8 @@ const serializeTutorialPackageAssets = tutorial => {
             title: step.title,
             description: step.description
         };
-        if (stepImgRelPath) {
-            outStep.image = stepImgRelPath;
+        if (stepImgField) {
+            outStep.image = stepImgField;
         }
         if (stepGifSource) {
             outStep.gifSource = stepGifSource;
@@ -436,8 +518,8 @@ const serializeTutorialPackageAssets = tutorial => {
     if (normalized.deviceId) {
         manifest.deviceId = normalized.deviceId;
     }
-    if (coverRelPath) {
-        manifest.image = coverRelPath;
+    if (coverImageField) {
+        manifest.image = coverImageField;
     }
     if (coverGifSource) {
         manifest.gifSource = coverGifSource;
@@ -596,8 +678,39 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
         };
     };
 
+    const readLocalizedImageField = async refField => {
+        if (refField && typeof refField === 'object' && !Array.isArray(refField)) {
+            const dataUris = {};
+            const relPaths = {};
+            const langs = Object.keys(refField);
+            for (let i = 0; i < langs.length; i++) {
+                const lang = langs[i];
+                const uri = await readImageDataUri(refField[lang]);
+                if (uri) {
+                    dataUris[lang] = uri;
+                    relPaths[lang] = typeof refField[lang] === 'string' ? refField[lang].trim() : '';
+                }
+            }
+            const primary = pickFallbackLocaleValue(dataUris, '');
+            const primaryRel = pickFallbackLocaleValue(relPaths, '');
+            return {
+                imageDataUri: primary,
+                imageRelPath: primaryRel,
+                localizedImages: Object.keys(dataUris).length > 0 ? dataUris : null,
+                localizedImageRelPaths: Object.keys(relPaths).length > 0 ? relPaths : null
+            };
+        }
+        const singleUri = await readImageDataUri(refField);
+        return {
+            imageDataUri: singleUri,
+            imageRelPath: singleUri && typeof refField === 'string' ? refField.trim() : '',
+            localizedImages: null,
+            localizedImageRelPaths: null
+        };
+    };
+
     const coverRef = entry.image || entry.img || '';
-    const coverDataUri = await readImageDataUri(coverRef);
+    const coverImgRes = await readLocalizedImageField(coverRef);
     const coverGifProject = await hydrateGifSource(entry.gifSource, readImageDataUri);
     const defaultProjRef = entry.sampleProject || entry.sampleProjectUrl || '';
     const defaultProj = await readProjectAttachment(
@@ -609,7 +722,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
     const hydratedSteps = [];
     for (let i = 0; i < rawSteps.length; i++) {
         const step = rawSteps[i] || {};
-        const stepImgUri = await readImageDataUri(step.image || step.img || '');
+        const stepImgRes = await readLocalizedImageField(step.image || step.img || '');
         const stepGifProject = await hydrateGifSource(step.gifSource, readImageDataUri);
         const stepProjRef = step.sampleProject || step.sampleProjectUrl || '';
         const stepProj = await readProjectAttachment(stepProjRef, `step-${i + 1}.mkeb`);
@@ -618,8 +731,10 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
             description: step.description || '',
             code: typeof step.code === 'string' ? step.code : '',
             codeLanguage: step.codeLanguage || 'cpp',
-            imageDataUri: stepImgUri,
-            imageRelPath: stepImgUri ? `images/step-${i + 1}.png` : '',
+            imageDataUri: stepImgRes.imageDataUri,
+            imageRelPath: stepImgRes.imageRelPath || (stepImgRes.imageDataUri ? `images/step-${i + 1}.png` : ''),
+            localizedImages: stepImgRes.localizedImages,
+            localizedImageRelPaths: stepImgRes.localizedImageRelPaths,
             gifProject: stepGifProject,
             sampleProject: stepProj,
             deckIds: normalizeTags(step.deckIds || step.nextTutorialIds)
@@ -634,8 +749,10 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
         version: entry.version,
         deviceId: entry.deviceId,
         tags: entry.tags,
-        imageDataUri: coverDataUri,
-        imageRelPath: coverDataUri ? 'images/cover.png' : '',
+        imageDataUri: coverImgRes.imageDataUri,
+        imageRelPath: coverImgRes.imageRelPath || (coverImgRes.imageDataUri ? 'images/cover.png' : ''),
+        localizedImages: coverImgRes.localizedImages,
+        localizedImageRelPaths: coverImgRes.localizedImageRelPaths,
         gifProject: coverGifProject,
         sampleProject: defaultProj,
         steps: hydratedSteps

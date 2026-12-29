@@ -56,7 +56,7 @@ const STATE_MESSAGES_EN = {
     EVENT_MKE_SEQ_ONCE: 'run once',
     EVENT_MKE_SEQ_STEP: 'step for %1 ms %2',
     EVENT_MKE_SEQ_WAIT_UNTIL: 'step wait until %1',
-    EVENT_MKE_SEQ_STEP_UNTIL: 'step until %1 %2',
+    EVENT_MKE_SEQ_STEP_UNTIL: 'step repeat until %1',
     EVENT_MKE_SEQ_NEXT_STEP: 'next step',
     EVENT_MKE_STEP_ONCE: 'once on enter',
     EVENT_MKE_STEP_REPEAT: 'continuously',
@@ -82,7 +82,7 @@ const STATE_MESSAGES_VI = {
     EVENT_MKE_SEQ_ONCE: 'chạy 1 lần',
     EVENT_MKE_SEQ_STEP: 'bước trong %1 ms %2',
     EVENT_MKE_SEQ_WAIT_UNTIL: 'bước đợi tới khi %1',
-    EVENT_MKE_SEQ_STEP_UNTIL: 'bước chờ tới khi %1 %2',
+    EVENT_MKE_SEQ_STEP_UNTIL: 'bước lặp tới khi %1',
     EVENT_MKE_SEQ_NEXT_STEP: 'chuyển bước tiếp theo',
     EVENT_MKE_STEP_ONCE: 'chạy 1 lần',
     EVENT_MKE_STEP_REPEAT: 'chạy liên tục',
@@ -290,15 +290,7 @@ const registerStateMachineBlockDefinitions = ScratchBlocks => {
         id: EVENT_SEQ_STEP_UNTIL_OPCODE,
         message0: '%{BKY_EVENT_MKE_SEQ_STEP_UNTIL}',
         args0: [
-            {type: 'input_value', name: 'CONDITION', check: 'Boolean'},
-            {
-                type: 'field_dropdown',
-                name: 'RUN_MODE',
-                options: [
-                    ['%{BKY_EVENT_MKE_STEP_ONCE}', 'once'],
-                    ['%{BKY_EVENT_MKE_STEP_REPEAT}', 'repeat']
-                ]
-            }
+            {type: 'input_value', name: 'CONDITION', check: 'Boolean'}
         ],
         message1: '%1',
         args1: [{type: 'input_statement', name: 'SUBSTACK'}],
@@ -615,7 +607,11 @@ const registerArduinoStateGenerators = ScratchBlocks => {
                         (Arduino.valueToCode(cur, 'CONDITION', Arduino.ORDER_NONE) || 'false') : '';
                     const runMode = isWaitFlat ?
                         'once' :
-                        (typeof cur.getFieldValue === 'function' ? (cur.getFieldValue('RUN_MODE') || 'once') : 'once');
+                        (cur.type === EVENT_SEQ_STEP_UNTIL_OPCODE ?
+                            'repeat' :
+                            (typeof cur.getFieldValue === 'function' ?
+                                (cur.getFieldValue('RUN_MODE') || 'once') :
+                                'once'));
                     const body = isWaitFlat ? '' : String(Arduino.statementToCode(cur, 'SUBSTACK') || '');
                     steps.push({isUntil, isWaitFlat, durCode, condCode, runMode, body});
                 }
@@ -1077,7 +1073,11 @@ const registerPythonStateGenerators = ScratchBlocks => {
                         (Py.valueToCode(cur, 'CONDITION', Py.ORDER_NONE) || 'False') : '';
                     const runMode = isWaitFlat ?
                         'once' :
-                        (typeof cur.getFieldValue === 'function' ? (cur.getFieldValue('RUN_MODE') || 'once') : 'once');
+                        (cur.type === EVENT_SEQ_STEP_UNTIL_OPCODE ?
+                            'repeat' :
+                            (typeof cur.getFieldValue === 'function' ?
+                                (cur.getFieldValue('RUN_MODE') || 'once') :
+                                'once'));
                     const body = isWaitFlat ? '' : String(Py.statementToCode(cur, 'SUBSTACK') || '');
                     steps.push({isUntil, isWaitFlat, durCode, condCode, runMode, body});
                 }
@@ -1529,7 +1529,7 @@ const registerSpriteStateRuntime = vm => {
         }
 
         const now = Date.now();
-        const runMode = String((args && args.RUN_MODE) || 'once');
+        const runMode = stepKind === 'until' ? 'repeat' : String((args && args.RUN_MODE) || 'once');
 
         if (stepKind === 'waitUntil') {
             seq.stepEntered = false;
@@ -1627,11 +1627,97 @@ const registerSpriteStateRuntime = vm => {
     }
 };
 
+const SEQ_STEP_TYPE_SET = new Set([
+    EVENT_SEQ_STEP_OPCODE,
+    EVENT_SEQ_WAIT_UNTIL_OPCODE,
+    EVENT_SEQ_STEP_UNTIL_OPCODE
+]);
+
+/**
+ * Prevent invalid block stacking at Blockly drag/connect time:
+ * - Directly under `sequence` or chained after a `step ...` block: ONLY `step ...` blocks are allowed.
+ * - `step ...` blocks may ONLY attach directly below `sequence` or another `step ...` block.
+ * - Directly under `state machine` or chained after `when state is`: ONLY `when state is` is allowed.
+ * Normal blocks belong inside the C-mouth (`SUBSTACK`) of `step ...` / `when state is`.
+ * @param {object} ScratchBlocks - Blockly instance.
+ */
+const registerStructuralConnectionRules = ScratchBlocks => {
+    const Conn = ScratchBlocks && ScratchBlocks.Connection;
+    if (!Conn || !Conn.prototype || typeof Conn.prototype.canConnectWithReason_ !== 'function') {
+        return;
+    }
+    if (Conn.prototype._mkeNonBlockingRulesPatched) {
+        return;
+    }
+    Conn.prototype._mkeNonBlockingRulesPatched = true;
+    const origCanConnectWithReason = Conn.prototype.canConnectWithReason_;
+    const canConnectCode = typeof Conn.CAN_CONNECT === 'number' ? Conn.CAN_CONNECT : 0;
+    const rejectCode = typeof Conn.REASON_CHECKS_FAILED === 'number' ? Conn.REASON_CHECKS_FAILED : 2;
+    const prevStmtType = typeof ScratchBlocks.PREVIOUS_STATEMENT === 'number' ?
+        ScratchBlocks.PREVIOUS_STATEMENT :
+        3;
+    const nextStmtType = typeof ScratchBlocks.NEXT_STATEMENT === 'number' ?
+        ScratchBlocks.NEXT_STATEMENT :
+        4;
+
+    Conn.prototype.canConnectWithReason_ = function (target) {
+        const baseReason = origCanConnectWithReason.call(this, target);
+        if (baseReason !== canConnectCode || !target) {
+            return baseReason;
+        }
+        const isStmtPair = (this.type === prevStmtType || this.type === nextStmtType) &&
+            (target.type === prevStmtType || target.type === nextStmtType);
+        if (!isStmtPair || typeof this.isSuperior !== 'function') {
+            return baseReason;
+        }
+
+        const superiorConn = this.isSuperior() ? this : target;
+        const inferiorConn = this.isSuperior() ? target : this;
+        const blockA = typeof superiorConn.getSourceBlock === 'function' ? superiorConn.getSourceBlock() : null;
+        const blockB = typeof inferiorConn.getSourceBlock === 'function' ? inferiorConn.getSourceBlock() : null;
+        if (!blockA || !blockB) {
+            return baseReason;
+        }
+        if ((typeof blockA.isShadow === 'function' && blockA.isShadow()) ||
+            (typeof blockB.isShadow === 'function' && blockB.isShadow())) {
+            return baseReason;
+        }
+
+        const isNextChain = superiorConn === blockA.nextConnection;
+        const parentAllowsSeqStep = isNextChain &&
+            (blockA.type === EVENT_SEQUENCE_OPCODE || SEQ_STEP_TYPE_SET.has(blockA.type));
+        const childIsSeqStep = SEQ_STEP_TYPE_SET.has(blockB.type);
+
+        // `sequence` top-chain accepts ONLY `step ...` blocks; `step ...` ONLY snaps onto `sequence` chain.
+        if (parentAllowsSeqStep && !childIsSeqStep) {
+            return rejectCode;
+        }
+        if (childIsSeqStep && !parentAllowsSeqStep) {
+            return rejectCode;
+        }
+
+        const parentAllowsWhenState = isNextChain &&
+            (blockA.type === EVENT_STATE_MACHINE_OPCODE || blockA.type === EVENT_WHEN_STATE_OPCODE);
+        const childIsWhenState = blockB.type === EVENT_WHEN_STATE_OPCODE;
+
+        // `state machine` top-chain accepts ONLY `when state is`; `when state is` ONLY snaps there.
+        if (parentAllowsWhenState && !childIsWhenState) {
+            return rejectCode;
+        }
+        if (childIsWhenState && !parentAllowsWhenState) {
+            return rejectCode;
+        }
+
+        return baseReason;
+    };
+};
+
 const registerNonBlockingStateBlocks = (ScratchBlocks, vm = null) => {
     if (!ScratchBlocks || !ScratchBlocks.Blocks) {
         return;
     }
     registerStateMachineBlockDefinitions(ScratchBlocks);
+    registerStructuralConnectionRules(ScratchBlocks);
     registerArduinoStateGenerators(ScratchBlocks);
     registerPythonStateGenerators(ScratchBlocks);
     registerSpriteStateRuntime(vm);

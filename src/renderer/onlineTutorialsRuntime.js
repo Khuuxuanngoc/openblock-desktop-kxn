@@ -212,14 +212,259 @@ const loadSampleProjectIntoVm = async ({vm, projectUrl, tutorialId, tutorialName
     }
 };
 
+let deckOpenerFn = null;
+let ensureLoadedPromise = null;
+
+const SEQUENCE_TUTORIAL_ID = 'sequence-multitasking-mke01a2';
+
+const BUILTIN_BLOCK_HELP_RULES = [
+    {
+        id: 'builtin-sequence-intro',
+        opcodes: ['event_mkeSequence', 'event_mkeSeqStep'],
+        tutorialId: SEQUENCE_TUTORIAL_ID,
+        tutorialStep: 0
+    },
+    {
+        id: 'builtin-sequence-until',
+        opcodes: ['event_mkeSeqWaitUntil', 'event_mkeSeqStepUntil'],
+        tutorialId: SEQUENCE_TUTORIAL_ID,
+        tutorialStep: 2
+    },
+    {
+        id: 'builtin-sequence-enter-next',
+        opcodes: ['event_mkeOnEnterState', 'event_mkeSeqNextStep'],
+        tutorialId: SEQUENCE_TUTORIAL_ID,
+        tutorialStep: 3
+    },
+    {
+        id: 'builtin-sequence-control',
+        opcodes: ['event_mkeControlSeq'],
+        tutorialId: SEQUENCE_TUTORIAL_ID,
+        tutorialStep: 4
+    }
+];
+
+const addonHelpRules = new Map();
+let addonRuleSeq = 0;
+
+/**
+ * Register the UI callback used to open an in-app tutorial deck (and optionally jump to a step).
+ * @param {Function} openerFn - `(deckId, stepIndex) => void`.
+ */
+const registerDeckOpener = openerFn => {
+    deckOpenerFn = typeof openerFn === 'function' ? openerFn : null;
+};
+
+/**
+ * Ensure online/bundled & custom tutorial catalogs are loaded in memory before activating a deck by ID.
+ * @param {string} [targetDeckId] - optional deck ID to check for early hit.
+ * @returns {Promise<void>} resolves when catalogs are populated.
+ */
+const ensureTutorialCatalogsLoaded = async targetDeckId => {
+    if (targetDeckId && (onlineDecksMap[targetDeckId] || customDecksMap[targetDeckId])) {
+        return;
+    }
+    if (ensureLoadedPromise) {
+        await ensureLoadedPromise;
+        return;
+    }
+    ensureLoadedPromise = (async () => {
+        try {
+            const [customRes, onlineRes] = await Promise.all([
+                ipcRenderer.invoke('custom-tutorials:list').catch(() => null),
+                ipcRenderer.invoke('online-tutorials:fetch-registry', null).catch(() => null)
+            ]);
+            if (customRes && Array.isArray(customRes.tutorials)) {
+                registerCustomTutorials(customRes.tutorials);
+            }
+            if (onlineRes && Array.isArray(onlineRes.tutorials)) {
+                registerOnlineTutorials(onlineRes.tutorials);
+            }
+        } finally {
+            ensureLoadedPromise = null;
+        }
+    })();
+    await ensureLoadedPromise;
+};
+
+/**
+ * Open an in-app tutorial card by ID (loading catalogs first if needed) and navigate to `stepIndex`.
+ * @param {string} tutorialId - tutorial deck ID.
+ * @param {number} [stepIndex] - 0-based initial step index.
+ * @returns {Promise<boolean>} true if deck opener ran.
+ */
+const openTutorialDeck = async (tutorialId, stepIndex = 0) => {
+    const cleanId = String(tutorialId || '').trim();
+    if (cleanId) {
+        await ensureTutorialCatalogsLoaded(cleanId);
+    }
+    if (typeof deckOpenerFn === 'function') {
+        deckOpenerFn(cleanId, Math.max(0, Number(stepIndex) || 0));
+        return true;
+    }
+    return false;
+};
+
+/**
+ * Normalize one block-help rule descriptor or `{ [opcode]: info }` map and add it to OTA overrides.
+ * Supports:
+ * - `registerBlockHelp({opcode, opcodes, prefix, match, tutorialId, tutorialStep, helpUrl, docUrl, hidden})`
+ * - `registerBlockHelp('my_opcode', {tutorialId, helpUrl})`
+ * - `registerBlockHelp({opcode_a: {...}, opcode_b: {...}})`
+ * @param {string|object} ruleOrMap - opcode, single rule object, or opcode -> meta map.
+ * @param {object} [maybeMeta] - descriptor when first arg is an opcode string.
+ * @returns {Function} unregister callback.
+ */
+const registerBlockHelp = (ruleOrMap, maybeMeta) => {
+    if (!ruleOrMap) {
+        return () => {};
+    }
+    if (typeof ruleOrMap === 'string') {
+        const opcode = ruleOrMap.trim();
+        if (!opcode || !maybeMeta || typeof maybeMeta !== 'object') {
+            return () => {};
+        }
+        return registerBlockHelp(Object.assign({}, maybeMeta, {
+            id: maybeMeta.id || `opcode:${opcode}`,
+            opcode
+        }));
+    }
+    if (
+        typeof ruleOrMap === 'object' &&
+        !Array.isArray(ruleOrMap) &&
+        !ruleOrMap.opcode &&
+        !ruleOrMap.opcodes &&
+        !ruleOrMap.prefix &&
+        typeof ruleOrMap.match !== 'function' &&
+        !ruleOrMap.id
+    ) {
+        const unsubs = Object.keys(ruleOrMap).map(opKey => registerBlockHelp(opKey, ruleOrMap[opKey]));
+        return () => unsubs.forEach(fn => fn());
+    }
+    const cleanId = String(ruleOrMap.id || ruleOrMap.opcode || `help_rule_${++addonRuleSeq}`).trim();
+    const record = Object.assign({}, ruleOrMap, {
+        id: cleanId,
+        _order: ++addonRuleSeq
+    });
+    addonHelpRules.set(cleanId, record);
+    return () => {
+        addonHelpRules.delete(cleanId);
+    };
+};
+
+/**
+ * Remove a registered OTA block-help rule by ID.
+ * @param {string} ruleId - rule identifier.
+ * @returns {boolean} true if removed.
+ */
+const unregisterBlockHelp = ruleId => addonHelpRules.delete(String(ruleId || '').trim());
+
+/**
+ * Clear all OTA-registered block-help overrides while preserving built-in MKE defaults.
+ */
+const clearAddonBlockHelp = () => {
+    addonHelpRules.clear();
+};
+
+/**
+ * Inspect currently active block-help rules (OTA overrides followed by built-in rules).
+ * @returns {Array.<object>} rule snapshot.
+ */
+const getBlockHelpRules = () => Array.from(addonHelpRules.values()).concat(BUILTIN_BLOCK_HELP_RULES);
+
+const doesRuleMatchBlock = (rule, block, ctx) => {
+    if (!rule || !block) {
+        return false;
+    }
+    const opcode = String(block.type || '');
+    if (typeof rule.match === 'function') {
+        try {
+            return Boolean(rule.match(block, ctx));
+        } catch (err) {
+            return false;
+        }
+    }
+    if (rule.opcode && opcode === String(rule.opcode)) {
+        return true;
+    }
+    if (Array.isArray(rule.opcodes) && rule.opcodes.includes(opcode)) {
+        return true;
+    }
+    if (rule.prefix && opcode.startsWith(String(rule.prefix))) {
+        return true;
+    }
+    return false;
+};
+
+const isSafeExternalDocUrl = rawUrl => /^https?:\/\//i.test(String(rawUrl || '').trim());
+
+/**
+ * Resolve in-app tutorial & external documentation metadata for a right-clicked workspace block.
+ * Priority: `myBlockAddon` overrides -> built-in MKE defaults -> `block.helpUrl` property.
+ * @param {object} block - `Blockly.BlockSvg` instance.
+ * @param {object} [ctx] - context payload (`{block, blockId, blockType, workspace, locale}`).
+ * @returns {{tutorialId: string, tutorialStep: number, helpUrl: string, tutorialLabel: *, helpLabel: *}} info.
+ */
+const resolveBlockHelp = (block, ctx = {}) => {
+    const orderedAddon = Array.from(addonHelpRules.values()).sort((a, b) => {
+        const pDiff = (Number(b.priority) || 0) - (Number(a.priority) || 0);
+        return pDiff === 0 ? ((b._order || 0) - (a._order || 0)) : pDiff;
+    });
+
+    let matched = orderedAddon.find(rule => doesRuleMatchBlock(rule, block, ctx)) || null;
+    if (!matched) {
+        matched = BUILTIN_BLOCK_HELP_RULES.find(rule => doesRuleMatchBlock(rule, block, ctx)) || null;
+    }
+
+    if (matched && matched.hidden) {
+        return {tutorialId: '', tutorialStep: 0, helpUrl: '', tutorialLabel: null, helpLabel: null};
+    }
+
+    let rawBlockHelpUrl = '';
+    if (block) {
+        try {
+            const candidate = typeof block.helpUrl === 'function' ? block.helpUrl() : block.helpUrl;
+            if (isSafeExternalDocUrl(candidate)) {
+                rawBlockHelpUrl = String(candidate).trim();
+            }
+        } catch (err) {
+            // Ignore custom helpUrl getter errors.
+        }
+    }
+
+    const explicitHelpUrl = matched ? (matched.helpUrl || matched.docUrl || '') : '';
+    const finalHelpUrl = isSafeExternalDocUrl(explicitHelpUrl) ?
+        String(explicitHelpUrl).trim() :
+        rawBlockHelpUrl;
+
+    return {
+        tutorialId: matched && matched.tutorialId ? String(matched.tutorialId).trim() : '',
+        tutorialStep: matched && Number.isFinite(Number(matched.tutorialStep)) ?
+            Math.max(0, Number(matched.tutorialStep)) :
+            0,
+        helpUrl: finalHelpUrl,
+        tutorialLabel: matched && matched.tutorialLabel ? matched.tutorialLabel : null,
+        helpLabel: matched && (matched.helpLabel || matched.docLabel) ?
+            (matched.helpLabel || matched.docLabel) :
+            null
+    };
+};
+
 export {
     arrayBufferToBase64,
     base64ToArrayBuffer,
+    clearAddonBlockHelp,
+    getBlockHelpRules,
     getMergedDeckContent,
     loadSampleProjectIntoVm,
+    openTutorialDeck,
     pickLocalizedField,
+    registerBlockHelp,
     registerCustomTutorials,
+    registerDeckOpener,
     registerOnlineTutorials,
+    resolveBlockHelp,
     subscribeOnlineTutorials,
-    subscribeSampleProjectStatus
+    subscribeSampleProjectStatus,
+    unregisterBlockHelp
 };

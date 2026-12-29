@@ -1,9 +1,16 @@
+import {ipcRenderer} from 'electron';
 import ScratchBlocks from 'openblock-blocks';
 import {saveSvgAsPng} from './components/block-export-modal/saveSvgAsPngHook';
+import {
+    openTutorialDeck,
+    pickLocalizedField,
+    resolveBlockHelp
+} from './onlineTutorialsRuntime';
 
 const customContextMenuEntries = new Map();
 const captureMenuConfig = {
-    hideBuiltinCapture: false
+    hideBuiltinCapture: false,
+    hideBuiltinHelp: false
 };
 
 const getCurrentBlockLocale = () => {
@@ -67,21 +74,25 @@ const unregisterBlockContextMenu = id => customContextMenuEntries.delete(String(
 const clearBlockContextMenus = () => {
     customContextMenuEntries.clear();
     captureMenuConfig.hideBuiltinCapture = false;
+    captureMenuConfig.hideBuiltinHelp = false;
 };
 
 /**
- * Configure built-in block context capture visibility (`{hideBuiltinCapture}`).
- * @param {object} [config] - capture config overrides.
+ * Configure built-in block context capture & help visibility (`{hideBuiltinCapture, hideBuiltinHelp}`).
+ * @param {object} [config] - context menu config overrides.
  */
 const configureBlockContextCapture = (config = {}) => {
     if (config && Object.prototype.hasOwnProperty.call(config, 'hideBuiltinCapture')) {
         captureMenuConfig.hideBuiltinCapture = Boolean(config.hideBuiltinCapture);
     }
+    if (config && Object.prototype.hasOwnProperty.call(config, 'hideBuiltinHelp')) {
+        captureMenuConfig.hideBuiltinHelp = Boolean(config.hideBuiltinHelp);
+    }
 };
 
 /**
- * Resolve localized context-menu labels for single-block capture options.
- * @returns {{blockOnly: string, fromHereDown: string, badgeOnly: string, badgeStack: string}} localized labels.
+ * Resolve localized context-menu labels for block capture and tutorial/help actions.
+ * @returns {object} localized labels.
  */
 const getCaptureMenuLabels = () => {
     const locale = getCurrentBlockLocale();
@@ -90,14 +101,18 @@ const getCaptureMenuLabels = () => {
             blockOnly: 'Capture khối này (chỉ phần thân)',
             fromHereDown: 'Capture từ khối này trở xuống',
             badgeOnly: 'Khối đơn / thân',
-            badgeStack: 'Từ khối trở xuống'
+            badgeStack: 'Từ khối trở xuống',
+            openTutorial: 'Xem hướng dẫn trong App',
+            openHelpLink: 'Tài liệu hướng dẫn (Mở link)'
         };
     }
     return {
         blockOnly: 'Capture this block (inner only)',
         fromHereDown: 'Capture from this block down',
         badgeOnly: 'Block (inner only)',
-        badgeStack: 'Block stack'
+        badgeStack: 'Block stack',
+        openTutorial: 'Open Tutorial (In App)',
+        openHelpLink: 'Help / Docs (Open Link)'
     };
 };
 
@@ -185,6 +200,36 @@ const patchBlockContextCapture = () => {
                     workspace: block.workspace,
                     locale: getCurrentBlockLocale()
                 };
+
+                if (!captureMenuConfig.hideBuiltinHelp) {
+                    const labels = getCaptureMenuLabels();
+                    const helpInfo = resolveBlockHelp(block, ctx);
+                    if (helpInfo && helpInfo.tutorialId) {
+                        const tutLabel = helpInfo.tutorialLabel ?
+                            pickLocalizedField(helpInfo.tutorialLabel, ctx.locale) :
+                            labels.openTutorial;
+                        menuOptions.push({
+                            text: tutLabel || labels.openTutorial,
+                            enabled: true,
+                            callback: () => {
+                                openTutorialDeck(helpInfo.tutorialId, helpInfo.tutorialStep);
+                            }
+                        });
+                    }
+                    if (helpInfo && helpInfo.helpUrl) {
+                        const linkLabel = helpInfo.helpLabel ?
+                            pickLocalizedField(helpInfo.helpLabel, ctx.locale) :
+                            labels.openHelpLink;
+                        menuOptions.push({
+                            text: linkLabel || labels.openHelpLink,
+                            enabled: true,
+                            callback: () => {
+                                ipcRenderer.invoke('app:open-external', helpInfo.helpUrl);
+                            }
+                        });
+                    }
+                }
+
                 const sortedEntries = Array.from(customContextMenuEntries.values())
                     .sort((a, b) => (Number(a.order) || 100) - (Number(b.order) || 100));
 

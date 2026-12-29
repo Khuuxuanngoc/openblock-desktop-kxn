@@ -9,6 +9,7 @@ import {
     sanitizeAssetFileName,
     unpackTutorialsFromArchiveBuffer
 } from '../common/tutorialPackage';
+import builtinSequenceTutorial from './builtinTutorialsData';
 import {isOfficialRegistryUrl} from '../common/developerAttribution';
 import {
     DEFAULT_TUTORIALS_NAME,
@@ -207,6 +208,66 @@ const unwrapText = value => {
 };
 
 /**
+ * Normalize an image field that may be either a single URL/path string or a `{vi, en, ...}` map.
+ * @param {string|object|null} rawImg - raw image string or locale dictionary.
+ * @param {string} baseUrl - base registry URL for relative resolution.
+ * @returns {string|object} normalized URL string, locale map, or `''`.
+ */
+const normalizeLocalizedImageField = (rawImg, baseUrl) => {
+    if (typeof rawImg === 'string' && rawImg.trim()) {
+        return normalizeGitHubFileUrl(resolveUrlRelative(rawImg.trim(), baseUrl));
+    }
+    if (rawImg && typeof rawImg === 'object' && !Array.isArray(rawImg)) {
+        const result = {};
+        Object.keys(rawImg).forEach(lang => {
+            const val = rawImg[lang];
+            if (typeof val === 'string' && val.trim()) {
+                result[lang] = normalizeGitHubFileUrl(resolveUrlRelative(val.trim(), baseUrl));
+            }
+        });
+        return Object.keys(result).length > 0 ? result : '';
+    }
+    return '';
+};
+
+/**
+ * Resolve one asset reference (`string` or `{vi, en}` map) through an async Data URI resolver.
+ * @param {string|object|null} fieldVal - URL, path, data URI, or locale dictionary.
+ * @param {Function} resolveUri - async `(singleVal) => Promise<string>` converter.
+ * @returns {Promise<string|object>} resolved Data URI or locale dictionary.
+ */
+const cacheSingleOrLocalizedImage = async (fieldVal, resolveUri) => {
+    if (!fieldVal) {
+        return '';
+    }
+    if (typeof fieldVal === 'object' && !Array.isArray(fieldVal)) {
+        const nextMap = {};
+        const langs = Object.keys(fieldVal);
+        for (let i = 0; i < langs.length; i++) {
+            const lang = langs[i];
+            const raw = fieldVal[lang];
+            if (typeof raw === 'string' && raw.trim()) {
+                if (raw.startsWith('data:')) {
+                    nextMap[lang] = raw;
+                } else {
+                    const resolved = await resolveUri(raw);
+                    nextMap[lang] = resolved || raw;
+                }
+            }
+        }
+        return Object.keys(nextMap).length > 0 ? nextMap : '';
+    }
+    if (typeof fieldVal === 'string') {
+        if (fieldVal.startsWith('data:')) {
+            return fieldVal;
+        }
+        const resolved = await resolveUri(fieldVal);
+        return resolved || fieldVal;
+    }
+    return '';
+};
+
+/**
  * Normalize one tutorial step object into canonical `{title, description, image, code, sampleProjectUrl}` format.
  * @param {object} rawStep - raw JSON step item.
  * @param {string} baseUrl - base registry URL for relative asset paths.
@@ -217,9 +278,7 @@ const normalizeTutorialStep = (rawStep, baseUrl) => {
     const title = normalizeLocalizedText(step.title || step.name || step.heading);
     const description = normalizeLocalizedText(step.description || step.text || step.note || step.content);
     const rawImg = step.image || step.img || step.imageUrl;
-    const image = (typeof rawImg === 'string' && rawImg.trim()) ?
-        normalizeGitHubFileUrl(resolveUrlRelative(rawImg.trim(), baseUrl)) :
-        '';
+    const image = normalizeLocalizedImageField(rawImg, baseUrl);
     const rawProj = step.sampleProjectUrl || step.sampleProject || step.projectUrl || step.obUrl || step.sampleOb;
     const sampleProjectUrl = (typeof rawProj === 'string' && rawProj.trim()) ?
         normalizeGitHubFileUrl(resolveUrlRelative(rawProj.trim(), baseUrl)) :
@@ -269,9 +328,7 @@ const normalizeTutorialEntry = (rawItem, baseUrl, index = 0) => {
         (typeof rawItem.board === 'string' ? rawItem.board.trim() : '');
 
     const rawImg = rawItem.image || rawItem.img || rawItem.iconURL || rawItem.thumbnail;
-    const img = (typeof rawImg === 'string' && rawImg.trim()) ?
-        normalizeGitHubFileUrl(resolveUrlRelative(rawImg.trim(), baseUrl)) :
-        '';
+    const img = normalizeLocalizedImageField(rawImg, baseUrl);
 
     const rawSampleUrl = rawItem.sampleProjectUrl || rawItem.sampleProject ||
         rawItem.projectUrl || rawItem.obUrl || rawItem.sampleOb;
@@ -491,6 +548,124 @@ const persistEmbeddedSampleProject = async (cacheKey, projAttachment) => {
 };
 
 /**
+ * Unpack an in-memory `.mket` / `.zip` buffer and materialize its embedded sample projects for runtime use.
+ * @param {Buffer} archiveBuffer - raw archive bytes.
+ * @param {string} cachePrefix - stable cache namespace key.
+ * @param {object} [metaOpts] - `{overrideMeta, registryUrl, cleanUrl, isBundledOfficial}`.
+ * @returns {Promise<Array.<object>>} normalized tutorial entries ready for CustomTipsLibrary/CustomCards.
+ */
+const hydrateArchiveBufferToTutorials = async (archiveBuffer, cachePrefix, metaOpts = {}) => {
+    const unpackedList = await unpackTutorialsFromArchiveBuffer(archiveBuffer);
+    const {
+        overrideMeta = null,
+        registryUrl = DEFAULT_TUTORIALS_URL,
+        cleanUrl = cachePrefix,
+        isBundledOfficial = false
+    } = metaOpts;
+    const results = [];
+    for (let i = 0; i < unpackedList.length; i++) {
+        const item = unpackedList[i];
+        const persistedDefault = await persistEmbeddedSampleProject(
+            `${cachePrefix}#${item.id}`,
+            item.sampleProject
+        );
+        const steps = [];
+        for (let sIdx = 0; sIdx < item.steps.length; sIdx++) {
+            const st = item.steps[sIdx];
+            const persistedStep = await persistEmbeddedSampleProject(
+                `${cachePrefix}#${item.id}#step${sIdx + 1}`,
+                st.sampleProject
+            );
+            const stepImgField = (st.localizedImages && Object.keys(st.localizedImages).length > 0) ?
+                st.localizedImages :
+                (st.imageDataUri || item.localizedImages || item.imageDataUri || '');
+            const stepObj = {
+                title: st.title,
+                description: st.description,
+                image: stepImgField,
+                code: st.code || '',
+                codeLanguage: st.codeLanguage || 'cpp',
+                sampleProjectUrl: persistedStep.url,
+                sampleProjectName: persistedStep.name
+            };
+            if (Array.isArray(st.deckIds) && st.deckIds.length > 0) {
+                stepObj.deckIds = st.deckIds;
+            }
+            steps.push(stepObj);
+        }
+
+        const firstStepImg = steps.find(s => Boolean(s.image));
+        const meta = overrideMeta && typeof overrideMeta === 'object' ? overrideMeta : {};
+        const tags = (Array.isArray(meta.tags) && meta.tags.length > 0 && meta.tags[0] !== 'mke') ?
+            meta.tags :
+            item.tags;
+        const devOrigin = isBundledOfficial ?
+            'official' :
+            (/^https?:\/\//i.test(String(registryUrl || cleanUrl)) ?
+                (isOfficialRegistryUrl(registryUrl || cleanUrl) ? 'official' : 'third-party') :
+                'user');
+        const hasLocalizedMetaImg = meta.img && typeof meta.img === 'object' && !Array.isArray(meta.img);
+        const resolvedCoverImg = (hasLocalizedMetaImg || (meta.img && String(meta.img).startsWith('data:'))) ?
+            meta.img :
+            ((item.localizedImages && Object.keys(item.localizedImages).length > 0) ?
+                item.localizedImages :
+                (item.imageDataUri || (firstStepImg ? firstStepImg.image : '')));
+        results.push({
+            id: (meta.id && !/^tutorial-\d+$/.test(meta.id)) ? meta.id : item.id,
+            name: (meta.name && unwrapText(meta.name) && unwrapText(meta.name) !== meta.id) ?
+                meta.name :
+                item.name,
+            description: (meta.description && unwrapText(meta.description)) ?
+                meta.description :
+                item.description,
+            author: meta.author || item.author,
+            version: item.version || '1.0.0',
+            tags: tags && tags.length > 0 ? tags : ['mke', 'tutorial'],
+            deviceId: meta.deviceId || item.deviceId || '',
+            img: resolvedCoverImg,
+            sampleProjectUrl: persistedDefault.url || meta.sampleProjectUrl || '',
+            sampleProjectName: persistedDefault.name || '',
+            packageUrl: isBundledOfficial ? '' : cleanUrl,
+            steps,
+            source: 'online',
+            isOnline: true,
+            isBuiltInCustom: isBundledOfficial,
+            registryUrl,
+            sourceRegistryUrl: registryUrl || cleanUrl,
+            developerOrigin: devOrigin
+        });
+    }
+    return results;
+};
+
+/**
+ * Unpack official MKE tutorials bundled directly inside the desktop app for offline-ready access.
+ * @returns {Promise<Array.<object>>} bundled official MKE tutorial entries.
+ */
+const loadBundledOfficialTutorials = async () => {
+    const entries = [builtinSequenceTutorial].filter(item => item && item.mketBase64);
+    const out = [];
+    for (let i = 0; i < entries.length; i++) {
+        try {
+            const buf = Buffer.from(entries[i].mketBase64, 'base64');
+            const hydrated = await hydrateArchiveBufferToTutorials(
+                buf,
+                `builtin://${entries[i].id || i}`,
+                {
+                    registryUrl: DEFAULT_TUTORIALS_URL,
+                    cleanUrl: DEFAULT_TUTORIALS_URL,
+                    isBundledOfficial: true
+                }
+            );
+            hydrated.forEach(item => out.push(item));
+        } catch (err) {
+            // Skip malformed bundled entry without blocking online catalogs.
+        }
+    }
+    return out;
+};
+
+/**
  * Download or read a `.mket` / `.zip` archive from a URL or `file://` path and hydrate its tutorials.
  * @param {string} packageUrl - `.mket` or `.zip` URL or local `file://` path.
  * @param {?object} overrideMeta - optional parent manifest fields (e.g. from `tutorials.json`).
@@ -523,70 +698,12 @@ const materializeArchiveTutorials = async (packageUrl, overrideMeta, registryUrl
         archiveBuffer = await fs.readFile(fsPath);
     }
 
-    const unpackedList = await unpackTutorialsFromArchiveBuffer(archiveBuffer);
-    const results = [];
-    for (let i = 0; i < unpackedList.length; i++) {
-        const item = unpackedList[i];
-        const persistedDefault = await persistEmbeddedSampleProject(
-            `${cleanUrl}#${item.id}`,
-            item.sampleProject
-        );
-        const steps = [];
-        for (let sIdx = 0; sIdx < item.steps.length; sIdx++) {
-            const st = item.steps[sIdx];
-            const persistedStep = await persistEmbeddedSampleProject(
-                `${cleanUrl}#${item.id}#step${sIdx + 1}`,
-                st.sampleProject
-            );
-            const stepObj = {
-                title: st.title,
-                description: st.description,
-                image: st.imageDataUri || item.imageDataUri || '',
-                code: st.code || '',
-                codeLanguage: st.codeLanguage || 'cpp',
-                sampleProjectUrl: persistedStep.url,
-                sampleProjectName: persistedStep.name
-            };
-            if (Array.isArray(st.deckIds) && st.deckIds.length > 0) {
-                stepObj.deckIds = st.deckIds;
-            }
-            steps.push(stepObj);
-        }
-
-        const firstStepImg = steps.find(s => Boolean(s.image));
-        const meta = overrideMeta && typeof overrideMeta === 'object' ? overrideMeta : {};
-        const tags = (Array.isArray(meta.tags) && meta.tags.length > 0 && meta.tags[0] !== 'mke') ?
-            meta.tags :
-            item.tags;
-        results.push({
-            id: (meta.id && !/^tutorial-\d+$/.test(meta.id)) ? meta.id : item.id,
-            name: (meta.name && unwrapText(meta.name) && unwrapText(meta.name) !== meta.id) ?
-                meta.name :
-                item.name,
-            description: (meta.description && unwrapText(meta.description)) ?
-                meta.description :
-                item.description,
-            author: meta.author || item.author,
-            version: item.version || '1.0.0',
-            tags: tags && tags.length > 0 ? tags : ['mke', 'tutorial'],
-            deviceId: meta.deviceId || item.deviceId || '',
-            img: (meta.img && String(meta.img).startsWith('data:')) ?
-                meta.img :
-                (item.imageDataUri || (firstStepImg ? firstStepImg.image : '')),
-            sampleProjectUrl: persistedDefault.url || meta.sampleProjectUrl || '',
-            sampleProjectName: persistedDefault.name || '',
-            packageUrl: cleanUrl,
-            steps,
-            source: 'online',
-            isOnline: true,
-            registryUrl,
-            sourceRegistryUrl: registryUrl || cleanUrl,
-            developerOrigin: /^https?:\/\//i.test(String(registryUrl || cleanUrl)) ?
-                (isOfficialRegistryUrl(registryUrl || cleanUrl) ? 'official' : 'third-party') :
-                'user'
-        });
-    }
-    return results;
+    return hydrateArchiveBufferToTutorials(archiveBuffer, cleanUrl, {
+        overrideMeta,
+        registryUrl,
+        cleanUrl,
+        isBundledOfficial: false
+    });
 };
 
 /**
@@ -691,10 +808,22 @@ const resolveTutorialPackages = async (tutorials, registryUrl, options = {}) => 
  * @returns {Promise<Array.<object>>} tutorials enriched with data URIs where available.
  */
 const cacheTutorialAssets = async tutorials => {
+    const resolveImageRef = rawRef => {
+        if (!rawRef || String(rawRef).startsWith('data:')) {
+            return Promise.resolve(rawRef || '');
+        }
+        if (String(rawRef).startsWith('file://')) {
+            return readLocalImageDataUri(rawRef);
+        }
+        return downloadImageAsDataUri(rawRef, {timeoutMs: 8000});
+    };
+
     const out = [];
     for (const item of tutorials) {
         const cloned = Object.assign({}, item);
-        if (cloned.img && String(cloned.img).startsWith('file://')) {
+        if (cloned.img && typeof cloned.img === 'object' && !Array.isArray(cloned.img)) {
+            cloned.img = await cacheSingleOrLocalizedImage(cloned.img, resolveImageRef);
+        } else if (cloned.img && String(cloned.img).startsWith('file://')) {
             const localImg = await readLocalImageDataUri(cloned.img);
             if (localImg) {
                 cloned.img = localImg;
@@ -707,17 +836,10 @@ const cacheTutorialAssets = async tutorials => {
             const nextSteps = [];
             for (const step of item.steps) {
                 const nextStep = Object.assign({}, step);
-                if (nextStep.image && !String(nextStep.image).startsWith('data:')) {
-                    if (String(nextStep.image).startsWith('file://')) {
-                        const localStepImg = await readLocalImageDataUri(nextStep.image);
-                        if (localStepImg) {
-                            nextStep.image = localStepImg;
-                        }
-                    } else {
-                        const dataUri = await downloadImageAsDataUri(nextStep.image, {timeoutMs: 8000});
-                        if (dataUri) {
-                            nextStep.image = dataUri;
-                        }
+                if (nextStep.image) {
+                    const cachedStepImg = await cacheSingleOrLocalizedImage(nextStep.image, resolveImageRef);
+                    if (cachedStepImg) {
+                        nextStep.image = cachedStepImg;
                     }
                 }
                 nextSteps.push(nextStep);
@@ -1064,8 +1186,13 @@ const fetchAllOnlineTutorials = async (storage, options = {}) => {
         return addedCount;
     };
 
-    const officialCount = appendUniqueTutorials(officialRes && officialRes.tutorials);
-    let anyOffline = Boolean(officialRes && officialRes.offlineFallback);
+    const bundledOfficial = await loadBundledOfficialTutorials();
+    const officialCount = appendUniqueTutorials(officialRes && officialRes.tutorials) +
+        appendUniqueTutorials(bundledOfficial);
+    let anyOffline = Boolean(
+        (officialRes && officialRes.offlineFallback) ||
+        ((!officialRes || !officialRes.ok) && bundledOfficial.length > 0)
+    );
 
     const userRepoStatuses = [];
     for (let i = 0; i < userRepos.length; i++) {
@@ -1088,7 +1215,7 @@ const fetchAllOnlineTutorials = async (storage, options = {}) => {
 
     const sanitizedConfig = getSanitizedTutorialConfigForRenderer(storage);
     return {
-        ok: Boolean((officialRes && officialRes.ok) || userRepoStatuses.some(r => r.ok)),
+        ok: Boolean((officialRes && officialRes.ok) || userRepoStatuses.some(r => r.ok) || merged.length > 0),
         tutorials: merged,
         officialCount,
         userRegistries: sanitizedConfig.userRegistries,
@@ -1097,7 +1224,9 @@ const fetchAllOnlineTutorials = async (storage, options = {}) => {
         offlineFallback: anyOffline,
         notInitialized: false,
         sampleManifest: SAMPLE_TUTORIALS_JSON,
-        error: officialRes && !officialRes.ok && userRepos.length === 0 ? officialRes.error : ''
+        error: officialRes && !officialRes.ok && userRepos.length === 0 && merged.length === 0 ?
+            officialRes.error :
+            ''
     };
 };
 

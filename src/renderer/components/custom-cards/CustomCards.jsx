@@ -139,7 +139,7 @@ class CustomCards extends React.Component {
             return '';
         }
         if (deck && (deck.source === 'online' || deck.source === 'custom' || deck.isCustom)) {
-            return stepData.image;
+            return pickLocalizedField(stepData.image, this.props.locale);
         }
         return translateImage(stepData.image, this.props.locale);
     }
@@ -184,8 +184,11 @@ class CustomCards extends React.Component {
         const stepDesc = isOnlineDeck ?
             pickLocalizedField(currentStep.description, locale) :
             '';
+        const deckCoverImg = isOnlineDeck ?
+            pickLocalizedField(deck.img, locale) :
+            deck.img;
         const stepImage = currentStep.video && !isOnlineDeck ?
-            deck.img :
+            deckCoverImg :
             this.resolveStepImage(currentStep, deck);
         const stepCode = typeof currentStep.code === 'string' ? currentStep.code : '';
         const sampleProjectUrl = currentStep.sampleProjectUrl || deck.sampleProjectUrl || '';
@@ -326,17 +329,18 @@ class CustomCards extends React.Component {
                                                     return null;
                                                 }
                                                 const subTitle = pickLocalizedField(subDeck.name, locale) || id;
+                                                const subImg = pickLocalizedField(subDeck.img, locale);
                                                 return (
                                                     <div
                                                         className={styles.previewCard}
                                                         key={id}
                                                         onClick={onActivateDeckFactory(id)}
                                                     >
-                                                        {subDeck.img ? (
+                                                        {subImg ? (
                                                             <img
                                                                 alt={subTitle}
                                                                 draggable={false}
-                                                                src={subDeck.img}
+                                                                src={subImg}
                                                             />
                                                         ) : null}
                                                         <div className={styles.previewCardTitle}>

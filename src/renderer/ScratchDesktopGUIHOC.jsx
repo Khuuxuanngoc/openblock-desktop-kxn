@@ -22,8 +22,13 @@ import {
 import {
     openLoadingProject,
     closeLoadingProject,
+    openTipsLibrary,
     openUpdateModal
 } from 'openblock-gui/src/reducers/modals';
+import {
+    activateDeck,
+    nextStep as nextCardStep
+} from 'openblock-gui/src/reducers/cards';
 import {setUpdate} from 'openblock-gui/src/reducers/update';
 import {setDeviceData} from 'openblock-gui/src/reducers/device-data';
 import {setDeviceId, setDeviceName, setDeviceType} from 'openblock-gui/src/reducers/device';
@@ -60,6 +65,7 @@ import {getActiveProjectFile, setActiveProjectFile} from './projectFileBridge';
 import {patchBlockContextCapture} from './blockContextCapture';
 import {patchVmBuiltinBugfixes} from './vmBugfixes';
 import {notifyProjectLifecycle} from './addonRuntime';
+import {registerDeckOpener} from './onlineTutorialsRuntime';
 import {initTranslationsBridge} from './customTranslationsBridge';
 import menuLogo from '../icon/MKEBlockMenuLogo.svg';
 
@@ -170,6 +176,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             } catch (err) {
                 // Ignore storage quota issues.
             }
+            registerDeckOpener(this.props.onOpenTutorialDeck);
             initTranslationsBridge({
                 messagesByLocale: this.props.messagesByLocale,
                 setLocales: this.props.onSetLocales,
@@ -335,6 +342,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
         onLoadedProject: PropTypes.func,
         onLoadingCompleted: PropTypes.func,
         onLoadingStarted: PropTypes.func,
+        onOpenTutorialDeck: PropTypes.func,
         onRequestNewProject: PropTypes.func,
         onSelectDefaultDevice: PropTypes.func,
         onSetCodeEditorValue: PropTypes.func,
@@ -361,6 +369,17 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
     const mapDispatchToProps = dispatch => ({
         onLoadingStarted: () => dispatch(openLoadingProject()),
         onLoadingCompleted: () => dispatch(closeLoadingProject()),
+        onOpenTutorialDeck: (deckId, stepIndex = 0) => {
+            if (!deckId) {
+                dispatch(openTipsLibrary());
+                return;
+            }
+            dispatch(activateDeck(deckId));
+            const targetStep = Math.max(0, Number(stepIndex) || 0);
+            for (let i = 0; i < targetStep; i++) {
+                dispatch(nextCardStep());
+            }
+        },
         onHasInitialProject: (hasInitialProject, loadingState) => {
             if (hasInitialProject) {
                 // emulate sb-file-uploader

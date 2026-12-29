@@ -15,7 +15,12 @@ import {
     registerMicroPythonPythonGenerators
 } from './micropythonDeviceExtension';
 import {getScratchBlocksInstance} from './addonBlocksBridge';
-import {applyEsp32S3ArduinoPinMenus} from './esp32S3PinMenus';
+import {
+    applyEsp32S3ArduinoPinMenus,
+    getEsp32S3DigitalPinMenu,
+    isEsp32S3Device,
+    resolveEsp32S3PinOptions
+} from './esp32S3PinMenus';
 
 const BUILTIN_CUSTOM_BOARDS = [
     normalizeCustomBoardConfig(makerEduUnoPlusConfig, {
@@ -423,6 +428,72 @@ const applyCustomPeripheralConfig = (vm, device) => {
     }
 };
 
+const DEFAULT_FALLBACK_DIGITAL_PINS = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'
+].map(pin => [pin, pin]);
+
+/**
+ * Guard `ScratchBlocks.Device.getPinOptions(type)` so extensions calling it when switching boards,
+ * loading before flyout items exist, or using `microPython_pin_setDigitalOutput` vs
+ * `microPython_pins_setDigitalOutput` never throw `Cannot read properties of undefined`.
+ * @param {object} ScratchBlocks - Blockly singleton.
+ * @param {Function} getActiveDevice - returns currently selected device config or null.
+ */
+const installSafeDevicePinOptions = (ScratchBlocks, getActiveDevice = () => null) => {
+    if (!ScratchBlocks || !ScratchBlocks.Device || typeof ScratchBlocks.Device.getPinOptions !== 'function') {
+        return;
+    }
+    if (ScratchBlocks.Device.__mkeSafePinOptionsPatched) {
+        return;
+    }
+    ScratchBlocks.Device.__mkeSafePinOptionsPatched = true;
+
+    ScratchBlocks.Device.getPinOptions = type => {
+        const readFlyoutPins = blockType => {
+            try {
+                const ws = ScratchBlocks.getMainWorkspace && ScratchBlocks.getMainWorkspace();
+                const flyout = ws && typeof ws.getFlyout === 'function' ? ws.getFlyout() : null;
+                const items = flyout && typeof flyout.getFlyoutItems === 'function' ?
+                    flyout.getFlyoutItems() :
+                    null;
+                if (!Array.isArray(items)) {
+                    return null;
+                }
+                const target = items.find(blk => blk && blk.type === blockType);
+                const field = target && typeof target.getField === 'function' ? target.getField('PIN') : null;
+                const opts = field && typeof field.getOptions === 'function' ? field.getOptions() : null;
+                return Array.isArray(opts) && opts.length > 0 ? opts : null;
+            } catch (err) {
+                return null;
+            }
+        };
+
+        const candidates = [type];
+        if (type === 'microPython_pin_setDigitalOutput') {
+            candidates.push('microPython_pins_setDigitalOutput', 'arduino_pin_setDigitalOutput');
+        } else if (type === 'arduino_pin_setDigitalOutput') {
+            candidates.push('microPython_pins_setDigitalOutput', 'microPython_pin_setDigitalOutput');
+        }
+
+        for (let i = 0; i < candidates.length; i++) {
+            const opts = readFlyoutPins(candidates[i]);
+            if (opts) {
+                return opts;
+            }
+        }
+
+        const activeDev = typeof getActiveDevice === 'function' ? getActiveDevice() : null;
+        if (activeDev && isEsp32S3Device(activeDev.deviceId, activeDev)) {
+            const s3Opts = getEsp32S3DigitalPinMenu(resolveEsp32S3PinOptions(activeDev.deviceId, activeDev))
+                .map(entry => [entry.text, entry.value]);
+            if (s3Opts.length > 0) {
+                return s3Opts;
+            }
+        }
+        return DEFAULT_FALLBACK_DIGITAL_PINS.slice();
+    };
+};
+
 /**
  * Patch VM ExtensionManager so custom boards appear in getDeviceList() and apply
  * custom FQBN/PNP/serial/override configs in loadDeviceURL().
@@ -436,6 +507,11 @@ const patchVmExtensionManager = vm => {
     const extensionManager = vm.extensionManager;
     extensionManager.__customBoardsPatched = true;
     let activeResolvedDeviceConfig = null;
+    installSafeDevicePinOptions(
+        getScratchBlocksInstance(),
+        () => activeResolvedDeviceConfig ||
+            (vm.runtime && typeof vm.runtime.getDevice === 'function' ? vm.runtime.getDevice() : null)
+    );
     if (typeof extensionManager._registerInternalExtension === 'function') {
         const origRegisterInternal = extensionManager._registerInternalExtension.bind(extensionManager);
         extensionManager._registerInternalExtension = extensionObject => {
@@ -557,6 +633,7 @@ export {
     getAllCustomBoards,
     getCachedBoardPolicy,
     getCachedUserCustomBoardsInfo,
+    installSafeDevicePinOptions,
     patchVmExtensionManager,
     refreshUserCustomBoards,
     setAddonBoardPolicy,

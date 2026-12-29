@@ -196,12 +196,20 @@ class MicroPythonUploader {
             remotePath: 'main.py'
         }];
 
-        const libs = Array.isArray(this._config.library) ? this._config.library : [];
+        const normalizeLibDirs = (raw, out = []) => {
+            if (typeof raw === 'string') {
+                const clean = raw.trim();
+                if (clean && !out.includes(clean)) {
+                    out.push(clean);
+                }
+            } else if (Array.isArray(raw)) {
+                raw.forEach(item => normalizeLibDirs(item, out));
+            }
+            return out;
+        };
+        const libs = normalizeLibDirs(this._config.library);
         const createdDirs = new Set();
         libs.forEach(libDir => {
-            if (!libDir) {
-                return;
-            }
             const resolvedDir = (path.basename(libDir) === '.arduino-libs' &&
                 fs.existsSync(path.join(path.dirname(libDir), 'lib'))) ?
                 path.join(path.dirname(libDir), 'lib') :

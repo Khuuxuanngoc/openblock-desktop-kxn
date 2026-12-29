@@ -9,6 +9,7 @@ import {patchBroadcastMessageMenu} from '../../broadcastManager';
 import {
     TIMER_MESSAGES_EN,
     TIMER_MESSAGES_VI,
+    applyTimerTranslations,
     attachAutoNamingWorkspaceListener,
     registerNonBlockingTimerBlocks
 } from '../../nonBlockingTimerBlocks';
@@ -49,6 +50,7 @@ if (ScratchBlocks && ScratchBlocks.ScratchMsgs && ScratchBlocks.ScratchMsgs.loca
         TIMER_MESSAGES_VI,
         CUSTOM_VI_BLOCK_MESSAGES
     );
+    applyTimerTranslations(ScratchBlocks);
 }
 
 class UploadSpriteBlocks extends React.Component {
@@ -58,17 +60,70 @@ class UploadSpriteBlocks extends React.Component {
     }
 
     componentDidMount () {
+        const vm = this.props && this.props.vm ? this.props.vm : null;
+        this._codeSyncTimer = 0;
+        this._syncWorkspaceRef = null;
+
+        const scheduleCodeSync = () => {
+            if (this._codeSyncTimer) {
+                clearTimeout(this._codeSyncTimer);
+            }
+            this._codeSyncTimer = setTimeout(() => {
+                this._codeSyncTimer = 0;
+                const runtime = vm && vm.runtime;
+                if (!runtime || typeof runtime.requestCodeUpdate !== 'function') {
+                    return;
+                }
+                const state = this.proxyStore && typeof this.proxyStore.getState === 'function' ?
+                    this.proxyStore.getState() :
+                    null;
+                const guiState = state && state.scratchGui;
+                const hasDevice = Boolean(guiState && guiState.device && guiState.device.deviceId);
+                const isRealtime = guiState && guiState.programMode ?
+                    Boolean(guiState.programMode.isRealtimeMode) :
+                    true;
+                const isLocked = guiState && guiState.code ?
+                    guiState.code.isCodeEditorLocked !== false :
+                    true;
+                if (hasDevice && !isRealtime && isLocked) {
+                    runtime.requestCodeUpdate();
+                }
+            }, 60);
+        };
+
+        this._workspaceCodeSyncListener = event => {
+            if (!event || event.isUiEvent) {
+                return;
+            }
+            scheduleCodeSync();
+        };
+
         const attachAutoNaming = () => {
             const ws = ScratchBlocks && typeof ScratchBlocks.getMainWorkspace === 'function' ?
                 ScratchBlocks.getMainWorkspace() : null;
             if (ws) {
                 attachAutoNamingWorkspaceListener(ScratchBlocks, ws);
+                if (this._syncWorkspaceRef !== ws && typeof ws.addChangeListener === 'function') {
+                    if (this._syncWorkspaceRef && typeof this._syncWorkspaceRef.removeChangeListener === 'function') {
+                        this._syncWorkspaceRef.removeChangeListener(this._workspaceCodeSyncListener);
+                    }
+                    ws.addChangeListener(this._workspaceCodeSyncListener);
+                    this._syncWorkspaceRef = ws;
+                }
             }
         };
-        if (this.props && this.props.vm) {
-            attachVmToBlocksBridge(this.props.vm);
-            registerNonBlockingTimerBlocks(ScratchBlocks, this.props.vm);
-            patchBroadcastMessageMenu(ScratchBlocks, this.props.vm);
+
+        this._vmWorkspaceUpdateSync = () => {
+            attachAutoNaming();
+            scheduleCodeSync();
+        };
+        if (vm) {
+            attachVmToBlocksBridge(vm);
+            registerNonBlockingTimerBlocks(ScratchBlocks, vm);
+            patchBroadcastMessageMenu(ScratchBlocks, vm);
+            if (typeof vm.on === 'function') {
+                vm.on('workspaceUpdate', this._vmWorkspaceUpdateSync);
+            }
         } else {
             registerNonBlockingTimerBlocks(ScratchBlocks, null);
             patchBroadcastMessageMenu(ScratchBlocks, null);
@@ -76,6 +131,7 @@ class UploadSpriteBlocks extends React.Component {
         attachAutoNaming();
         this._unsubscribeScope = subscribeWorkspaceScope(() => {
             attachAutoNaming();
+            scheduleCodeSync();
             if (this._resizeRaf) {
                 cancelAnimationFrame(this._resizeRaf);
             }
@@ -88,6 +144,20 @@ class UploadSpriteBlocks extends React.Component {
     }
 
     componentWillUnmount () {
+        if (this._codeSyncTimer) {
+            clearTimeout(this._codeSyncTimer);
+            this._codeSyncTimer = 0;
+        }
+        if (this._syncWorkspaceRef &&
+            this._workspaceCodeSyncListener &&
+            typeof this._syncWorkspaceRef.removeChangeListener === 'function') {
+            this._syncWorkspaceRef.removeChangeListener(this._workspaceCodeSyncListener);
+            this._syncWorkspaceRef = null;
+        }
+        if (this.props && this.props.vm && this._vmWorkspaceUpdateSync &&
+            typeof this.props.vm.removeListener === 'function') {
+            this.props.vm.removeListener('workspaceUpdate', this._vmWorkspaceUpdateSync);
+        }
         if (this._resizeRaf) {
             cancelAnimationFrame(this._resizeRaf);
             this._resizeRaf = 0;
@@ -111,6 +181,8 @@ class UploadSpriteBlocks extends React.Component {
 
 UploadSpriteBlocks.propTypes = {
     vm: PropTypes.shape({
+        on: PropTypes.func,
+        removeListener: PropTypes.func,
         runtime: PropTypes.shape({})
     })
 };

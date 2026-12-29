@@ -317,6 +317,85 @@ const attachAutoNamingWorkspaceListener = (ScratchBlocks, workspace) => {
     });
 };
 
+const generateSafeNonBlockingWaitArduino = (Arduino, block) => {
+    if (!Arduino || !block) {
+        return '';
+    }
+    Arduino.includes_.arduino = '#include <Arduino.h>';
+    Arduino.definitions_.mke_wait = [
+        'void repeat(void);',
+        'bool _mkeInRepeat = false;',
+        'void _mkeWait(float sec) {',
+        '  unsigned long ms = (sec > 0.0f) ? (unsigned long)(sec * 1000.0f + 0.5f) : 0UL;',
+        '  if (_mkeInRepeat) {',
+        '    if (ms > 0UL) delay(ms);',
+        '    return;',
+        '  }',
+        '  _mkeInRepeat = true;',
+        '  unsigned long start = millis();',
+        '  while (millis() - start < ms) {',
+        '    repeat();',
+        '    delay(1);',
+        '  }',
+        '  _mkeInRepeat = false;',
+        '}'
+    ].join('\n');
+    const sec = Arduino.valueToCode(block, 'DURATION', Arduino.ORDER_NONE) || '1';
+    return `_mkeWait(${sec});\n`;
+};
+
+const generateSafeNonBlockingWaitPython = (Py, block, Blockly) => {
+    if (!Py || !block) {
+        return '';
+    }
+    const useMicrobit = isMicrobitDevice(Blockly) || Boolean(Py.imports_ && Py.imports_.microbit);
+    if (useMicrobit) {
+        Py.imports_.microbit = 'from microbit import *';
+        Py.customFunctions_.mke_wait = [
+            '_mkeInRepeat = False',
+            'def _mkeWait(sec):',
+            '    global _mkeInRepeat',
+            '    ms = int(float(sec) * 1000)',
+            '    if ms <= 0:',
+            '        return',
+            '    if _mkeInRepeat:',
+            '        sleep(ms)',
+            '        return',
+            '    _mkeInRepeat = True',
+            '    try:',
+            '        start = running_time()',
+            '        while running_time() - start < ms:',
+            '            sleep(1)',
+            '            repeat()',
+            '    finally:',
+            '        _mkeInRepeat = False'
+        ].join('\n');
+    } else {
+        Py.imports_.time = 'import time';
+        Py.customFunctions_.mke_wait = [
+            '_mkeInRepeat = False',
+            'def _mkeWait(sec):',
+            '    global _mkeInRepeat',
+            '    ms = int(float(sec) * 1000)',
+            '    if ms <= 0:',
+            '        return',
+            '    if _mkeInRepeat:',
+            '        time.sleep_ms(ms)',
+            '        return',
+            '    _mkeInRepeat = True',
+            '    try:',
+            '        start = time.ticks_ms()',
+            '        while time.ticks_diff(time.ticks_ms(), start) < ms:',
+            '            time.sleep_ms(1)',
+            '            repeat()',
+            '    finally:',
+            '        _mkeInRepeat = False'
+        ].join('\n');
+    }
+    const sec = Py.valueToCode(block, 'DURATION', Py.ORDER_NONE) || '1';
+    return `_mkeWait(${sec})\n`;
+};
+
 export {
     AUTO_NAME_BLOCK_SPECS,
     DEVICE_TARGET_NAME,
@@ -329,6 +408,8 @@ export {
     collectPythonGlobalNames,
     findEnclosingBlock,
     findVmEnclosingTopBlock,
+    generateSafeNonBlockingWaitArduino,
+    generateSafeNonBlockingWaitPython,
     getNextChainBlock,
     hashBlockId,
     isMicrobitDevice,

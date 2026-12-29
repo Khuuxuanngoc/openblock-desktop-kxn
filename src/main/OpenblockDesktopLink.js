@@ -114,7 +114,21 @@ const patchOpenBlockLinkArduinoBuild = () => {
             }
             return Promise.reject(new Error(msg));
         }
-        const libs = (this._config && Array.isArray(this._config.library)) ? this._config.library : [];
+        const flattenLibStrings = (raw, out = []) => {
+            if (typeof raw === 'string') {
+                const clean = raw.trim();
+                if (clean && !out.includes(clean)) {
+                    out.push(clean);
+                }
+            } else if (Array.isArray(raw)) {
+                raw.forEach(item => flattenLibStrings(item, out));
+            }
+            return out;
+        };
+        const libs = flattenLibStrings(this._config && this._config.library);
+        if (this._config && Array.isArray(this._config.library)) {
+            this._config.library = libs;
+        }
         const preparedCode = prepareSketchCodeAndLibs(code, this._codeFolderPath, libs);
         const prevConfig = this._configFilePath;
         const effectiveConfig = resolveArduinoConfigForFqbn(

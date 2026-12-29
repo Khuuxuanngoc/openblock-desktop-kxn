@@ -172,7 +172,7 @@ const patchVmStateMachineExtension = (vm, getLocale = () => 'en') => {
     const origLoadDeviceExtension = extManager.loadDeviceExtension.bind(extManager);
     extManager.loadDeviceExtension = function (deviceExtensionId) {
         if (deviceExtensionId === STATE_MACHINE_EXTENSION_ID) {
-            vm.runtime.addDeviceExtension(STATE_MACHINE_EXTENSION_ID, buildDeviceStateMachineToolboxXML(), []);
+            vm.runtime.addDeviceExtension(STATE_MACHINE_EXTENSION_ID, buildDeviceStateMachineToolboxXML(), null);
             vm.runtime.emit(vm.runtime.constructor.DEVICE_EXTENSION_ADDED, deviceRegister);
             return Promise.resolve();
         }

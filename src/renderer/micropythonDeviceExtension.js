@@ -8,6 +8,7 @@ import {
     isEsp32S3Device,
     resolveEsp32S3PinOptions
 } from './esp32S3PinMenus';
+import {generateSafeNonBlockingWaitPython} from './nonBlockingShared';
 
 const DEFAULT_PNPID_LIST = [
     'USB\\VID_1A86&PID_7523',
@@ -254,9 +255,7 @@ const registerMicroPythonPythonGenerators = (Blockly, getDevice = () => null) =>
         if (!isStandardMicroPython()) {
             return origWait ? origWait.call(this, block) : '';
         }
-        Py.imports_.time = 'import time';
-        const arg0 = Py.valueToCode(block, 'DURATION', Py.ORDER_NONE) || '1';
-        return `time.sleep(float(${arg0}))\n`;
+        return generateSafeNonBlockingWaitPython(Py, block, Blockly);
     };
 
     const origForever = Py.control_forever;

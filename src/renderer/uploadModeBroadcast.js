@@ -848,7 +848,7 @@ const refreshLiveUploadBroadcast = () => {
         return;
     }
     if (vm.runtime.isDeviceExtensionLoaded(UPLOAD_BROADCAST_EXTENSION_ID)) {
-        vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, buildDeviceToolboxXML(), []);
+        vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, buildDeviceToolboxXML(), null);
         vm.runtime.emit(vm.runtime.constructor.DEVICE_EXTENSION_ADDED, DEVICE_EXTENSION_REGISTER);
     }
     if (vm.extensionManager && typeof vm.extensionManager.refreshBlocks === 'function' &&
@@ -971,7 +971,7 @@ const patchVmUploadModeBroadcast = (vm, getLocale = () => 'en', getDefaultBaud =
     const origLoadDeviceExtension = extManager.loadDeviceExtension.bind(extManager);
     extManager.loadDeviceExtension = function (deviceExtensionId) {
         if (deviceExtensionId === UPLOAD_BROADCAST_EXTENSION_ID) {
-            vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, buildDeviceToolboxXML(), []);
+            vm.runtime.addDeviceExtension(UPLOAD_BROADCAST_EXTENSION_ID, buildDeviceToolboxXML(), null);
             vm.runtime.emit(vm.runtime.constructor.DEVICE_EXTENSION_ADDED, DEVICE_EXTENSION_REGISTER);
             return Promise.resolve();
         }

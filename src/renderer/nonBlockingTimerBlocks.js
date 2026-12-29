@@ -6,12 +6,16 @@
  * `host.patchBlock(...)` and `host.registerToolboxModifier(...)` can hot-patch them OTA anytime.
  */
 
+import viBlocks from 'openblock-l10n/editor/blocks/vi.json';
+
 import {
     attachAutoNamingWorkspaceListener,
     attachVmLifecycleGuards,
     buildSafeIdentifier,
     cleanCommentLabel,
     collectPythonGlobalNames,
+    generateSafeNonBlockingWaitArduino,
+    generateSafeNonBlockingWaitPython,
     isMicrobitDevice,
     sanitizeSlug,
     shouldRunVmHat,
@@ -107,19 +111,69 @@ const applyTimerTranslations = ScratchBlocks => {
     if (!ScratchBlocks || !ScratchBlocks.ScratchMsgs) {
         return;
     }
-    const locales = ScratchBlocks.ScratchMsgs.locales || {};
-    locales.en = Object.assign({}, TIMER_MESSAGES_EN, locales.en || {});
-    locales.vi = Object.assign({}, TIMER_MESSAGES_VI, locales.vi || {});
-    ScratchBlocks.ScratchMsgs.locales = locales;
+    const ScratchMsgs = ScratchBlocks.ScratchMsgs;
+    const locales = ScratchMsgs.locales || {};
 
-    const current = String(ScratchBlocks.ScratchMsgs.currentLocale_ || '').toLowerCase();
-    const activeMsgs = current.startsWith('vi') ? TIMER_MESSAGES_VI : TIMER_MESSAGES_EN;
-    if (ScratchBlocks.Msg) {
-        Object.keys(activeMsgs).forEach(key => {
-            if (!ScratchBlocks.Msg[key]) {
-                ScratchBlocks.Msg[key] = activeMsgs[key];
+    const syncLocaleWithEnglishFallback = locale => {
+        const enDict = locales.en || {};
+        if (!locale || locale === 'en') {
+            return;
+        }
+        if (locale === 'vi') {
+            locales.vi = Object.assign(
+                {},
+                enDict,
+                viBlocks || {},
+                locales.vi || {},
+                TIMER_MESSAGES_VI
+            );
+            return;
+        }
+        locales[locale] = Object.assign({}, enDict, locales[locale] || {});
+    };
+
+    locales.en = Object.assign({}, TIMER_MESSAGES_EN, locales.en || {});
+    syncLocaleWithEnglishFallback('vi');
+    ScratchMsgs.locales = locales;
+
+    if (!ScratchMsgs.__mkeSetLocalePatched && typeof ScratchMsgs.setLocale === 'function') {
+        const origSetLocale = ScratchMsgs.setLocale.bind(ScratchMsgs);
+        ScratchMsgs.__mkeSetLocalePatched = true;
+        ScratchMsgs.setLocale = locale => {
+            const targetLocale = String(locale || 'en');
+            const activeLocales = ScratchMsgs.locales || {};
+            if (targetLocale !== 'en') {
+                const enBase = activeLocales.en || {};
+                activeLocales[targetLocale] = Object.assign(
+                    {},
+                    enBase,
+                    targetLocale === 'vi' ? (viBlocks || {}) : {},
+                    activeLocales[targetLocale] || {},
+                    targetLocale === 'vi' ? TIMER_MESSAGES_VI : {}
+                );
             }
-        });
+            const result = origSetLocale(targetLocale);
+            const resolvedDict = activeLocales[targetLocale] || activeLocales.en || {};
+            ScratchBlocks.Msg = Object.assign(
+                {},
+                activeLocales.en || {},
+                ScratchBlocks.Msg || {},
+                resolvedDict
+            );
+            return result;
+        };
+    }
+
+    const current = String(ScratchMsgs.currentLocale_ || '').toLowerCase();
+    const isVi = current.startsWith('vi');
+    const activeMsgs = isVi ? locales.vi : locales.en;
+    if (ScratchBlocks.Msg && activeMsgs) {
+        ScratchBlocks.Msg = Object.assign(
+            {},
+            locales.en || {},
+            ScratchBlocks.Msg,
+            activeMsgs
+        );
     }
 };
 
@@ -227,6 +281,10 @@ const registerArduinoTimerGenerators = ScratchBlocks => {
         block && typeof block.getFieldValue === 'function' ? block.getFieldValue('TASK_NAME') : 'task1'
     );
 
+    if (!Arduino.__mkeControlWaitPatched) {
+        Arduino.__mkeControlWaitPatched = true;
+        Arduino.control_wait = block => generateSafeNonBlockingWaitArduino(Arduino, block);
+    }
     if (!Arduino[EVENT_GET_MILLIS_OPCODE]) {
         Arduino[EVENT_GET_MILLIS_OPCODE] = () => ['millis()', Arduino.ORDER_ATOMIC];
     }
@@ -289,6 +347,10 @@ const registerPythonTimerGenerators = ScratchBlocks => {
         block && typeof block.getFieldValue === 'function' ? block.getFieldValue('TASK_NAME') : 'task1'
     );
 
+    if (!Py.__mkeControlWaitPatched) {
+        Py.__mkeControlWaitPatched = true;
+        Py.control_wait = block => generateSafeNonBlockingWaitPython(Py, block, ScratchBlocks);
+    }
     if (!Py[EVENT_GET_MILLIS_OPCODE]) {
         Py[EVENT_GET_MILLIS_OPCODE] = () => {
             if (isMicrobitDevice(ScratchBlocks)) {
@@ -478,6 +540,7 @@ export {
     EVENT_WHEN_STATE_OPCODE,
     TIMER_MESSAGES_EN,
     TIMER_MESSAGES_VI,
+    applyTimerTranslations,
     attachAutoNamingWorkspaceListener,
     buildSafeTaskIdentifier,
     injectNonBlockingEventsToolbox,

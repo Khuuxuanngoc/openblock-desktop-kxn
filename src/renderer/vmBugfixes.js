@@ -31,6 +31,56 @@ const patchVmBuiltinBugfixes = vm => {
     };
 
     runtime._primitives.data_setvariableto = patchedSetVariableTo;
+
+    if (typeof runtime.getCurrentDeviceExtensionLibrary === 'function') {
+        const origGetLibs = runtime.getCurrentDeviceExtensionLibrary.bind(runtime);
+        runtime.getCurrentDeviceExtensionLibrary = () => {
+            const raw = origGetLibs();
+            const out = [];
+            const pushStrings = val => {
+                if (typeof val === 'string') {
+                    const clean = val.trim();
+                    if (clean && !out.includes(clean)) {
+                        out.push(clean);
+                    }
+                } else if (Array.isArray(val)) {
+                    val.forEach(pushStrings);
+                }
+            };
+            pushStrings(raw);
+            return out;
+        };
+    }
+
+    const stageTarget = typeof runtime.getTargetForStage === 'function' ? runtime.getTargetForStage() : null;
+    const BlocksProto = stageTarget && stageTarget.blocks ? Object.getPrototypeOf(stageTarget.blocks) : null;
+    if (BlocksProto && typeof BlocksProto.blocklyListen === 'function' &&
+        !BlocksProto.__mkeSafeBlocklyListenPatched) {
+        BlocksProto.__mkeSafeBlocklyListenPatched = true;
+        const origBlocklyListen = BlocksProto.blocklyListen;
+        const codeSyncTypes = new Set([
+            'create',
+            'change',
+            'move',
+            'endDrag',
+            'delete',
+            'var_create',
+            'var_rename',
+            'var_delete'
+        ]);
+        BlocksProto.blocklyListen = function (e) {
+            try {
+                return origBlocklyListen.call(this, e);
+            } catch (err) {
+                if (e && codeSyncTypes.has(e.type) &&
+                    this && this.runtime && typeof this.runtime.requestCodeUpdate === 'function') {
+                    this.runtime.requestCodeUpdate();
+                }
+                return null;
+            }
+        };
+    }
+
     runtime._primitives.__mkeBuiltinBugfixesPatched = true;
 };
 

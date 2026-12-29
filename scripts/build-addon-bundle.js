@@ -29,20 +29,39 @@ const buildAddonBundle = (options = {}) => new Promise((resolve, reject) => {
     const outDir = path.resolve(rootDir, options.outDir || 'dist-addon');
     const bundleFilename = options.bundleFilename || 'mkeblock-addons-renderer.js';
     const existingManifestPath = path.join(outDir, 'addon-manifest.json');
+    let pkgVersion = '2.6.3';
+    try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+        if (pkg && pkg.version) {
+            pkgVersion = String(pkg.version);
+        }
+    } catch (err) {
+        // Keep fallback pkgVersion if package.json cannot be parsed.
+    }
+
     let fallbackManifestVersion = '1.0.0';
-    if (!options.version && fs.existsSync(existingManifestPath)) {
+    let existingMinAppVersion = '';
+    let existingMaxAppVersion = '';
+    if (fs.existsSync(existingManifestPath)) {
         try {
             const existingManifest = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'));
-            if (existingManifest && existingManifest.version) {
+            if (existingManifest && existingManifest.version && !options.version) {
                 fallbackManifestVersion = String(existingManifest.version);
+            }
+            if (existingManifest && existingManifest.minAppVersion) {
+                existingMinAppVersion = String(existingManifest.minAppVersion);
+            }
+            if (existingManifest && existingManifest.maxAppVersion) {
+                existingMaxAppVersion = String(existingManifest.maxAppVersion);
             }
         } catch (err) {
             // Keep default 1.0.0 if existing manifest cannot be parsed.
         }
     }
     const addonVersion = options.version || fallbackManifestVersion;
-    const minAppVersion = options.minAppVersion || '2.6.0';
-    const maxAppVersion = options.maxAppVersion || '2.99.99';
+    const minAppVersion = options.minAppVersion || existingMinAppVersion || pkgVersion;
+    const maxAppVersion = options.maxAppVersion ||
+        (existingMaxAppVersion && existingMaxAppVersion !== '2.99.99' ? existingMaxAppVersion : pkgVersion);
     const shouldMinify = options.minify === true ||
         String(options.minify).toLowerCase() === 'true' ||
         options.release === true ||

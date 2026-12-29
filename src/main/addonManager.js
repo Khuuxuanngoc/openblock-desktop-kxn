@@ -208,7 +208,8 @@ const getAddonConfig = storage => {
         autoSyncPaused: Boolean(cleanedSaved && cleanedSaved.autoSyncPaused),
         pendingBootAttempts: Number(cleanedSaved && cleanedSaved.pendingBootAttempts) || 0,
         lastRollbackReason: String((cleanedSaved && cleanedSaved.lastRollbackReason) || ''),
-        lastUpdatedAt: Number(cleanedSaved && cleanedSaved.lastUpdatedAt) || 0
+        lastUpdatedAt: Number(cleanedSaved && cleanedSaved.lastUpdatedAt) || 0,
+        lastAppVersion: String((cleanedSaved && cleanedSaved.lastAppVersion) || '')
     };
     const legacyActive = Boolean(saved && LEGACY_ADDON_REPO_PATTERN.test(String(saved.activeRegistryUrl || '')));
     if (storage && (!saved || resolved.migrated || legacyActive)) {
@@ -266,12 +267,78 @@ const readInstalledAddonsState = async () => {
 };
 
 /**
+ * Ensure stale OTA addon bundles cached for a previous desktop app version cannot shadow
+ * built-in code after an app upgrade (for example V1.0.0 addon running on V1.0.1).
+ * @param {object} storage - ElectronStore instance.
+ * @param {string} appVersion - current running desktop app version.
+ * @returns {Promise<{cleared: boolean, reason: string}>} reconciliation result.
+ */
+const reconcileAddonCacheForAppUpgrade = async (storage, appVersion) => {
+    const curVer = String(appVersion || '').trim();
+    if (!curVer) {
+        return {cleared: false, reason: ''};
+    }
+
+    const config = getAddonConfig(storage);
+    const rootDir = getAddonsRootDir();
+    const activeDir = path.join(rootDir, 'active');
+    const prevDir = path.join(rootDir, 'previous');
+    const activeManifestPath = path.join(activeDir, 'manifest.json');
+    const activeBundlePath = path.join(activeDir, 'renderer.bundle.js');
+
+    let cleared = false;
+    let reason = '';
+
+    const hasActive = (await fs.pathExists(activeManifestPath)) && (await fs.pathExists(activeBundlePath));
+    if (hasActive) {
+        let activeManifest = null;
+        try {
+            activeManifest = await fs.readJson(activeManifestPath);
+        } catch (err) {
+            activeManifest = null;
+        }
+        const installedFor = activeManifest && activeManifest.installedForAppVersion ?
+            String(activeManifest.installedForAppVersion).trim() :
+            '';
+        const appChangedSinceInstall = Boolean(
+            (config.lastAppVersion && config.lastAppVersion !== curVer) ||
+            (installedFor && installedFor !== curVer) ||
+            (!installedFor && config.lastAppVersion !== curVer)
+        );
+
+        if (appChangedSinceInstall) {
+            const prevVer = installedFor || config.lastAppVersion || 'legacy';
+            reason = `Cleared cached addon from app v${prevVer} after switching to v${curVer}.`;
+            await fs.emptyDir(prevDir);
+            await fs.copy(activeDir, prevDir);
+            await fs.emptyDir(activeDir);
+            saveAddonConfig(storage, {
+                lastAppVersion: curVer,
+                pendingBootAttempts: 0,
+                lastRollbackReason: reason
+            });
+            cleared = true;
+            return {cleared, reason};
+        }
+    }
+
+    if (config.lastAppVersion !== curVer) {
+        saveAddonConfig(storage, {
+            lastAppVersion: curVer
+        });
+    }
+
+    return {cleared, reason};
+};
+
+/**
  * Return comprehensive Addon Manager status for UI inspection.
  * @param {object} storage - ElectronStore instance.
  * @param {string} appVersion - current desktop app version.
  * @returns {Promise<object>} full status object.
  */
 const getAddonStatus = async (storage, appVersion) => {
+    await reconcileAddonCacheForAppUpgrade(storage, appVersion);
     const config = getAddonConfig(storage);
     const {active, previous} = await readInstalledAddonsState();
     return {
@@ -399,9 +466,10 @@ const checkAddonUpdates = async (registryUrl, storage, appVersion, options = {})
  * @param {object} manifest - normalized manifest object.
  * @param {Buffer} bundleBuffer - JavaScript bundle bytes.
  * @param {object} storage - ElectronStore instance.
+ * @param {string} [appVersion] - desktop app version for which the addon is installed.
  * @returns {Promise<object>} saved active manifest metadata.
  */
-const commitAddonFiles = async (manifest, bundleBuffer, storage) => {
+const commitAddonFiles = async (manifest, bundleBuffer, storage, appVersion = '') => {
     const rootDir = getAddonsRootDir();
     const activeDir = path.join(rootDir, 'active');
     const prevDir = path.join(rootDir, 'previous');
@@ -414,22 +482,28 @@ const commitAddonFiles = async (manifest, bundleBuffer, storage) => {
     }
 
     const actualSha = computeSha256(bundleBuffer);
+    const cleanAppVer = String(appVersion || '').trim();
     const persistedManifest = Object.assign({}, manifest, {
         sha256: actualSha,
-        installedAt: Date.now()
+        installedAt: Date.now(),
+        installedForAppVersion: cleanAppVer
     });
 
     await fs.ensureDir(activeDir);
     await fs.writeFile(activeBundlePath, bundleBuffer);
     await fs.writeJson(activeManifestPath, persistedManifest, {spaces: 2});
 
-    saveAddonConfig(storage, {
+    const patch = {
         enabled: true,
         autoSyncPaused: false,
         pendingBootAttempts: 0,
         lastRollbackReason: '',
         lastUpdatedAt: Date.now()
-    });
+    };
+    if (cleanAppVer) {
+        patch.lastAppVersion = cleanAppVer;
+    }
+    saveAddonConfig(storage, patch);
 
     return persistedManifest;
 };
@@ -500,7 +574,7 @@ const installAddonUpdate = async (registryUrl, storage, appVersion, options = {}
         };
     }
 
-    const savedManifest = await commitAddonFiles(check.manifest, bundleBuffer, storage);
+    const savedManifest = await commitAddonFiles(check.manifest, bundleBuffer, storage, appVersion);
     const state = await readInstalledAddonsState();
 
     return {
@@ -565,7 +639,7 @@ const importLocalAddonFile = async (targetPath, storage, appVersion) => {
         };
     }
 
-    const savedManifest = await commitAddonFiles(manifest, bundleBuffer, storage);
+    const savedManifest = await commitAddonFiles(manifest, bundleBuffer, storage, appVersion);
     const state = await readInstalledAddonsState();
 
     return {
@@ -661,6 +735,7 @@ const setAddonsEnabled = (storage, enabled) => saveAddonConfig(storage, {
  * @returns {Promise<object>} `{ok, updated, skipped?, manifest?, code?, reason?}`.
  */
 const syncAddonSilent = async (storage, appVersion, options = {}) => {
+    await reconcileAddonCacheForAppUpgrade(storage, appVersion);
     const config = getAddonConfig(storage);
     if (!config.enabled || config.autoSyncPaused) {
         return {ok: true, updated: false, skipped: true};
@@ -737,9 +812,19 @@ const removeAddonRegistryUrl = (storage, urlToRemove) => {
  * @returns {Promise<object>} `{active: boolean, code?: string, manifest?: object, rolledBack?: boolean}`.
  */
 const getBootRendererAddonPayload = async (storage, appVersion) => {
+    const upgradeCleanup = await reconcileAddonCacheForAppUpgrade(storage, appVersion);
     const config = getAddonConfig(storage);
     if (!config.enabled) {
         return {active: false, disabled: true, config};
+    }
+
+    if (upgradeCleanup.cleared) {
+        return {
+            active: false,
+            clearedForAppUpgrade: true,
+            reason: upgradeCleanup.reason,
+            config
+        };
     }
 
     if (config.pendingBootAttempts >= MAX_BOOT_ATTEMPTS_BEFORE_ROLLBACK) {

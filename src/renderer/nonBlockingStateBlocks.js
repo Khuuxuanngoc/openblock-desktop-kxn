@@ -38,6 +38,7 @@ const EVENT_SEQ_NEXT_STEP_OPCODE = 'event_mkeSeqNextStep';
 const EVENT_CONTROL_SEQ_OPCODE = 'event_mkeControlSeq';
 
 const STATE_MESSAGES_EN = {
+    MKE_STATE_MACHINE_CATEGORY: 'State Machine',
     EVENT_MKE_STATE_MACHINE: 'state machine %1 start at %2',
     EVENT_MKE_WHEN_STATE: 'when state is %1',
     EVENT_MKE_ON_ENTER_STATE: 'on enter',
@@ -63,6 +64,7 @@ const STATE_MESSAGES_EN = {
 };
 
 const STATE_MESSAGES_VI = {
+    MKE_STATE_MACHINE_CATEGORY: 'Máy trạng thái',
     EVENT_MKE_STATE_MACHINE: 'máy trạng thái %1 bắt đầu ở %2',
     EVENT_MKE_WHEN_STATE: 'khi trạng thái là %1',
     EVENT_MKE_ON_ENTER_STATE: 'khi mới vào',
@@ -95,11 +97,23 @@ const buildNumberShadowXml = (name, defaultNum) => [
     '            </value>'
 ].join('\n');
 
-const getStateMachineToolboxSnippet = () => [
+const getSequenceToolboxSnippet = () => [
     '        <sep gap="24"/>',
+    `        <block type="${EVENT_SEQUENCE_OPCODE}" id="${EVENT_SEQUENCE_OPCODE}"/>`,
+    `        <block type="${EVENT_SEQ_STEP_OPCODE}" id="${EVENT_SEQ_STEP_OPCODE}">`,
+    buildNumberShadowXml('DURATION', 1000),
+    '        </block>',
+    `        <block type="${EVENT_SEQ_WAIT_UNTIL_OPCODE}" id="${EVENT_SEQ_WAIT_UNTIL_OPCODE}"/>`,
+    `        <block type="${EVENT_SEQ_STEP_UNTIL_OPCODE}" id="${EVENT_SEQ_STEP_UNTIL_OPCODE}"/>`,
+    `        <block type="${EVENT_ON_ENTER_STATE_OPCODE}" id="${EVENT_ON_ENTER_STATE_OPCODE}"/>`,
+    `        <block type="${EVENT_SEQ_NEXT_STEP_OPCODE}" id="${EVENT_SEQ_NEXT_STEP_OPCODE}"/>`,
+    `        <block type="${EVENT_CONTROL_SEQ_OPCODE}" id="${EVENT_CONTROL_SEQ_OPCODE}"/>`
+].join('\n');
+
+const getStateMachineBlocksXml = () => [
     `        <block type="${EVENT_STATE_MACHINE_OPCODE}" id="${EVENT_STATE_MACHINE_OPCODE}"/>`,
     `        <block type="${EVENT_WHEN_STATE_OPCODE}" id="${EVENT_WHEN_STATE_OPCODE}"/>`,
-    `        <block type="${EVENT_ON_ENTER_STATE_OPCODE}" id="${EVENT_ON_ENTER_STATE_OPCODE}"/>`,
+    `        <block type="${EVENT_ON_ENTER_STATE_OPCODE}" id="${EVENT_ON_ENTER_STATE_OPCODE}_sm"/>`,
     `        <block type="${EVENT_AFTER_GOTO_STATE_OPCODE}" id="${EVENT_AFTER_GOTO_STATE_OPCODE}">`,
     buildNumberShadowXml('DURATION', 1000),
     buildNumberShadowXml('STATE', 2),
@@ -112,16 +126,13 @@ const getStateMachineToolboxSnippet = () => [
     `        <block type="${EVENT_SET_SM_STATE_OPCODE}" id="${EVENT_SET_SM_STATE_OPCODE}">`,
     buildNumberShadowXml('STATE', 1),
     '        </block>',
-    `        <block type="${EVENT_CONTROL_SM_OPCODE}" id="${EVENT_CONTROL_SM_OPCODE}"/>`,
+    `        <block type="${EVENT_CONTROL_SM_OPCODE}" id="${EVENT_CONTROL_SM_OPCODE}"/>`
+].join('\n');
+
+const getStateMachineToolboxSnippet = () => [
     '        <sep gap="24"/>',
-    `        <block type="${EVENT_SEQUENCE_OPCODE}" id="${EVENT_SEQUENCE_OPCODE}"/>`,
-    `        <block type="${EVENT_SEQ_STEP_OPCODE}" id="${EVENT_SEQ_STEP_OPCODE}">`,
-    buildNumberShadowXml('DURATION', 1000),
-    '        </block>',
-    `        <block type="${EVENT_SEQ_WAIT_UNTIL_OPCODE}" id="${EVENT_SEQ_WAIT_UNTIL_OPCODE}"/>`,
-    `        <block type="${EVENT_SEQ_STEP_UNTIL_OPCODE}" id="${EVENT_SEQ_STEP_UNTIL_OPCODE}"/>`,
-    `        <block type="${EVENT_SEQ_NEXT_STEP_OPCODE}" id="${EVENT_SEQ_NEXT_STEP_OPCODE}"/>`,
-    `        <block type="${EVENT_CONTROL_SEQ_OPCODE}" id="${EVENT_CONTROL_SEQ_OPCODE}"/>`
+    getStateMachineBlocksXml(),
+    getSequenceToolboxSnippet()
 ].join('\n');
 
 const registerStateMachineBlockDefinitions = ScratchBlocks => {
@@ -1644,6 +1655,8 @@ export {
     EVENT_WHEN_STATE_OPCODE,
     STATE_MESSAGES_EN,
     STATE_MESSAGES_VI,
+    getSequenceToolboxSnippet,
+    getStateMachineBlocksXml,
     getStateMachineToolboxSnippet,
     registerNonBlockingStateBlocks
 };

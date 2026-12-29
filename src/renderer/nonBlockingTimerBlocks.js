@@ -35,7 +35,8 @@ import {
     EVENT_WHEN_STATE_OPCODE,
     STATE_MESSAGES_EN,
     STATE_MESSAGES_VI,
-    getStateMachineToolboxSnippet,
+    getSequenceToolboxSnippet,
+    getStateMachineBlocksXml,
     registerNonBlockingStateBlocks
 } from './nonBlockingStateBlocks';
 
@@ -123,41 +124,43 @@ const applyTimerTranslations = ScratchBlocks => {
 };
 
 const injectNonBlockingEventsToolbox = xmlString => {
-    const src = String(xmlString || '');
-    if (!src || (src.includes(EVENT_GET_MILLIS_OPCODE) && src.includes(EVENT_STATE_MACHINE_OPCODE))) {
-        return src;
+    let out = String(xmlString || '');
+    if (!out) {
+        return out;
     }
-    const eventsIdx = src.indexOf('id="events"');
+
+    const emptySmCatRe = /(<category\b[^>]*\bid="mkeStateMachine"[^>]*>)(\s*)(<\/category>)/;
+    if (emptySmCatRe.test(out)) {
+        out = out.replace(emptySmCatRe, `$1\n${getStateMachineBlocksXml()}\n    $3`);
+    }
+
+    if (out.includes(EVENT_GET_MILLIS_OPCODE) && out.includes(EVENT_SEQUENCE_OPCODE)) {
+        return out;
+    }
+    const eventsIdx = out.indexOf('id="events"');
     if (eventsIdx === -1) {
-        return src;
+        return out;
     }
-    const closeIdx = src.indexOf('</category>', eventsIdx);
+    const closeIdx = out.indexOf('</category>', eventsIdx);
     if (closeIdx === -1) {
-        return src;
+        return out;
     }
 
     const segments = [];
-    if (!src.includes(EVENT_GET_MILLIS_OPCODE)) {
+    if (!out.includes(EVENT_GET_MILLIS_OPCODE)) {
         segments.push(
             '        <sep gap="24"/>',
-            `        <block type="${EVENT_GET_MILLIS_OPCODE}" id="${EVENT_GET_MILLIS_OPCODE}"/>`,
-            `        <block type="${EVENT_EVERY_MS_OPCODE}" id="${EVENT_EVERY_MS_OPCODE}">`,
-            '            <value name="INTERVAL">',
-            '                <shadow type="math_number">',
-            '                    <field name="NUM">1000</field>',
-            '                </shadow>',
-            '            </value>',
-            '        </block>',
-            `        <block type="${EVENT_PAUSE_TASK_OPCODE}" id="${EVENT_PAUSE_TASK_OPCODE}"/>`,
-            `        <block type="${EVENT_RESUME_TASK_OPCODE}" id="${EVENT_RESUME_TASK_OPCODE}"/>`,
-            `        <block type="${EVENT_RESET_TASK_OPCODE}" id="${EVENT_RESET_TASK_OPCODE}"/>`
+            `        <block type="${EVENT_GET_MILLIS_OPCODE}" id="${EVENT_GET_MILLIS_OPCODE}"/>`
         );
     }
-    if (!src.includes(EVENT_STATE_MACHINE_OPCODE)) {
-        segments.push(getStateMachineToolboxSnippet());
+    if (!out.includes(EVENT_SEQUENCE_OPCODE)) {
+        segments.push(getSequenceToolboxSnippet());
+    }
+    if (segments.length === 0) {
+        return out;
     }
     const snippet = segments.join('\n');
-    return `${src.slice(0, closeIdx)}${snippet}\n    ${src.slice(closeIdx)}`;
+    return `${out.slice(0, closeIdx)}${snippet}\n    ${out.slice(closeIdx)}`;
 };
 
 const registerTimerBlockDefinitions = ScratchBlocks => {

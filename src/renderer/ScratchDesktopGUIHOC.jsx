@@ -46,6 +46,7 @@ import {
 } from './customBoardsRuntime';
 import {patchVmCustomExtensions} from './customExtensionsRuntime';
 import {patchVmUploadModeBroadcast} from './uploadModeBroadcast';
+import {patchVmStateMachineExtension} from './stateMachineExtension';
 import {
     getActiveDeviceDefaultBaud,
     patchVmUploadSpriteRuntime
@@ -85,6 +86,7 @@ const ScratchDesktopGUIHOC = function (WrappedComponent) {
             patchVmExtensionManager(this.props.vm);
             patchVmCustomExtensions(this.props.vm, () => this.props.locale);
             patchVmUploadModeBroadcast(this.props.vm, () => this.props.locale, getActiveDeviceDefaultBaud);
+            patchVmStateMachineExtension(this.props.vm, () => this.props.locale);
             patchVmUploadSpriteRuntime(this.props.vm);
             this.props.onLoadingStarted();
             ipcRenderer.invoke('get-initial-project-data').then(async initialProjectData => {

@@ -43,6 +43,30 @@ const normalizeImageLocaleMap = (rawMap, validateFn) => {
     return Object.keys(out).length > 0 ? out : null;
 };
 
+const normalizeGifLocaleMap = rawMap => {
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap) || Array.isArray(rawMap.frames)) {
+        return null;
+    }
+    const out = {};
+    Object.keys(rawMap).forEach(lang => {
+        const clean = normalizeGifProject(rawMap[lang]);
+        if (clean) {
+            out[lang] = clean;
+        }
+    });
+    return Object.keys(out).length > 0 ? out : null;
+};
+
+const pickFallbackGifProject = (map, primary = null) => {
+    if (primary) {
+        return primary;
+    }
+    if (!map) {
+        return null;
+    }
+    return map.en || map.vi || Object.values(map)[0] || null;
+};
+
 const validateImageDataUri = val => (
     typeof val === 'string' && val.trim().startsWith('data:image/') ? val.trim() : ''
 );
@@ -248,7 +272,12 @@ const normalizeTutorialPayload = raw => {
             s.sampleProject,
             `step-${index + 1}.mkeb`
         );
-        const deckIds = normalizeTags(s.deckIds || s.nextTutorialIds);
+        const stepDeckIds = normalizeTags(s.deckIds || s.nextTutorialIds);
+        const stepLocalizedGifProjects = normalizeGifLocaleMap(s.localizedGifProjects);
+        const stepGifProject = pickFallbackGifProject(
+            stepLocalizedGifProjects,
+            normalizeGifProject(s.gifProject)
+        );
         return {
             title: stepTitle,
             description: stepDesc,
@@ -258,9 +287,10 @@ const normalizeTutorialPayload = raw => {
             imageRelPath,
             localizedImages: stepLocalizedImages,
             localizedImageRelPaths: stepLocalizedRelPaths,
-            gifProject: normalizeGifProject(s.gifProject),
+            gifProject: stepGifProject,
+            localizedGifProjects: stepLocalizedGifProjects,
             sampleProject: stepProject,
-            deckIds
+            deckIds: stepDeckIds
         };
     });
 
@@ -278,6 +308,7 @@ const normalizeTutorialPayload = raw => {
             localizedImages: null,
             localizedImageRelPaths: null,
             gifProject: null,
+            localizedGifProjects: null,
             sampleProject: null,
             deckIds: []
         });
@@ -301,6 +332,12 @@ const normalizeTutorialPayload = raw => {
         `${id}.mkeb`
     );
 
+    const coverLocalizedGifProjects = normalizeGifLocaleMap(source.localizedGifProjects);
+    const coverGifProject = pickFallbackGifProject(
+        coverLocalizedGifProjects,
+        normalizeGifProject(source.gifProject)
+    );
+
     return {
         id,
         name: nameObj,
@@ -313,7 +350,8 @@ const normalizeTutorialPayload = raw => {
         imageRelPath: coverImageRelPath,
         localizedImages: coverLocalizedImages,
         localizedImageRelPaths: coverLocalizedRelPaths,
-        gifProject: normalizeGifProject(source.gifProject),
+        gifProject: coverGifProject,
+        localizedGifProjects: coverLocalizedGifProjects,
         sampleProject: defaultSampleProject,
         steps
     };
@@ -416,7 +454,23 @@ const serializeTutorialPackageAssets = tutorial => {
         return relPath;
     };
 
-    const serializeGifSource = (gifProject, subFolder) => {
+    const serializeGifSource = (gifProject, localizedGifMap, subFolder) => {
+        if (localizedGifMap && Object.keys(localizedGifMap).length > 0) {
+            const gifMapOut = {};
+            Object.keys(localizedGifMap).forEach(lang => {
+                const serialized = serializeGifProjectToSource(
+                    localizedGifMap[lang],
+                    `images/gif-sources/${subFolder}-${lang}`
+                );
+                if (serialized) {
+                    serialized.assets.forEach(asset => assets.push(asset));
+                    gifMapOut[lang] = serialized.gifSource;
+                }
+            });
+            if (Object.keys(gifMapOut).length > 0) {
+                return gifMapOut;
+            }
+        }
         const serialized = serializeGifProjectToSource(gifProject, `images/gif-sources/${subFolder}`);
         if (!serialized) {
             return null;
@@ -461,7 +515,9 @@ const serializeTutorialPackageAssets = tutorial => {
         normalized.imageRelPath,
         'cover'
     );
-    const coverGifSource = coverImageField ? serializeGifSource(normalized.gifProject, 'cover') : null;
+    const coverGifSource = coverImageField ?
+        serializeGifSource(normalized.gifProject, normalized.localizedGifProjects, 'cover') :
+        null;
 
     const defaultProjectRelPath = registerProjectAsset(
         normalized.sampleProject,
@@ -476,7 +532,9 @@ const serializeTutorialPackageAssets = tutorial => {
             `step-${idx + 1}`
         );
 
-        const stepGifSource = stepImgField ? serializeGifSource(step.gifProject, `step-${idx + 1}`) : null;
+        const stepGifSource = stepImgField ?
+            serializeGifSource(step.gifProject, step.localizedGifProjects, `step-${idx + 1}`) :
+            null;
 
         const stepProjectRelPath = registerProjectAsset(
             step.sampleProject,
@@ -639,6 +697,38 @@ const hydrateGifSource = async (rawGifSource, readImageDataUri) => {
 };
 
 /**
+ * Hydrate either a single `gifSource` or a `{vi, en}` map of `gifSource` entries.
+ * @param {?object} rawGifSource - single `gifSource` object or locale map.
+ * @param {Function} readImageDataUri - async `(relPath) => dataUri` resolver.
+ * @returns {Promise.<{gifProject: ?object, localizedGifProjects: ?object}>} hydrated GIF descriptors.
+ */
+const hydrateLocalizedGifSource = async (rawGifSource, readImageDataUri) => {
+    if (!rawGifSource || typeof rawGifSource !== 'object' || Array.isArray(rawGifSource)) {
+        return {gifProject: null, localizedGifProjects: null};
+    }
+    if (Array.isArray(rawGifSource.frames)) {
+        return {
+            gifProject: await hydrateGifSource(rawGifSource, readImageDataUri),
+            localizedGifProjects: null
+        };
+    }
+    const localizedMap = {};
+    const langs = Object.keys(rawGifSource);
+    for (let i = 0; i < langs.length; i++) {
+        const lang = langs[i];
+        const hydrated = await hydrateGifSource(rawGifSource[lang], readImageDataUri);
+        if (hydrated) {
+            localizedMap[lang] = hydrated;
+        }
+    }
+    const hasMap = Object.keys(localizedMap).length > 0;
+    return {
+        gifProject: hasMap ? pickFallbackGifProject(localizedMap, null) : null,
+        localizedGifProjects: hasMap ? localizedMap : null
+    };
+};
+
+/**
  * Convert a single JSON manifest object + sibling zip assets into a canonical builder payload.
  * @param {object} entry - parsed manifest object.
  * @param {JSZip} zip - zip containing relative image/project assets.
@@ -711,7 +801,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
 
     const coverRef = entry.image || entry.img || '';
     const coverImgRes = await readLocalizedImageField(coverRef);
-    const coverGifProject = await hydrateGifSource(entry.gifSource, readImageDataUri);
+    const coverGifRes = await hydrateLocalizedGifSource(entry.gifSource, readImageDataUri);
     const defaultProjRef = entry.sampleProject || entry.sampleProjectUrl || '';
     const defaultProj = await readProjectAttachment(
         defaultProjRef,
@@ -723,7 +813,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
     for (let i = 0; i < rawSteps.length; i++) {
         const step = rawSteps[i] || {};
         const stepImgRes = await readLocalizedImageField(step.image || step.img || '');
-        const stepGifProject = await hydrateGifSource(step.gifSource, readImageDataUri);
+        const stepGifRes = await hydrateLocalizedGifSource(step.gifSource, readImageDataUri);
         const stepProjRef = step.sampleProject || step.sampleProjectUrl || '';
         const stepProj = await readProjectAttachment(stepProjRef, `step-${i + 1}.mkeb`);
         hydratedSteps.push({
@@ -735,7 +825,8 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
             imageRelPath: stepImgRes.imageRelPath || (stepImgRes.imageDataUri ? `images/step-${i + 1}.png` : ''),
             localizedImages: stepImgRes.localizedImages,
             localizedImageRelPaths: stepImgRes.localizedImageRelPaths,
-            gifProject: stepGifProject,
+            gifProject: stepGifRes.gifProject,
+            localizedGifProjects: stepGifRes.localizedGifProjects,
             sampleProject: stepProj,
             deckIds: normalizeTags(step.deckIds || step.nextTutorialIds)
         });
@@ -753,7 +844,8 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
         imageRelPath: coverImgRes.imageRelPath || (coverImgRes.imageDataUri ? 'images/cover.png' : ''),
         localizedImages: coverImgRes.localizedImages,
         localizedImageRelPaths: coverImgRes.localizedImageRelPaths,
-        gifProject: coverGifProject,
+        gifProject: coverGifRes.gifProject,
+        localizedGifProjects: coverGifRes.localizedGifProjects,
         sampleProject: defaultProj,
         steps: hydratedSteps
     });
@@ -825,6 +917,7 @@ const unpackTutorialsFromArchiveBuffer = async zipBuffer => {
 
 export {
     hydrateGifSource,
+    hydrateLocalizedGifSource,
     imageBufferToDataUri,
     normalizeBilingualText,
     normalizeCodeLanguage,

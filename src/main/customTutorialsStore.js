@@ -5,6 +5,7 @@ import path from 'path';
 import log from '../common/log';
 import {
     hydrateGifSource,
+    hydrateLocalizedGifSource,
     imageBufferToDataUri,
     normalizeBilingualText,
     normalizeCodeLanguage,
@@ -136,7 +137,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
     const coverRef = manifest.image || manifest.img || '';
     const coverImgRes = await readLocalizedDirImage(coverRef);
     const coverDataUri = coverImgRes.dataUri;
-    const coverGifProject = await hydrateGifSource(
+    const coverGifRes = await hydrateLocalizedGifSource(
         manifest.gifSource,
         ref => readLocalImageAsDataUri(tutorialDir, ref)
     );
@@ -167,7 +168,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         const stepImgRef = step.image || step.img || '';
         const stepImgRes = await readLocalizedDirImage(stepImgRef);
         const stepImgDataUri = stepImgRes.dataUri;
-        const stepGifProject = await hydrateGifSource(
+        const stepGifRes = await hydrateLocalizedGifSource(
             step.gifSource,
             ref => readLocalImageAsDataUri(tutorialDir, ref)
         );
@@ -218,7 +219,8 @@ const readCustomTutorialDirectory = async tutorialDir => {
             imageRelPath: stepImgRes.relPath,
             localizedImages: stepImgRes.localizedMap,
             localizedImageRelPaths: stepImgRes.localizedRelMap,
-            gifProject: stepGifProject,
+            gifProject: stepGifRes.gifProject,
+            localizedGifProjects: stepGifRes.localizedGifProjects,
             sampleProject: stepProjAttachment,
             deckIds
         });
@@ -261,7 +263,8 @@ const readCustomTutorialDirectory = async tutorialDir => {
         imageRelPath: coverImgRes.relPath,
         localizedImages: coverImgRes.localizedMap,
         localizedImageRelPaths: coverImgRes.localizedRelMap,
-        gifProject: coverGifProject,
+        gifProject: coverGifRes.gifProject,
+        localizedGifProjects: coverGifRes.localizedGifProjects,
         sampleProject: defaultProjAttachment,
         steps: builderSteps
     };

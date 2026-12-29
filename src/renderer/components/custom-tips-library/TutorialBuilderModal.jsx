@@ -40,7 +40,9 @@ const createEmptyStep = index => ({
     code: '',
     codeLanguage: 'cpp',
     imageDataUri: '',
+    localizedImages: null,
     gifProject: null,
+    localizedGifProjects: null,
     sampleProject: null,
     deckIds: []
 });
@@ -60,10 +62,97 @@ const createBlankDraft = (defaultDeviceId = '') => ({
     deviceId: defaultDeviceId || '',
     tagsText: 'mke, tutorial',
     imageDataUri: '',
+    localizedImages: null,
     gifProject: null,
+    localizedGifProjects: null,
     sampleProject: null,
     steps: [createEmptyStep(0)]
 });
+
+const hasLocalizedImageMap = item => Boolean(
+    item && item.localizedImages && Object.keys(item.localizedImages).length > 0
+);
+
+const deriveInitialImageLang = (item, fallbackLang = 'vi') => (
+    hasLocalizedImageMap(item) ? (fallbackLang === 'en' ? 'en' : 'vi') : 'all'
+);
+
+const resolveItemImageState = (item, langMode = 'all') => {
+    const safe = item || {};
+    const locImgs = safe.localizedImages || null;
+    const locGifs = safe.localizedGifProjects || null;
+    if (langMode === 'vi' || langMode === 'en') {
+        const dataUri = (locImgs && locImgs[langMode]) || '';
+        const gifProject = (locGifs && locGifs[langMode]) || null;
+        return {
+            isLocalized: true,
+            activeLang: langMode,
+            dataUri,
+            gifProject,
+            viUri: (locImgs && locImgs.vi) || '',
+            enUri: (locImgs && locImgs.en) || ''
+        };
+    }
+    return {
+        isLocalized: false,
+        activeLang: 'all',
+        dataUri: safe.imageDataUri || '',
+        gifProject: safe.gifProject || null,
+        viUri: '',
+        enUri: ''
+    };
+};
+
+const resolvePreviewImageForLang = (item, lang = 'en') => {
+    if (!item) {
+        return '';
+    }
+    if (item.localizedImages && typeof item.localizedImages === 'object') {
+        const normalized = String(lang || 'en').toLowerCase();
+        const shortCode = normalized.split(/[-_]/)[0];
+        if (item.localizedImages[normalized]) {
+            return item.localizedImages[normalized];
+        }
+        if (item.localizedImages[shortCode]) {
+            return item.localizedImages[shortCode];
+        }
+        if (normalized.startsWith('vi') && item.localizedImages.vi) {
+            return item.localizedImages.vi;
+        }
+        if (item.localizedImages.en) {
+            return item.localizedImages.en;
+        }
+        const first = Object.values(item.localizedImages).find(Boolean);
+        if (first) {
+            return first;
+        }
+    }
+    return item.imageDataUri || '';
+};
+
+const buildStepImageBadge = step => {
+    if (!step) {
+        return '';
+    }
+    const isBilingual = Boolean(
+        step.localizedImages &&
+        step.localizedImages.vi &&
+        step.localizedImages.en
+    );
+    const anyUri = step.imageDataUri ||
+        (step.localizedImages && (step.localizedImages.vi || step.localizedImages.en)) ||
+        '';
+    if (!anyUri) {
+        return '';
+    }
+    const isGif = Boolean(
+        step.gifProject ||
+        (step.localizedGifProjects && (step.localizedGifProjects.vi || step.localizedGifProjects.en)) ||
+        anyUri.startsWith('data:image/gif')
+    );
+    const base = isGif ? 'GIF' : 'IMG';
+    return isBilingual ? `${base} VI/EN` : base;
+};
 
 /**
  * Resolve the currently visible Blockly block canvas (Board or Sprite mode) for PNG screenshot capture.
@@ -144,6 +233,7 @@ class TutorialBuilderModal extends React.Component {
             'handleGifMakerClose',
             'handleOpenCoverReuseGif',
             'handleOpenStepReuseGif',
+            'handleSwitchImageMode',
             'handleCloseReuseGif',
             'handleApplyReusedGif',
             'handleEditReusedGif',
@@ -167,10 +257,15 @@ class TutorialBuilderModal extends React.Component {
             showInfo: true,
             showSavedDrawer: false,
             blockPickerTarget: '',
+            blockPickerLang: 'all',
             gifMakerTarget: '',
+            gifMakerLang: 'all',
             reuseGifTarget: '',
+            reuseGifLang: 'all',
             reuseLibraryGifs: [],
             reuseDraftOverride: null,
+            coverImageLang: 'all',
+            stepImageLang: 'all',
             previewLang: initLang,
             busy: false,
             statusMessage: '',
@@ -221,7 +316,9 @@ class TutorialBuilderModal extends React.Component {
                 .map(t => t.trim())
                 .filter(Boolean),
             imageDataUri: d.imageDataUri || '',
+            localizedImages: d.localizedImages || null,
             gifProject: d.gifProject || null,
+            localizedGifProjects: d.localizedGifProjects || null,
             sampleProject: d.sampleProject || null,
             steps: (d.steps || []).map(step => ({
                 title: step.title,
@@ -229,7 +326,9 @@ class TutorialBuilderModal extends React.Component {
                 code: step.code || '',
                 codeLanguage: step.codeLanguage || 'cpp',
                 imageDataUri: step.imageDataUri || '',
+                localizedImages: step.localizedImages || null,
                 gifProject: step.gifProject || null,
+                localizedGifProjects: step.localizedGifProjects || null,
                 sampleProject: step.sampleProject || null,
                 deckIds: Array.isArray(step.deckIds) ? step.deckIds : []
             }))
@@ -246,8 +345,16 @@ class TutorialBuilderModal extends React.Component {
                 return;
             }
             const t = res.tutorial;
+            const steps = Array.isArray(t.steps) && t.steps.length > 0 ? t.steps : [createEmptyStep(0)];
+            const fallbackLang = /^vi/i.test(this.props.locale || '') ? 'vi' : 'en';
+            const nextCover = {
+                imageDataUri: t.imageDataUri || '',
+                localizedImages: t.localizedImages || null,
+                gifProject: t.gifProject || null,
+                localizedGifProjects: t.localizedGifProjects || null
+            };
             this.setState({
-                draft: {
+                draft: Object.assign({
                     id: t.id || 'custom-tutorial',
                     name: t.name || {vi: '', en: ''},
                     description: t.description || {vi: '', en: ''},
@@ -255,11 +362,11 @@ class TutorialBuilderModal extends React.Component {
                     version: t.version || '1.0.0',
                     deviceId: t.deviceId || '',
                     tagsText: Array.isArray(t.tags) ? t.tags.join(', ') : '',
-                    imageDataUri: t.imageDataUri || '',
-                    gifProject: t.gifProject || null,
                     sampleProject: t.sampleProject || null,
-                    steps: Array.isArray(t.steps) && t.steps.length > 0 ? t.steps : [createEmptyStep(0)]
-                },
+                    steps
+                }, nextCover),
+                coverImageLang: deriveInitialImageLang(nextCover, fallbackLang),
+                stepImageLang: deriveInitialImageLang(steps[0], fallbackLang),
                 idManuallyEdited: true,
                 loadedTutorialId: t.id || tutorialId,
                 selectedStepIndex: 0,
@@ -316,6 +423,8 @@ class TutorialBuilderModal extends React.Component {
             draft: createBlankDraft(this.props.defaultDeviceId),
             loadedTutorialId: '',
             idManuallyEdited: false,
+            coverImageLang: 'all',
+            stepImageLang: 'all',
             selectedStepIndex: 0,
             showInfo: true,
             showSavedDrawer: false
@@ -450,53 +559,166 @@ class TutorialBuilderModal extends React.Component {
         });
     }
 
+    updateImageSlot (targetKind, langMode, dataUri, gifProject = null) {
+        const applyPatch = item => {
+            const safeItem = item || {};
+            if (langMode === 'vi' || langMode === 'en') {
+                const nextLocImgs = Object.assign({}, safeItem.localizedImages || {});
+                if (dataUri) {
+                    nextLocImgs[langMode] = dataUri;
+                } else {
+                    delete nextLocImgs[langMode];
+                }
+                const hasImgs = Object.keys(nextLocImgs).length > 0;
+
+                const nextLocGifs = Object.assign({}, safeItem.localizedGifProjects || {});
+                if (gifProject) {
+                    nextLocGifs[langMode] = gifProject;
+                } else {
+                    delete nextLocGifs[langMode];
+                }
+                const hasGifs = Object.keys(nextLocGifs).length > 0;
+
+                const fallbackImg = hasImgs ?
+                    (nextLocImgs.en || nextLocImgs.vi || Object.values(nextLocImgs)[0] || '') :
+                    '';
+                const fallbackGif = hasGifs ?
+                    (nextLocGifs.en || nextLocGifs.vi || Object.values(nextLocGifs)[0] || null) :
+                    null;
+
+                return Object.assign({}, safeItem, {
+                    localizedImages: hasImgs ? nextLocImgs : null,
+                    imageDataUri: fallbackImg,
+                    localizedGifProjects: hasGifs ? nextLocGifs : null,
+                    gifProject: fallbackGif
+                });
+            }
+            return Object.assign({}, safeItem, {
+                imageDataUri: dataUri || '',
+                localizedImages: null,
+                gifProject: gifProject || null,
+                localizedGifProjects: null
+            });
+        };
+
+        this.setState(prev => {
+            if (targetKind === 'cover') {
+                return {draft: applyPatch(prev.draft)};
+            }
+            const idx = prev.selectedStepIndex;
+            const steps = prev.draft.steps.slice();
+            steps[idx] = applyPatch(steps[idx] || createEmptyStep(idx));
+            return {draft: Object.assign({}, prev.draft, {steps})};
+        });
+    }
+
+    handleSwitchImageMode (event) {
+        const targetKind = event.currentTarget.dataset.target;
+        const nextMode = event.currentTarget.dataset.mode;
+        if (!targetKind || !nextMode) {
+            return;
+        }
+        const cloneGif = proj => (proj ? JSON.parse(JSON.stringify(proj)) : null);
+        this.setState(prev => {
+            const isCover = targetKind === 'cover';
+            const currentMode = isCover ? prev.coverImageLang : prev.stepImageLang;
+            if (currentMode === nextMode) {
+                return null;
+            }
+            const idx = prev.selectedStepIndex;
+            const item = isCover ? prev.draft : (prev.draft.steps[idx] || createEmptyStep(idx));
+            let nextItem = item;
+
+            if ((nextMode === 'vi' || nextMode === 'en') && currentMode === 'all') {
+                // Entering separate VI/EN mode: seed both slots from shared image if not localized yet.
+                if (!hasLocalizedImageMap(item) && item.imageDataUri) {
+                    const seededImgs = {vi: item.imageDataUri, en: item.imageDataUri};
+                    const seededGifs = item.gifProject ?
+                        {vi: cloneGif(item.gifProject), en: cloneGif(item.gifProject)} :
+                        null;
+                    nextItem = Object.assign({}, item, {
+                        localizedImages: seededImgs,
+                        localizedGifProjects: seededGifs
+                    });
+                }
+            } else if (nextMode === 'all' && (currentMode === 'vi' || currentMode === 'en')) {
+                const stateInfo = resolveItemImageState(item, currentMode);
+                const chosenUri = stateInfo.dataUri || item.imageDataUri || stateInfo.viUri || stateInfo.enUri || '';
+                const chosenGif = stateInfo.gifProject || item.gifProject || null;
+                nextItem = Object.assign({}, item, {
+                    imageDataUri: chosenUri,
+                    localizedImages: null,
+                    gifProject: cloneGif(chosenGif),
+                    localizedGifProjects: null
+                });
+            }
+
+            if (isCover) {
+                return {
+                    draft: nextItem,
+                    coverImageLang: nextMode
+                };
+            }
+            const steps = prev.draft.steps.slice();
+            steps[idx] = nextItem;
+            return {
+                draft: Object.assign({}, prev.draft, {steps}),
+                stepImageLang: nextMode
+            };
+        });
+    }
+
     async handlePickCoverImage () {
+        const targetLang = this.state.coverImageLang;
         const res = await ipcRenderer.invoke('custom-tutorials:pick-image');
         if (res && res.ok && res.dataUri) {
-            this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {
-                    imageDataUri: res.dataUri,
-                    gifProject: null
-                })
-            }));
-            this.setStatus('Updated cover image.', 'info');
+            this.updateImageSlot('cover', targetLang, res.dataUri, null);
+            this.setStatus(
+                targetLang === 'all' ?
+                    'Updated cover image.' :
+                    `Updated cover image (${targetLang.toUpperCase()}).`,
+                'info'
+            );
         } else if (res && res.error) {
             this.setStatus(res.error, 'error');
         }
     }
 
     async handleCaptureCoverBlocks () {
+        const targetLang = this.state.coverImageLang;
         const pngDataUri = await this.captureBlocksPngDataUri();
         if (pngDataUri) {
-            this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {
-                    imageDataUri: pngDataUri,
-                    gifProject: null
-                })
-            }));
-            this.setStatus('Captured workspace blocks as cover image.', 'success');
+            this.updateImageSlot('cover', targetLang, pngDataUri, null);
+            this.setStatus(
+                targetLang === 'all' ?
+                    'Captured workspace blocks as cover image.' :
+                    `Captured workspace blocks as cover image (${targetLang.toUpperCase()}).`,
+                'success'
+            );
         }
     }
 
     handleOpenCoverBlockPicker () {
-        this.setState({blockPickerTarget: 'cover'});
+        this.setState(prev => ({
+            blockPickerTarget: 'cover',
+            blockPickerLang: prev.coverImageLang
+        }));
     }
 
     handleOpenCoverGifMaker () {
-        this.setState({gifMakerTarget: 'cover', reuseDraftOverride: null});
+        this.setState(prev => ({
+            gifMakerTarget: 'cover',
+            gifMakerLang: prev.coverImageLang,
+            reuseDraftOverride: null
+        }));
     }
 
     handleOpenCoverReuseGif () {
-        this.openReuseGifPicker('cover');
+        this.openReuseGifPicker('cover', this.state.coverImageLang);
     }
 
     handleClearCoverImage () {
-        this.setState(prev => ({
-            draft: Object.assign({}, prev.draft, {
-                imageDataUri: '',
-                gifProject: null
-            })
-        }));
+        this.updateImageSlot('cover', this.state.coverImageLang, '', null);
     }
 
     async handleUseOpenProjectDefault () {
@@ -530,7 +752,16 @@ class TutorialBuilderModal extends React.Component {
     handleSelectStep (event) {
         const idx = parseInt(event.currentTarget.dataset.index, 10);
         if (!Number.isNaN(idx)) {
-            this.setState({selectedStepIndex: idx});
+            this.setState(prev => {
+                const targetStep = prev.draft.steps[idx];
+                const fallbackLang = prev.stepImageLang === 'en' || prev.stepImageLang === 'vi' ?
+                    prev.stepImageLang :
+                    (/^vi/i.test(this.props.locale || '') ? 'vi' : 'en');
+                return {
+                    selectedStepIndex: idx,
+                    stepImageLang: deriveInitialImageLang(targetStep, fallbackLang)
+                };
+            });
         }
     }
 
@@ -539,7 +770,8 @@ class TutorialBuilderModal extends React.Component {
             const nextSteps = prev.draft.steps.concat([createEmptyStep(prev.draft.steps.length)]);
             return {
                 draft: Object.assign({}, prev.draft, {steps: nextSteps}),
-                selectedStepIndex: nextSteps.length - 1
+                selectedStepIndex: nextSteps.length - 1,
+                stepImageLang: 'all'
             };
         });
     }
@@ -655,53 +887,56 @@ class TutorialBuilderModal extends React.Component {
     }
 
     async handlePickStepImage () {
+        const targetLang = this.state.stepImageLang;
         const res = await ipcRenderer.invoke('custom-tutorials:pick-image');
         if (res && res.ok && res.dataUri) {
-            this.setState(prev => {
-                const idx = prev.selectedStepIndex;
-                const steps = prev.draft.steps.slice();
-                steps[idx] = Object.assign({}, steps[idx], {
-                    imageDataUri: res.dataUri,
-                    gifProject: null
-                });
-                return {draft: Object.assign({}, prev.draft, {steps})};
-            });
-            this.setStatus('Updated step illustration image.', 'info');
+            this.updateImageSlot('step', targetLang, res.dataUri, null);
+            this.setStatus(
+                targetLang === 'all' ?
+                    'Updated step illustration image.' :
+                    `Updated step illustration image (${targetLang.toUpperCase()}).`,
+                'info'
+            );
         } else if (res && res.error) {
             this.setStatus(res.error, 'error');
         }
     }
 
     async handleCaptureStepBlocks () {
+        const targetLang = this.state.stepImageLang;
         const pngDataUri = await this.captureBlocksPngDataUri();
         if (pngDataUri) {
-            this.setState(prev => {
-                const idx = prev.selectedStepIndex;
-                const steps = prev.draft.steps.slice();
-                steps[idx] = Object.assign({}, steps[idx], {
-                    imageDataUri: pngDataUri,
-                    gifProject: null
-                });
-                return {draft: Object.assign({}, prev.draft, {steps})};
-            });
-            this.setStatus('Captured workspace blocks into current step.', 'success');
+            this.updateImageSlot('step', targetLang, pngDataUri, null);
+            this.setStatus(
+                targetLang === 'all' ?
+                    'Captured workspace blocks into current step.' :
+                    `Captured workspace blocks into current step (${targetLang.toUpperCase()}).`,
+                'success'
+            );
         }
     }
 
     handleOpenStepBlockPicker () {
-        this.setState({blockPickerTarget: 'step'});
+        this.setState(prev => ({
+            blockPickerTarget: 'step',
+            blockPickerLang: prev.stepImageLang
+        }));
     }
 
     handleOpenStepGifMaker () {
-        this.setState({gifMakerTarget: 'step', reuseDraftOverride: null});
+        this.setState(prev => ({
+            gifMakerTarget: 'step',
+            gifMakerLang: prev.stepImageLang,
+            reuseDraftOverride: null
+        }));
     }
 
     handleOpenStepReuseGif () {
-        this.openReuseGifPicker('step');
+        this.openReuseGifPicker('step', this.state.stepImageLang);
     }
 
-    async openReuseGifPicker (target) {
-        this.setState({reuseGifTarget: target});
+    async openReuseGifPicker (target, langMode = 'all') {
+        this.setState({reuseGifTarget: target, reuseGifLang: langMode});
         try {
             const res = await ipcRenderer.invoke('custom-gifs:list');
             if (res && res.ok && Array.isArray(res.gifs)) {
@@ -719,32 +954,52 @@ class TutorialBuilderModal extends React.Component {
     collectTutorialGifSources () {
         const {draft} = this.state;
         const results = [];
-        const hasCoverGif = Boolean(
-            (draft.gifProject && draft.gifProject.frames && draft.gifProject.frames.length > 0) ||
-            (draft.imageDataUri && draft.imageDataUri.startsWith('data:image/gif'))
-        );
-        if (hasCoverGif && draft.imageDataUri) {
-            results.push({
-                key: 'cover',
-                label: 'Cover Image',
-                gifDataUri: draft.imageDataUri,
-                gifProject: draft.gifProject || null
+        const pushGifCandidate = (key, label, uri, proj) => {
+            const isGif = Boolean(
+                (proj && proj.frames && proj.frames.length > 0) ||
+                (uri && uri.startsWith('data:image/gif'))
+            );
+            if (isGif && uri) {
+                results.push({
+                    key,
+                    label,
+                    gifDataUri: uri,
+                    gifProject: proj || null
+                });
+            }
+        };
+
+        if (hasLocalizedImageMap(draft)) {
+            ['vi', 'en'].forEach(lang => {
+                const uri = draft.localizedImages && draft.localizedImages[lang];
+                const proj = draft.localizedGifProjects && draft.localizedGifProjects[lang];
+                pushGifCandidate(`cover-${lang}`, `Cover (${lang.toUpperCase()})`, uri, proj);
             });
+        } else {
+            pushGifCandidate('cover', 'Cover Image', draft.imageDataUri, draft.gifProject);
         }
+
         const steps = Array.isArray(draft.steps) ? draft.steps : [];
         steps.forEach((step, idx) => {
-            const hasStepGif = Boolean(
-                (step.gifProject && step.gifProject.frames && step.gifProject.frames.length > 0) ||
-                (step.imageDataUri && step.imageDataUri.startsWith('data:image/gif'))
-            );
-            if (hasStepGif && step.imageDataUri) {
-                const titleLabel = pickLocalizedField(step.title, this.props.locale) || `Step ${idx + 1}`;
-                results.push({
-                    key: `step-${idx}`,
-                    label: `Step ${idx + 1}: ${titleLabel}`,
-                    gifDataUri: step.imageDataUri,
-                    gifProject: step.gifProject || null
+            const titleLabel = pickLocalizedField(step.title, this.props.locale) || `Step ${idx + 1}`;
+            if (hasLocalizedImageMap(step)) {
+                ['vi', 'en'].forEach(lang => {
+                    const uri = step.localizedImages && step.localizedImages[lang];
+                    const proj = step.localizedGifProjects && step.localizedGifProjects[lang];
+                    pushGifCandidate(
+                        `step-${idx}-${lang}`,
+                        `Step ${idx + 1} (${lang.toUpperCase()}): ${titleLabel}`,
+                        uri,
+                        proj
+                    );
                 });
+            } else {
+                pushGifCandidate(
+                    `step-${idx}`,
+                    `Step ${idx + 1}: ${titleLabel}`,
+                    step.imageDataUri,
+                    step.gifProject
+                );
             }
         });
         return results;
@@ -765,30 +1020,14 @@ class TutorialBuilderModal extends React.Component {
             return;
         }
         const clonedProject = entry.gifProject ? JSON.parse(JSON.stringify(entry.gifProject)) : null;
-        if (this.state.reuseGifTarget === 'cover') {
-            this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {
-                    imageDataUri: entry.gifDataUri,
-                    gifProject: clonedProject
-                }),
-                reuseGifTarget: ''
-            }));
-            this.setStatus(`Reused GIF "${entry.label || entry.name}" as Cover Image.`, 'success');
-            return;
-        }
-        this.setState(prev => {
-            const idx = prev.selectedStepIndex;
-            const steps = prev.draft.steps.slice();
-            steps[idx] = Object.assign({}, steps[idx], {
-                imageDataUri: entry.gifDataUri,
-                gifProject: clonedProject
-            });
-            return {
-                draft: Object.assign({}, prev.draft, {steps}),
-                reuseGifTarget: ''
-            };
-        });
-        this.setStatus(`Reused GIF "${entry.label || entry.name}" in current step.`, 'success');
+        const targetKind = this.state.reuseGifTarget === 'cover' ? 'cover' : 'step';
+        const targetLang = this.state.reuseGifLang || 'all';
+        this.updateImageSlot(targetKind, targetLang, entry.gifDataUri, clonedProject);
+        this.setState({reuseGifTarget: ''});
+        this.setStatus(
+            `Reused GIF "${entry.label || entry.name}" in ${targetKind === 'cover' ? 'Cover Image' : 'current step'}.`,
+            'success'
+        );
     }
 
     handleEditReusedGif (event) {
@@ -801,6 +1040,7 @@ class TutorialBuilderModal extends React.Component {
         const clonedProject = entry.gifProject ? JSON.parse(JSON.stringify(entry.gifProject)) : null;
         this.setState(prev => ({
             gifMakerTarget: prev.reuseGifTarget || 'step',
+            gifMakerLang: prev.reuseGifLang || 'all',
             reuseGifTarget: '',
             reuseDraftOverride: {
                 gifDataUri: entry.gifDataUri,
@@ -821,32 +1061,15 @@ class TutorialBuilderModal extends React.Component {
         const gifProject = (meta && meta.gifProject) || null;
         const kb = meta && meta.sizeBytes ? `${Math.round(meta.sizeBytes / 1024)} KB` : 'GIF';
         const framesLabel = meta && meta.frameCount ? `${meta.frameCount} frames, ` : '';
-        if (this.state.gifMakerTarget === 'cover') {
-            this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {
-                    imageDataUri: gifDataUri,
-                    gifProject
-                }),
-                gifMakerTarget: '',
-                reuseDraftOverride: null
-            }));
-            this.setStatus(`Generated animated cover GIF (${framesLabel}${kb}).`, 'success');
-            return;
-        }
-        this.setState(prev => {
-            const idx = prev.selectedStepIndex;
-            const steps = prev.draft.steps.slice();
-            steps[idx] = Object.assign({}, steps[idx], {
-                imageDataUri: gifDataUri,
-                gifProject
-            });
-            return {
-                draft: Object.assign({}, prev.draft, {steps}),
-                gifMakerTarget: '',
-                reuseDraftOverride: null
-            };
-        });
-        this.setStatus(`Generated animated step GIF (${framesLabel}${kb}).`, 'success');
+        const targetKind = this.state.gifMakerTarget === 'cover' ? 'cover' : 'step';
+        const targetLang = this.state.gifMakerLang || 'all';
+        this.updateImageSlot(targetKind, targetLang, gifDataUri, gifProject);
+        this.setState({gifMakerTarget: '', reuseDraftOverride: null});
+        const scopeSuffix = targetLang === 'all' ? '' : ` [${targetLang.toUpperCase()}]`;
+        this.setStatus(
+            `Generated animated ${targetKind === 'cover' ? 'cover' : 'step'} GIF${scopeSuffix} (${framesLabel}${kb}).`,
+            'success'
+        );
     }
 
     handleBlockPickerClose () {
@@ -858,30 +1081,16 @@ class TutorialBuilderModal extends React.Component {
             this.setState({blockPickerTarget: ''});
             return;
         }
-        if (this.state.blockPickerTarget === 'cover') {
-            this.setState(prev => ({
-                draft: Object.assign({}, prev.draft, {
-                    imageDataUri: pngDataUri,
-                    gifProject: null
-                }),
-                blockPickerTarget: ''
-            }));
-            this.setStatus('Applied selected workspace blocks as cover image.', 'success');
-            return;
-        }
-        this.setState(prev => {
-            const idx = prev.selectedStepIndex;
-            const steps = prev.draft.steps.slice();
-            steps[idx] = Object.assign({}, steps[idx], {
-                imageDataUri: pngDataUri,
-                gifProject: null
-            });
-            return {
-                draft: Object.assign({}, prev.draft, {steps}),
-                blockPickerTarget: ''
-            };
-        });
-        this.setStatus('Applied selected workspace blocks into current step.', 'success');
+        const targetKind = this.state.blockPickerTarget === 'cover' ? 'cover' : 'step';
+        const targetLang = this.state.blockPickerLang || 'all';
+        this.updateImageSlot(targetKind, targetLang, pngDataUri, null);
+        this.setState({blockPickerTarget: ''});
+        const scopeSuffix = targetLang === 'all' ? '' : ` (${targetLang.toUpperCase()})`;
+        const targetLabel = targetKind === 'cover' ? 'cover image' : 'step image';
+        this.setStatus(
+            `Applied selected workspace blocks as ${targetLabel}${scopeSuffix}.`,
+            'success'
+        );
     }
 
     handleStepDeckIdsTextChange (event) {
@@ -919,15 +1128,7 @@ class TutorialBuilderModal extends React.Component {
     }
 
     handleClearStepImage () {
-        this.setState(prev => {
-            const idx = prev.selectedStepIndex;
-            const steps = prev.draft.steps.slice();
-            steps[idx] = Object.assign({}, steps[idx], {
-                imageDataUri: '',
-                gifProject: null
-            });
-            return {draft: Object.assign({}, prev.draft, {steps})};
-        });
+        this.updateImageSlot('step', this.state.stepImageLang, '', null);
     }
 
     async handleUseOpenProjectStep () {
@@ -1101,9 +1302,71 @@ class TutorialBuilderModal extends React.Component {
         );
     }
 
+    renderImageLangControls (targetKind, currentMode, imgState) {
+        const viStatus = imgState.viUri ? 'VI ✓' : 'VI —';
+        const enStatus = imgState.enUri ? 'EN ✓' : 'EN —';
+        return (
+            <div className={styles.imageHeaderControls}>
+                {currentMode === 'all' ? null : (
+                    <span
+                        className={styles.langBadgeSub}
+                        title="Status of separate Vietnamese & English images (empty side falls back automatically)"
+                    >
+                        {viStatus} &bull; {enStatus}
+                    </span>
+                )}
+                <div
+                    className={styles.langToggle}
+                    title="Shared = 1 image for both languages; VI / EN = separate images per language"
+                >
+                    <button
+                        className={classNames(
+                            styles.langBtn,
+                            currentMode === 'all' ? styles.langBtnActive : null
+                        )}
+                        data-mode="all"
+                        data-target={targetKind}
+                        title="Use one shared image for both Vietnamese and English"
+                        type="button"
+                        onClick={this.handleSwitchImageMode}
+                    >
+                        All
+                    </button>
+                    <button
+                        className={classNames(
+                            styles.langBtn,
+                            currentMode === 'vi' ? styles.langBtnActive : null
+                        )}
+                        data-mode="vi"
+                        data-target={targetKind}
+                        title="Edit Vietnamese illustration image (Tiếng Việt)"
+                        type="button"
+                        onClick={this.handleSwitchImageMode}
+                    >
+                        VI
+                    </button>
+                    <button
+                        className={classNames(
+                            styles.langBtn,
+                            currentMode === 'en' ? styles.langBtnActive : null
+                        )}
+                        data-mode="en"
+                        data-target={targetKind}
+                        title="Edit English illustration image"
+                        type="button"
+                        onClick={this.handleSwitchImageMode}
+                    >
+                        EN
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     renderInfoPanel () {
-        const {draft, loadedTutorialId} = this.state;
+        const {draft, loadedTutorialId, coverImageLang} = this.state;
         const {customTutorials, onlineTutorials, editingTutorialId, projectTitle} = this.props;
+        const coverImgState = resolveItemImageState(draft, coverImageLang);
         const currentSlug = sanitizeTutorialId(draft.id);
         const ownerId = loadedTutorialId || editingTutorialId || '';
         const allKnown = (customTutorials || []).concat(onlineTutorials || []);
@@ -1238,13 +1501,18 @@ class TutorialBuilderModal extends React.Component {
                         />
                     </div>
                     <div className={styles.fieldGroup}>
-                        <label className={styles.fieldLabel}>Cover Image</label>
+                        <div className={styles.imageHeaderRow}>
+                            <label className={styles.fieldLabel}>
+                                Cover Image{coverImageLang === 'all' ? '' : ` (${coverImageLang.toUpperCase()})`}
+                            </label>
+                            {this.renderImageLangControls('cover', coverImageLang, coverImgState)}
+                        </div>
                         <div className={styles.assetRow}>
-                            {draft.imageDataUri ? (
+                            {coverImgState.dataUri ? (
                                 <img
                                     alt="cover"
                                     className={styles.thumbMini}
-                                    src={draft.imageDataUri}
+                                    src={coverImgState.dataUri}
                                 />
                             ) : null}
                             <button
@@ -1276,7 +1544,9 @@ class TutorialBuilderModal extends React.Component {
                                 type="button"
                                 onClick={this.handleOpenCoverGifMaker}
                             >
-                                {draft.gifProject && draft.gifProject.frames && draft.gifProject.frames.length > 0 ?
+                                {coverImgState.gifProject &&
+                                    coverImgState.gifProject.frames &&
+                                    coverImgState.gifProject.frames.length > 0 ?
                                     'Edit GIF...' :
                                     'Create GIF...'}
                             </button>
@@ -1288,7 +1558,7 @@ class TutorialBuilderModal extends React.Component {
                             >
                                 Reuse GIF...
                             </button>
-                            {draft.imageDataUri ? (
+                            {coverImgState.dataUri ? (
                                 <button
                                     className={classNames(styles.smallBtn, styles.smallBtnDanger)}
                                     type="button"
@@ -1497,7 +1767,9 @@ class TutorialBuilderModal extends React.Component {
             showSavedDrawer,
             blockPickerTarget,
             gifMakerTarget,
+            gifMakerLang,
             reuseDraftOverride,
+            stepImageLang,
             previewLang,
             busy,
             statusMessage,
@@ -1507,6 +1779,11 @@ class TutorialBuilderModal extends React.Component {
         const steps = draft.steps && draft.steps.length > 0 ? draft.steps : [createEmptyStep(0)];
         const safeIndex = Math.max(0, Math.min(selectedStepIndex, steps.length - 1));
         const activeStep = steps[safeIndex] || createEmptyStep(safeIndex);
+        const stepImgState = resolveItemImageState(activeStep, stepImageLang);
+        const activeGifSourceState = resolveItemImageState(
+            gifMakerTarget === 'cover' ? draft : activeStep,
+            gifMakerLang
+        );
 
         const availableLinkMap = new Map();
         (customTutorials || []).concat(onlineTutorials || []).forEach(item => {
@@ -1521,7 +1798,8 @@ class TutorialBuilderModal extends React.Component {
             pickLocalizedField(draft.name, previewLang) ||
             draft.id;
         const previewDesc = pickLocalizedField(activeStep.description, previewLang);
-        const previewImg = activeStep.imageDataUri || draft.imageDataUri || '';
+        const previewImg = resolvePreviewImageForLang(activeStep, previewLang) ||
+            resolvePreviewImageForLang(draft, previewLang);
         const effectiveSample = activeStep.sampleProject || draft.sampleProject;
         const previewCode = activeStep.code || '';
         const previewCodeLang = (activeStep.codeLanguage || 'cpp').toUpperCase();
@@ -1639,12 +1917,9 @@ class TutorialBuilderModal extends React.Component {
                                             </div>
                                             <div className={styles.pageItemMeta}>
                                                 <div className={styles.pageBadges}>
-                                                    {step.imageDataUri ? (
+                                                    {buildStepImageBadge(step) ? (
                                                         <span className={styles.miniBadge}>
-                                                            {step.gifProject ||
-                                                                step.imageDataUri.startsWith('data:image/gif') ?
-                                                                'GIF' :
-                                                                'IMG'}
+                                                            {buildStepImageBadge(step)}
                                                         </span>
                                                     ) : null}
                                                     {step.code ? (
@@ -1770,7 +2045,13 @@ class TutorialBuilderModal extends React.Component {
                             </div>
 
                             <div className={styles.fieldGroup}>
-                                <label className={styles.fieldLabel}>Step Illustration Image</label>
+                                <div className={styles.imageHeaderRow}>
+                                    <label className={styles.fieldLabel}>
+                                        Step Illustration Image
+                                        {stepImageLang === 'all' ? '' : ` (${stepImageLang.toUpperCase()})`}
+                                    </label>
+                                    {this.renderImageLangControls('step', stepImageLang, stepImgState)}
+                                </div>
                                 <div className={styles.assetRow}>
                                     <button
                                         className={styles.smallBtn}
@@ -1799,9 +2080,9 @@ class TutorialBuilderModal extends React.Component {
                                         type="button"
                                         onClick={this.handleOpenStepGifMaker}
                                     >
-                                        {activeStep.gifProject &&
-                                            activeStep.gifProject.frames &&
-                                            activeStep.gifProject.frames.length > 0 ?
+                                        {stepImgState.gifProject &&
+                                            stepImgState.gifProject.frames &&
+                                            stepImgState.gifProject.frames.length > 0 ?
                                             'Edit GIF...' :
                                             'Create GIF...'}
                                     </button>
@@ -1813,7 +2094,7 @@ class TutorialBuilderModal extends React.Component {
                                     >
                                         Reuse GIF...
                                     </button>
-                                    {activeStep.imageDataUri ? (
+                                    {stepImgState.dataUri ? (
                                         <button
                                             className={classNames(styles.smallBtn, styles.smallBtnDanger)}
                                             type="button"
@@ -1823,11 +2104,11 @@ class TutorialBuilderModal extends React.Component {
                                         </button>
                                     ) : null}
                                 </div>
-                                {activeStep.imageDataUri ? (
+                                {stepImgState.dataUri ? (
                                     <div className={styles.previewImageBox}>
                                         <img
                                             alt={`Step ${safeIndex + 1}`}
-                                            src={activeStep.imageDataUri}
+                                            src={stepImgState.dataUri}
                                         />
                                     </div>
                                 ) : null}
@@ -2081,12 +2362,12 @@ class TutorialBuilderModal extends React.Component {
                     initialGifProject={
                         reuseDraftOverride ?
                             reuseDraftOverride.gifProject :
-                            (gifMakerTarget === 'cover' ? draft.gifProject : activeStep.gifProject)
+                            activeGifSourceState.gifProject
                     }
                     initialImageDataUri={
                         reuseDraftOverride ?
                             reuseDraftOverride.gifDataUri :
-                            (gifMakerTarget === 'cover' ? draft.imageDataUri : activeStep.imageDataUri)
+                            activeGifSourceState.dataUri
                     }
                     tutorialGifSources={this.collectTutorialGifSources()}
                     visible={Boolean(gifMakerTarget)}

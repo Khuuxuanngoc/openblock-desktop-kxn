@@ -1064,3 +1064,68 @@
     border-radius: 0.35rem;
     background-color: #eff6ff;
 }
+
+.color-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.color-input-swatch {
+    width: 2.3rem;
+    height: 1.9rem;
+    padding: 0.1rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.35rem;
+    background-color: #ffffff;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.matrix-editor-grid {
+    display: grid;
+    gap: 3px;
+    padding: 0.5rem;
+    border-radius: 0.4rem;
+    background-color: #1e293b;
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.matrix-cell {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid #475569;
+    border-radius: 3px;
+    background-color: #334155;
+    cursor: pointer;
+    transition: background-color 0.08s ease;
+}
+
+.matrix-cell-on {
+    background-color: #ffffff;
+    border-color: #e2e8f0;
+    box-shadow: 0 0 4px rgba(255, 255, 255, 0.55);
+}
+
+.preview-color-pill {
+    display: inline-block;
+    width: 1.9rem;
+    height: 1.05rem;
+    border-radius: 999px;
+    border: 1.5px solid rgba(255, 255, 255, 0.9);
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+.preview-matrix-slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 5px;
+    border-radius: 999px;
+    color: #ffffff;
+    font-size: 0.7rem;
+}

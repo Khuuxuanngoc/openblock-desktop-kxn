@@ -20,8 +20,151 @@ const PARAM_TYPES = [
     {value: 'string', label: 'String'},
     {value: 'dropdown', label: 'Dropdown'},
     {value: 'boolean', label: 'Boolean'},
+    {value: 'color', label: 'Color'},
+    {value: 'matrix', label: 'Matrix (LED Grid)'},
+    {value: 'pin', label: 'Device Pin'},
     {value: 'image', label: 'Image'}
 ];
+
+const PIN_KIND_META = {
+    digital: {
+        label: 'Digital Pin',
+        opcodes: [
+            'arduino_pin_setDigitalOutput',
+            'microPython_pin_setDigitalOutput',
+            'microbit_pin_setDigitalOutput'
+        ],
+        fallback: [
+            ['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'],
+            ['6', '6'], ['7', '7'], ['8', '8'], ['9', '9'], ['10', '10'], ['11', '11'],
+            ['12', '12'], ['13', '13'], ['A0', 'A0'], ['A1', 'A1'], ['A2', 'A2'],
+            ['A3', 'A3'], ['A4', 'A4'], ['A5', 'A5']
+        ]
+    },
+    analog: {
+        label: 'Analog Pin',
+        opcodes: [
+            'arduino_pin_readAnalogPin',
+            'microPython_pin_readAnalogPin',
+            'microbit_pin_readAnalogPin'
+        ],
+        fallback: [
+            ['A0', 'A0'], ['A1', 'A1'], ['A2', 'A2'], ['A3', 'A3'], ['A4', 'A4'], ['A5', 'A5']
+        ]
+    },
+    pwm: {
+        label: 'PWM Pin',
+        opcodes: [
+            'arduino_pin_setPwmOutput',
+            'microPython_pin_setPwmOutput',
+            'microbit_pin_setPwmOutput'
+        ],
+        fallback: [
+            ['3', '3'], ['5', '5'], ['6', '6'], ['9', '9'], ['10', '10'], ['11', '11']
+        ]
+    },
+    interrupt: {
+        label: 'Interrupt Pin',
+        opcodes: [
+            'arduino_pin_attachInterrupt',
+            'microPython_pin_attachInterrupt'
+        ],
+        fallback: [
+            ['2', '2'], ['3', '3']
+        ]
+    }
+};
+
+/**
+ * Clamp a matrix grid dimension (width or height) to a valid integer in `[1..16]`.
+ * @param {number|string} rawDim - user-provided dimension.
+ * @param {number} [fallback] - fallback dimension when input is invalid.
+ * @returns {number} normalized dimension integer.
+ */
+const normalizeMatrixDimension = (rawDim, fallback = 5) => {
+    const n = Math.floor(Number(rawDim));
+    if (!Number.isFinite(n) || n < 1) {
+        return fallback;
+    }
+    return Math.min(16, n);
+};
+
+/**
+ * Normalize a LED matrix bitstring (`'0'`/`'1'`) to exact `width * height` length.
+ * @param {string} rawBits - raw matrix value string.
+ * @param {number|string} [width] - grid columns.
+ * @param {number|string} [height] - grid rows.
+ * @returns {string} bitstring of `'0'` and `'1'` with length `width * height`.
+ */
+const normalizeMatrixBits = (rawBits, width = 5, height = 5) => {
+    const w = normalizeMatrixDimension(width, 5);
+    const h = normalizeMatrixDimension(height, 5);
+    const total = w * h;
+    const cleaned = String(rawBits || '').replace(/[^01]/g, '');
+    if (cleaned.length >= total) {
+        return cleaned.slice(0, total);
+    }
+    return `${cleaned}${'0'.repeat(total - cleaned.length)}`;
+};
+
+/**
+ * Resolve dynamic pin metadata descriptor for a given pin category (`digital|analog|pwm|interrupt`).
+ * @param {string} [pinKind] - pin kind identifier.
+ * @returns {{label: string, opcodes: Array.<string>, fallback: Array.<Array.<string>>}} pin descriptor.
+ */
+const resolvePinKindMeta = pinKind => PIN_KIND_META[pinKind] || PIN_KIND_META.digital;
+
+/**
+ * Build a default parameter object for a given parameter type and name.
+ * @param {string} name - parameter identifier.
+ * @param {string} paramType - one of `PARAM_TYPES` values.
+ * @returns {object} default parameter descriptor.
+ */
+const createDefaultParamConfig = (name, paramType) => {
+    if (paramType === 'dropdown') {
+        return {
+            name: name,
+            type: 'dropdown',
+            defaultValue: '1',
+            options: [
+                {label: 'Option 1', value: '1'},
+                {label: 'Option 2', value: '0'}
+            ]
+        };
+    }
+    if (paramType === 'string') {
+        return {name: name, type: 'string', defaultValue: 'hello', options: []};
+    }
+    if (paramType === 'image') {
+        return {name: name, type: 'image', defaultValue: '', imageDataUri: '', size: 20, options: []};
+    }
+    if (paramType === 'boolean') {
+        return {name: name, type: 'boolean', defaultValue: 'true', options: []};
+    }
+    if (paramType === 'color') {
+        return {name: name, type: 'color', defaultValue: '#ff0000', options: []};
+    }
+    if (paramType === 'matrix') {
+        return {
+            name: name,
+            type: 'matrix',
+            matrixWidth: 5,
+            matrixHeight: 5,
+            defaultValue: '0'.repeat(25),
+            options: []
+        };
+    }
+    if (paramType === 'pin') {
+        return {
+            name: name,
+            type: 'pin',
+            pinKind: 'digital',
+            defaultValue: '',
+            options: []
+        };
+    }
+    return {name: name, type: 'number', defaultValue: '2', options: []};
+};
 
 const CATEGORY_COLORS = [
     '#00BFA5',
@@ -164,38 +307,25 @@ const syncParamsWithContent = (content, existingParams = []) => {
                 ]
             };
         }
+        if (lower.includes('color') || lower.includes('colour')) {
+            return createDefaultParamConfig(name, 'color');
+        }
+        if (lower.includes('matrix') || lower.includes('grid')) {
+            return createDefaultParamConfig(name, 'matrix');
+        }
+        if (lower === 'pin' || lower.endsWith('_pin') || lower.startsWith('pin_')) {
+            return createDefaultParamConfig(name, 'pin');
+        }
         if (lower.includes('text') || lower.includes('str') || lower.includes('msg')) {
-            return {
-                name: name,
-                type: 'string',
-                defaultValue: 'hello',
-                options: []
-            };
+            return createDefaultParamConfig(name, 'string');
         }
         if (lower.includes('icon') || lower.includes('img')) {
-            return {
-                name: name,
-                type: 'image',
-                defaultValue: '',
-                imageDataUri: '',
-                size: 20,
-                options: []
-            };
+            return createDefaultParamConfig(name, 'image');
         }
         if (lower.includes('bool') || lower.includes('flag')) {
-            return {
-                name: name,
-                type: 'boolean',
-                defaultValue: 'true',
-                options: []
-            };
+            return createDefaultParamConfig(name, 'boolean');
         }
-        return {
-            name: name,
-            type: 'number',
-            defaultValue: '2',
-            options: []
-        };
+        return createDefaultParamConfig(name, 'number');
     });
 };
 
@@ -1014,6 +1144,33 @@ const compileSpriteBuilderProject = (project, options = {}) => {
                         menu: menuName,
                         defaultValue: String(param.defaultValue || (opts[0] && opts[0].value) || '')
                     };
+                } else if (param.type === 'pin') {
+                    const menuName = `${opcode}_${param.name}`;
+                    const opts = resolvePinKindMeta(param.pinKind).fallback;
+                    menuDescriptors[menuName] = {
+                        acceptReporters: true,
+                        items: opts.map(opt => ({
+                            text: String(opt[0]),
+                            value: String(opt[1])
+                        }))
+                    };
+                    argumentsObj[argKey] = {
+                        type: 'STRING',
+                        menu: menuName,
+                        defaultValue: String(param.defaultValue || (opts[0] && opts[0][1]) || '0')
+                    };
+                } else if (param.type === 'color') {
+                    argumentsObj[argKey] = {
+                        type: 'COLOR',
+                        defaultValue: normalizeHexColor(param.defaultValue, '#ff0000')
+                    };
+                } else if (param.type === 'matrix') {
+                    const matW = normalizeMatrixDimension(param.matrixWidth, 5);
+                    const matH = normalizeMatrixDimension(param.matrixHeight, 5);
+                    argumentsObj[argKey] = {
+                        type: 'MATRIX',
+                        defaultValue: normalizeMatrixBits(param.defaultValue, matW, matH)
+                    };
                 } else if (param.type === 'boolean') {
                     argumentsObj[argKey] = {
                         type: 'BOOLEAN',
@@ -1080,6 +1237,33 @@ const compileSpriteBuilderProject = (project, options = {}) => {
                 let castExpr = `Cast.toString(rawArgs.${argKey})`;
                 if (param.type === 'number') {
                     castExpr = `Cast.toNumber(rawArgs.${argKey})`;
+                } else if (param.type === 'pin') {
+                    const menuName = `${opcode}_${param.name}`;
+                    const opts = resolvePinKindMeta(param.pinKind).fallback;
+                    menuDescriptors[menuName] = {
+                        acceptReporters: true,
+                        items: opts.map(opt => ({
+                            text: String(opt[0]),
+                            value: String(opt[1])
+                        }))
+                    };
+                    argumentsObj[argKey] = {
+                        type: 'STRING',
+                        menu: menuName,
+                        defaultValue: String(param.defaultValue || (opts[0] && opts[0][1]) || '0')
+                    };
+                } else if (param.type === 'color') {
+                    argumentsObj[argKey] = {
+                        type: 'COLOR',
+                        defaultValue: normalizeHexColor(param.defaultValue, '#ff0000')
+                    };
+                } else if (param.type === 'matrix') {
+                    const matW = normalizeMatrixDimension(param.matrixWidth, 5);
+                    const matH = normalizeMatrixDimension(param.matrixHeight, 5);
+                    argumentsObj[argKey] = {
+                        type: 'MATRIX',
+                        defaultValue: normalizeMatrixBits(param.defaultValue, matW, matH)
+                    };
                 } else if (param.type === 'boolean') {
                     castExpr = `Cast.toBoolean(rawArgs.${argKey})`;
                 }
@@ -1291,6 +1475,32 @@ const compileBuilderProject = (project, options = {}) => {
     ].filter(line => line !== null);
 
     const blocksLines = [`function registerBlocks (Blockly) {`];
+    const hasPinParams = categories.some(cat =>
+        (Array.isArray(cat.blocks) ? cat.blocks : []).some(blk =>
+            syncParamsWithContent(blk.content, blk.params || []).some(p => p.type === 'pin')
+        )
+    );
+    if (hasPinParams) {
+        blocksLines.push(
+            `    const _mkeGetPinOptions = function (types, fallback) {`,
+            `        try {`,
+            `            if (Blockly && Blockly.Device && typeof Blockly.Device.getPinOptions === 'function') {`,
+            `                for (var i = 0; i < types.length; i++) {`,
+            `                    try {`,
+            `                        var opts = Blockly.Device.getPinOptions(types[i]);`,
+            `                        if (Array.isArray(opts) && opts.length > 0) {`,
+            `                            return opts;`,
+            `                        }`,
+            `                    } catch (_err) {}`,
+            `                }`,
+            `            }`,
+            `        } catch (_e) {}`,
+            `        return fallback;`,
+            `    };`,
+            ``
+        );
+    }
+    const usedMatrixShadows = new Map();
     const generatorLines = [`function registerGenerators (Blockly) {`];
     const hasJsSections = (modes, blkShape) => Boolean(
         modes && (modes.declare === 'js' || modes.setup === 'js' || modes.loop === 'js' ||
@@ -1408,6 +1618,39 @@ const compileBuilderProject = (project, options = {}) => {
                         `                }`
                     ].join('\n');
                 }
+                if (param.type === 'pin') {
+                    const pinMeta = resolvePinKindMeta(param.pinKind);
+                    const opcodesJson = JSON.stringify(pinMeta.opcodes);
+                    const fallbackJson = JSON.stringify(pinMeta.fallback);
+                    return [
+                        `                {`,
+                        `                    type: 'field_dropdown',`,
+                        `                    name: '${escapeSingleQuote(param.name)}',`,
+                        `                    options: function () {`,
+                        `                        return _mkeGetPinOptions(${opcodesJson}, ${fallbackJson});`,
+                        `                    }`,
+                        `                }`
+                    ].join('\n');
+                }
+                if (param.type === 'matrix') {
+                    const matW = normalizeMatrixDimension(param.matrixWidth, 5);
+                    const matH = normalizeMatrixDimension(param.matrixHeight, 5);
+                    const shadowType = `${extensionId}_matrix_${matW}x${matH}`;
+                    if (!usedMatrixShadows.has(shadowType)) {
+                        usedMatrixShadows.set(shadowType, {
+                            shadowType: shadowType,
+                            width: matW,
+                            height: matH,
+                            zeros: '0'.repeat(matW * matH)
+                        });
+                    }
+                    return [
+                        `                {`,
+                        `                    type: 'input_value',`,
+                        `                    name: '${escapeSingleQuote(param.name)}'`,
+                        `                }`
+                    ].join('\n');
+                }
                 if (param.type === 'image') {
                     const imgSrc = escapeSingleQuote(param.imageDataUri || '');
                     const imgSize = Math.max(12, Math.min(48, Number(param.size) || 20));
@@ -1515,8 +1758,20 @@ const compileBuilderProject = (project, options = {}) => {
 
                 const paramExtractLines = codeParams.map(param => {
                     const varName = paramVarMap.get(param.name);
-                    if (param.type === 'dropdown') {
+                    if (param.type === 'dropdown' || param.type === 'pin') {
                         return `${pad}const ${varName} = this.getFieldValue('${escapeSingleQuote(param.name)}');`;
+                    }
+                    if (param.type === 'color') {
+                        const colorDef = escapeSingleQuote(normalizeHexColor(param.defaultValue, '#ff0000'));
+                        return `${pad}const ${varName} = ${targetNs}.valueToCode(` +
+                            `block, '${escapeSingleQuote(param.name)}', ${targetNs}.ORDER_ATOMIC) || '${colorDef}';`;
+                    }
+                    if (param.type === 'matrix') {
+                        const matW = normalizeMatrixDimension(param.matrixWidth, 5);
+                        const matH = normalizeMatrixDimension(param.matrixHeight, 5);
+                        const matDef = escapeSingleQuote(normalizeMatrixBits(param.defaultValue, matW, matH));
+                        return `${pad}const ${varName} = ${targetNs}.valueToCode(` +
+                            `block, '${escapeSingleQuote(param.name)}', ${targetNs}.ORDER_ATOMIC) || '${matDef}';`;
                     }
                     if (param.type === 'string') {
                         const def = escapeSingleQuote(param.defaultValue || '');
@@ -1772,31 +2027,56 @@ const compileBuilderProject = (project, options = {}) => {
             }
 
             // Build Toolbox XML for this block
-            const valueShadowXmls = params
-                .filter(p => p.type === 'number' || p.type === 'string')
-                .map(p => {
-                    if (p.type === 'string') {
-                        return [
-                            `        <value name="${escapeXmlAttr(p.name)}">`,
-                            `            <shadow type="text">`,
-                            `                <field name="TEXT">${escapeXmlAttr(p.defaultValue || '')}</field>`,
-                            `            </shadow>`,
-                            `        </value>`
-                        ].join('\n');
-                    }
-                    return [
+            const shadowAndFieldXmls = [];
+            params.forEach(p => {
+                if (p.type === 'string') {
+                    shadowAndFieldXmls.push([
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="text">`,
+                        `                <field name="TEXT">${escapeXmlAttr(p.defaultValue || '')}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n'));
+                } else if (p.type === 'number') {
+                    shadowAndFieldXmls.push([
                         `        <value name="${escapeXmlAttr(p.name)}">`,
                         `            <shadow type="math_number">`,
                         `                <field name="NUM">${escapeXmlAttr(p.defaultValue || '0')}</field>`,
                         `            </shadow>`,
                         `        </value>`
-                    ].join('\n');
-                });
+                    ].join('\n'));
+                } else if (p.type === 'color') {
+                    const hex = normalizeHexColor(p.defaultValue, '#ff0000').toLowerCase();
+                    shadowAndFieldXmls.push([
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="colour_picker">`,
+                        `                <field name="COLOUR">${escapeXmlAttr(hex)}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n'));
+                } else if (p.type === 'matrix') {
+                    const matW = normalizeMatrixDimension(p.matrixWidth, 5);
+                    const matH = normalizeMatrixDimension(p.matrixHeight, 5);
+                    const bits = normalizeMatrixBits(p.defaultValue, matW, matH);
+                    const shadowType = `${extensionId}_matrix_${matW}x${matH}`;
+                    shadowAndFieldXmls.push([
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="${escapeXmlAttr(shadowType)}">`,
+                        `                <field name="MATRIX">${escapeXmlAttr(bits)}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n'));
+                } else if (p.type === 'pin' && p.defaultValue && String(p.defaultValue).trim()) {
+                    shadowAndFieldXmls.push(
+                        `        <field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
+                    );
+                }
+            });
 
-            if (valueShadowXmls.length > 0) {
+            if (shadowAndFieldXmls.length > 0) {
                 toolboxBlockXmls.push(
                     `    <block type="${opcode}" id="${opcode}">`,
-                    ...valueShadowXmls,
+                    ...shadowAndFieldXmls,
                     `    </block>`
                 );
             } else {
@@ -1810,6 +2090,41 @@ const compileBuilderProject = (project, options = {}) => {
             ...toolboxBlockXmls,
             `</category>`
         ].join('\n'));
+    });
+
+    usedMatrixShadows.forEach(matSpec => {
+        blocksLines.push(
+            `    Blockly.Blocks['${matSpec.shadowType}'] = {`,
+            `        init: function () {`,
+            `            this.jsonInit({`,
+            `                message0: '%1',`,
+            `                args0: [{`,
+            `                    type: 'field_matrix',`,
+            `                    name: 'MATRIX',`,
+            `                    width: ${matSpec.width},`,
+            `                    height: ${matSpec.height}`,
+            `                }],`,
+            `                outputShape: Blockly.OUTPUT_SHAPE_ROUND,`,
+            `                output: 'String',`,
+            `                extensions: ['colours_pen']`,
+            `            });`,
+            `        }`,
+            `    };`,
+            ``
+        );
+        generatorLines.push(
+            `    Blockly.Arduino['${matSpec.shadowType}'] = function (block) {`,
+            `        const code = block.getFieldValue('MATRIX') || '${matSpec.zeros}';`,
+            `        return [code, Blockly.Arduino.ORDER_ATOMIC];`,
+            `    };`,
+            `    if (Blockly.Python) {`,
+            `        Blockly.Python['${matSpec.shadowType}'] = function (block) {`,
+            `            const code = block.getFieldValue('MATRIX') || '${matSpec.zeros}';`,
+            `            return [code, Blockly.Python.ORDER_ATOMIC];`,
+            `        };`,
+            `    }`,
+            ``
+        );
     });
 
     blocksLines.push(`    return Blockly;`, `}`, ``, `exports = registerBlocks;`, ``);
@@ -1896,6 +2211,17 @@ const formatStarterBlockTitle = (content, params = []) => {
             if (p.type === 'dropdown' && Array.isArray(p.options) && p.options.length > 0) {
                 return `[${p.options[0].label || p.options[0].value || name}]`;
             }
+            if (p.type === 'color') {
+                return `[${normalizeHexColor(p.defaultValue, '#ff0000')}]`;
+            }
+            if (p.type === 'matrix') {
+                const matW = normalizeMatrixDimension(p.matrixWidth, 5);
+                const matH = normalizeMatrixDimension(p.matrixHeight, 5);
+                return `[${matW}x${matH}]`;
+            }
+            if (p.type === 'pin') {
+                return p.defaultValue ? `[pin: ${p.defaultValue}]` : `[pin: ${p.pinKind || 'digital'}]`;
+            }
             if (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') {
                 return `[${name}: ${p.defaultValue}]`;
             }
@@ -1926,6 +2252,19 @@ const renderStarterBlockSnippet = (rawCode, params = []) => {
                 return (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') ?
                     String(p.defaultValue) :
                     ((p.options && p.options[0] && p.options[0].value) || '0');
+            }
+            if (p.type === 'color') {
+                return normalizeHexColor(p.defaultValue, '#ff0000');
+            }
+            if (p.type === 'matrix') {
+                const matW = normalizeMatrixDimension(p.matrixWidth, 5);
+                const matH = normalizeMatrixDimension(p.matrixHeight, 5);
+                return normalizeMatrixBits(p.defaultValue, matW, matH);
+            }
+            if (p.type === 'pin') {
+                return (p.defaultValue && String(p.defaultValue).trim()) ||
+                    ((resolvePinKindMeta(p.pinKind).fallback[0] || [])[1]) ||
+                    '2';
             }
             if (p.type === 'boolean') {
                 return p.defaultValue || 'true';
@@ -2114,15 +2453,20 @@ module.exports = {
     CATEGORY_COLORS,
     EXTENSION_TARGETS,
     PARAM_TYPES,
+    PIN_KIND_META,
     buildStarterTutorialFromExtension,
     compileBuilderProject,
     contentToBlocklyMessage,
     createDefaultBuilderProject,
+    createDefaultParamConfig,
     darkenHexColor,
     extractParamNamesFromContent,
     isPythonSupportDevices,
     normalizeHexColor,
+    normalizeMatrixBits,
+    normalizeMatrixDimension,
     resolveDeviceLanguageMode,
+    resolvePinKindMeta,
     resolveSafeDeviceBlockMessage,
     syncParamsWithContent,
     validateTranslatedBlockContent

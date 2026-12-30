@@ -18,11 +18,15 @@ import {
     CATEGORY_COLORS,
     EXTENSION_TARGETS,
     PARAM_TYPES,
+    PIN_KIND_META,
     buildStarterTutorialFromExtension,
     compileBuilderProject,
     createDefaultBuilderProject,
+    createDefaultParamConfig,
     isPythonSupportDevices,
     normalizeHexColor,
+    normalizeMatrixBits,
+    normalizeMatrixDimension,
     resolveDeviceLanguageMode,
     syncParamsWithContent,
     validateTranslatedBlockContent
@@ -116,6 +120,11 @@ class CustomExtensionModal extends React.Component {
             'handlePickParamImage',
             'handleClearParamImage',
             'handleParamSizeChange',
+            'handleMatrixPresetClick',
+            'handleMatrixDimChange',
+            'handleMatrixCellToggle',
+            'handleMatrixFillClear',
+            'handlePinKindChange',
             'handleAddDropdownOption',
             'handleToggleBatchDropdown',
             'handleBatchDropdownTextChange',
@@ -810,9 +819,15 @@ class CustomExtensionModal extends React.Component {
                 return;
             }
             const existingNames = new Set((blk.params || []).map(p => p.name));
-            const base = paramType === 'dropdown' ?
-                'option' :
-                (paramType === 'string' ? 'text' : (paramType === 'image' ? 'icon' : 'val'));
+            const baseMap = {
+                dropdown: 'option',
+                string: 'text',
+                image: 'icon',
+                color: 'color',
+                matrix: 'matrix',
+                pin: 'pin'
+            };
+            const base = baseMap[paramType] || 'val';
             let idx = 1;
             let candidate = base;
             while (existingNames.has(candidate)) {
@@ -830,19 +845,7 @@ class CustomExtensionModal extends React.Component {
                 blk.content = rawContent ? `${rawContent} ${token}` : token;
             }
 
-            const newParam = {
-                name: candidate,
-                type: paramType,
-                defaultValue: paramType === 'string' ?
-                    'hello' :
-                    (paramType === 'boolean' ? 'true' : (paramType === 'image' ? '' : '1')),
-                imageDataUri: '',
-                size: 20,
-                options: paramType === 'dropdown' ? [
-                    {label: 'Option 1', value: '1'},
-                    {label: 'Option 2', value: '0'}
-                ] : []
-            };
+            const newParam = createDefaultParamConfig(candidate, paramType);
             blk.params = (blk.params || []).concat([newParam]);
             blk.params = syncParamsWithContent(blk.content, blk.params);
         }, {
@@ -882,10 +885,11 @@ class CustomExtensionModal extends React.Component {
             const oldToken = new RegExp(`\\{${param.name}\\}`, 'g');
             const newToken = `{${cleaned}}`;
             blk.content = String(blk.content || '').replace(oldToken, newToken);
-            blk.declare = String(blk.declare || '').replace(oldToken, newToken);
-            blk.setup = String(blk.setup || '').replace(oldToken, newToken);
-            blk.code = String(blk.code || '').replace(oldToken, newToken);
-            blk.loop = String(blk.loop || '').replace(oldToken, newToken);
+            ['declare', 'setup', 'code', 'loop', 'pyDeclare', 'pySetup', 'pyCode', 'pyLoop'].forEach(field => {
+                if (typeof blk[field] === 'string') {
+                    blk[field] = blk[field].replace(oldToken, newToken);
+                }
+            });
             param.name = cleaned;
         });
     }
@@ -899,18 +903,30 @@ class CustomExtensionModal extends React.Component {
             if (!param) {
                 return;
             }
+            const defaults = createDefaultParamConfig(param.name, nextType);
             param.type = nextType;
             if (nextType === 'dropdown' && (!Array.isArray(param.options) || param.options.length === 0)) {
-                param.options = [
-                    {label: 'Option 1', value: '1'},
-                    {label: 'Option 2', value: '0'}
-                ];
-                param.defaultValue = '1';
-            }
-            if (nextType === 'image') {
+                param.options = defaults.options;
+                param.defaultValue = defaults.defaultValue;
+            } else if (nextType === 'image') {
                 param.imageDataUri = param.imageDataUri || '';
                 param.size = Number(param.size) || 20;
                 param.defaultValue = '';
+            } else if (nextType === 'color') {
+                param.defaultValue = normalizeHexColor(param.defaultValue, defaults.defaultValue);
+            } else if (nextType === 'matrix') {
+                param.matrixWidth = normalizeMatrixDimension(param.matrixWidth, defaults.matrixWidth);
+                param.matrixHeight = normalizeMatrixDimension(param.matrixHeight, defaults.matrixHeight);
+                param.defaultValue = normalizeMatrixBits(
+                    param.defaultValue,
+                    param.matrixWidth,
+                    param.matrixHeight
+                );
+            } else if (nextType === 'pin') {
+                param.pinKind = param.pinKind && PIN_KIND_META[param.pinKind] ? param.pinKind : 'digital';
+                param.defaultValue = '';
+            } else if (!param.defaultValue) {
+                param.defaultValue = defaults.defaultValue;
             }
         });
     }
@@ -971,6 +987,92 @@ class CustomExtensionModal extends React.Component {
             const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
             if (param) {
                 param.size = nextSize;
+            }
+        });
+    }
+
+    handleMatrixPresetClick (e) {
+        const raw = e.currentTarget.getAttribute('data-matrix-preset') || '5x5';
+        const parts = raw.split('x');
+        const nextW = normalizeMatrixDimension(parts[0], 5);
+        const nextH = normalizeMatrixDimension(parts[1], 5);
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.matrixWidth = nextW;
+                param.matrixHeight = nextH;
+                param.defaultValue = normalizeMatrixBits(param.defaultValue, nextW, nextH);
+            }
+        });
+    }
+
+    handleMatrixDimChange (e) {
+        const axis = e.currentTarget.getAttribute('data-matrix-axis');
+        const nextVal = normalizeMatrixDimension(e.target.value, 5);
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                if (axis === 'width') {
+                    param.matrixWidth = nextVal;
+                } else {
+                    param.matrixHeight = nextVal;
+                }
+                const w = normalizeMatrixDimension(param.matrixWidth, 5);
+                const h = normalizeMatrixDimension(param.matrixHeight, 5);
+                param.defaultValue = normalizeMatrixBits(param.defaultValue, w, h);
+            }
+        });
+    }
+
+    handleMatrixCellToggle (e) {
+        const cellIdx = Number(e.currentTarget.getAttribute('data-cell-index'));
+        if (!Number.isInteger(cellIdx) || cellIdx < 0) {
+            return;
+        }
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (!param) {
+                return;
+            }
+            const w = normalizeMatrixDimension(param.matrixWidth, 5);
+            const h = normalizeMatrixDimension(param.matrixHeight, 5);
+            const chars = normalizeMatrixBits(param.defaultValue, w, h).split('');
+            if (cellIdx < chars.length) {
+                chars[cellIdx] = chars[cellIdx] === '1' ? '0' : '1';
+                param.defaultValue = chars.join('');
+            }
+        });
+    }
+
+    handleMatrixFillClear (e) {
+        const fillBit = e.currentTarget.getAttribute('data-fill-bit') === '1' ? '1' : '0';
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (!param) {
+                return;
+            }
+            const w = normalizeMatrixDimension(param.matrixWidth, 5);
+            const h = normalizeMatrixDimension(param.matrixHeight, 5);
+            param.defaultValue = fillBit.repeat(w * h);
+        });
+    }
+
+    handlePinKindChange (e) {
+        const nextKind = e.target.value;
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.pinKind = PIN_KIND_META[nextKind] ? nextKind : 'digital';
             }
         });
     }
@@ -2572,6 +2674,30 @@ class CustomExtensionModal extends React.Component {
                                             </button>
                                             <button
                                                 className={styles.chipBtn}
+                                                data-param-type="color"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Color
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="matrix"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Matrix
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="pin"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Pin
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
                                                 data-param-type="image"
                                                 type="button"
                                                 onClick={this.handleInsertParamToken}
@@ -2807,6 +2933,159 @@ class CustomExtensionModal extends React.Component {
                                                     {' '}Content để hiển thị icon bên trái khối.
                                                 </span>
                                             </div>
+                                        ) : (activeParam.type === 'color' ? (
+                                            <div className={styles.field}>
+                                                <label className={styles.label}>Default color (#RRGGBB)</label>
+                                                <div className={styles.colorPickerRow}>
+                                                    <input
+                                                        className={styles.colorInputSwatch}
+                                                        type="color"
+                                                        value={normalizeHexColor(activeParam.defaultValue, '#ff0000')}
+                                                        onChange={this.handleParamDefaultChange}
+                                                    />
+                                                    <input
+                                                        className={styles.input}
+                                                        placeholder="#ff0000"
+                                                        type="text"
+                                                        value={activeParam.defaultValue || '#ff0000'}
+                                                        onChange={this.handleParamDefaultChange}
+                                                    />
+                                                </div>
+                                                <span className={styles.hint}>
+                                                    Code nhận chuỗi màu dạng <code>#ff0000</code>. Ở JS mode có thể
+                                                    {' '}đổi sang hex 24-bit bằng{' '}
+                                                    <code>{`args.${activeParam.name}.replace('#', '0x')`}</code>.
+                                                </span>
+                                            </div>
+                                        ) : (activeParam.type === 'matrix' ? (() => {
+                                            const matW = normalizeMatrixDimension(activeParam.matrixWidth, 5);
+                                            const matH = normalizeMatrixDimension(activeParam.matrixHeight, 5);
+                                            const bits = normalizeMatrixBits(activeParam.defaultValue, matW, matH);
+                                            return (
+                                                <div className={styles.field}>
+                                                    <div className={styles.labelRow}>
+                                                        <label className={styles.label}>
+                                                            {`LED Matrix (${matW} × ${matH})`}
+                                                        </label>
+                                                        <div className={styles.chipBar}>
+                                                            {['5x5', '8x8', '8x16', '16x8'].map(preset => (
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-matrix-preset={preset}
+                                                                    key={preset}
+                                                                    type="button"
+                                                                    onClick={this.handleMatrixPresetClick}
+                                                                >
+                                                                    {preset}
+                                                                </button>
+                                                            ))}
+                                                            <button
+                                                                className={`${styles.button} ${styles.buttonSmall}`}
+                                                                data-fill-bit="1"
+                                                                type="button"
+                                                                onClick={this.handleMatrixFillClear}
+                                                            >
+                                                                Fill
+                                                            </button>
+                                                            <button
+                                                                className={`${styles.button} ${styles.buttonSmall}`}
+                                                                data-fill-bit="0"
+                                                                type="button"
+                                                                onClick={this.handleMatrixFillClear}
+                                                            >
+                                                                Clear
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <div className={styles.formGrid}>
+                                                        <div className={styles.field}>
+                                                            <label className={styles.label}>Columns (Width)</label>
+                                                            <input
+                                                                className={styles.input}
+                                                                data-matrix-axis="width"
+                                                                max="16"
+                                                                min="1"
+                                                                type="number"
+                                                                value={matW}
+                                                                onChange={this.handleMatrixDimChange}
+                                                            />
+                                                        </div>
+                                                        <div className={styles.field}>
+                                                            <label className={styles.label}>Rows (Height)</label>
+                                                            <input
+                                                                className={styles.input}
+                                                                data-matrix-axis="height"
+                                                                max="16"
+                                                                min="1"
+                                                                type="number"
+                                                                value={matH}
+                                                                onChange={this.handleMatrixDimChange}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                    <div
+                                                        className={styles.matrixEditorGrid}
+                                                        style={{
+                                                            gridTemplateColumns: `repeat(${matW}, 18px)`
+                                                        }}
+                                                    >
+                                                        {bits.split('').map((bit, cellIdx) => (
+                                                            <button
+                                                                className={bit === '1' ?
+                                                                    `${styles.matrixCell} ${styles.matrixCellOn}` :
+                                                                    styles.matrixCell}
+                                                                data-cell-index={cellIdx}
+                                                                key={`mcell-${cellIdx}`}
+                                                                title={`Cell ${cellIdx}`}
+                                                                type="button"
+                                                                onClick={this.handleMatrixCellToggle}
+                                                            />
+                                                        ))}
+                                                    </div>
+                                                    <span className={styles.hint}>
+                                                        {`Bits (${bits.length}): `}
+                                                        <code>{bits}</code>
+                                                    </span>
+                                                </div>
+                                            );
+                                        })() : (activeParam.type === 'pin' ? (
+                                            <div className={styles.field}>
+                                                <div className={styles.formGrid}>
+                                                    <div className={styles.field}>
+                                                        <label className={styles.label}>Pin Signal Type</label>
+                                                        <select
+                                                            className={styles.select}
+                                                            value={activeParam.pinKind || 'digital'}
+                                                            onChange={this.handlePinKindChange}
+                                                        >
+                                                            {Object.keys(PIN_KIND_META).map(kind => (
+                                                                <option
+                                                                    key={kind}
+                                                                    value={kind}
+                                                                >
+                                                                    {PIN_KIND_META[kind].label}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+                                                    <div className={styles.field}>
+                                                        <label className={styles.label}>
+                                                            Default pin (optional)
+                                                        </label>
+                                                        <input
+                                                            className={styles.input}
+                                                            placeholder="Auto (board first pin)"
+                                                            type="text"
+                                                            value={activeParam.defaultValue || ''}
+                                                            onChange={this.handleParamDefaultChange}
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <span className={styles.hint}>
+                                                    Tự động lấy danh sách chân theo đúng board đang chọn
+                                                    {' '}(Uno, ESP32-S3, MicroPython, micro:bit).
+                                                </span>
+                                            </div>
                                         ) : (
                                             <div className={styles.field}>
                                                 <label className={styles.label}>Default value</label>
@@ -2817,7 +3096,7 @@ class CustomExtensionModal extends React.Component {
                                                     onChange={this.handleParamDefaultChange}
                                                 />
                                             </div>
-                                        ))}
+                                        )))))}
                                     </div>
                                 </div>
                             ) : null}

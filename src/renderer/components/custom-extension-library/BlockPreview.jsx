@@ -3,7 +3,9 @@ import React from 'react';
 
 import {
     darkenHexColor,
-    normalizeHexColor
+    normalizeHexColor,
+    normalizeMatrixBits,
+    normalizeMatrixDimension
 } from '../../../common/extensionBuilder';
 import styles from './CustomExtensionModal.css';
 
@@ -263,17 +265,68 @@ class BlockPreview extends React.Component {
                                     );
                                 }
                                 const p = tok.param;
-                                if (p.type === 'dropdown') {
+                                if (p.type === 'dropdown' || p.type === 'pin') {
                                     const firstOpt = (p.options && p.options[0]) ?
                                         p.options[0].label :
                                         p.defaultValue;
+                                    const fallbackLabel = p.type === 'pin' ?
+                                        (p.pinKind === 'analog' ? 'A0' : '2') :
+                                        p.name;
                                     return (
                                         <span
                                             className={styles.previewDropdown}
                                             key={`prm-${idx}`}
                                             style={{backgroundColor: borderColor}}
                                         >
-                                            {firstOpt || p.name} ▾
+                                            {firstOpt || fallbackLabel} ▾
+                                        </span>
+                                    );
+                                }
+                                if (p.type === 'color') {
+                                    const swatchHex = normalizeHexColor(p.defaultValue, '#ff0000');
+                                    return (
+                                        <span
+                                            className={styles.previewColorPill}
+                                            key={`prm-${idx}`}
+                                            style={{backgroundColor: swatchHex}}
+                                        />
+                                    );
+                                }
+                                if (p.type === 'matrix') {
+                                    const matW = normalizeMatrixDimension(p.matrixWidth, 5);
+                                    const matH = normalizeMatrixDimension(p.matrixHeight, 5);
+                                    const bits = normalizeMatrixBits(p.defaultValue, matW, matH);
+                                    const cellPx = Math.max(2, Math.min(4, Math.floor(20 / Math.max(matW, matH))));
+                                    const svgW = (matW * (cellPx + 1)) + 1;
+                                    const svgH = (matH * (cellPx + 1)) + 1;
+                                    return (
+                                        <span
+                                            className={styles.previewMatrixSlot}
+                                            key={`prm-${idx}`}
+                                            style={{backgroundColor: borderColor}}
+                                        >
+                                            <svg
+                                                height={svgH}
+                                                viewBox={`0 0 ${svgW} ${svgH}`}
+                                                width={svgW}
+                                            >
+                                                {bits.split('').map((bit, cellIdx) => {
+                                                    const row = Math.floor(cellIdx / matW);
+                                                    const col = cellIdx % matW;
+                                                    return (
+                                                        <rect
+                                                            fill={bit === '1' ? '#ffffff' : 'rgba(255,255,255,0.28)'}
+                                                            height={cellPx}
+                                                            key={`m-${cellIdx}`}
+                                                            rx="0.5"
+                                                            width={cellPx}
+                                                            x={1 + (col * (cellPx + 1))}
+                                                            y={1 + (row * (cellPx + 1))}
+                                                        />
+                                                    );
+                                                })}
+                                            </svg>
+                                            <span>▾</span>
                                         </span>
                                     );
                                 }
@@ -347,7 +400,10 @@ BlockPreview.propTypes = {
         params: PropTypes.arrayOf(PropTypes.shape({
             defaultValue: PropTypes.string,
             imageDataUri: PropTypes.string,
+            matrixHeight: PropTypes.number,
+            matrixWidth: PropTypes.number,
             name: PropTypes.string,
+            pinKind: PropTypes.string,
             size: PropTypes.number,
             type: PropTypes.string
         })),

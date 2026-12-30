@@ -734,17 +734,184 @@ const shortHash = text => {
     return (hash >>> 0).toString(36);
 };
 
+const PARAM_FORMAT_MODIFIERS = {
+    matrix: [
+        {key: 'bytes', label: 'bytes', desc: 'Row bytes MSB-left (e.g. 0x3C, 0x42, ...)'},
+        {key: 'bytes_lsb', label: 'bytes_lsb', desc: 'Row bytes LSB-left / bit-reversed (e.g. 0x3C, ...)'},
+        {key: 'cols', label: 'cols', desc: 'Column bytes top-to-bottom (e.g. 0x18, ...)'},
+        {key: 'microbit', label: 'microbit', desc: 'micro:bit Image string (e.g. "09090:...")'}
+    ],
+    color: [
+        {key: 'r', label: 'r', desc: 'Red channel (0..255)'},
+        {key: 'g', label: 'g', desc: 'Green channel (0..255)'},
+        {key: 'b', label: 'b', desc: 'Blue channel (0..255)'},
+        {key: 'rgb', label: 'rgb', desc: 'R, G, B tuple (e.g. 255, 51, 170)'},
+        {key: 'hex', label: 'hex', desc: '24-bit hex literal (e.g. 0xFF33AA)'},
+        {key: 'rgb565', label: 'rgb565', desc: '16-bit RGB565 hex for TFT LCD (e.g. 0xF995)'}
+    ]
+};
+
+const VALID_MATRIX_MODIFIERS = new Set(PARAM_FORMAT_MODIFIERS.matrix.map(m => m.key));
+const VALID_COLOR_MODIFIERS = new Set(PARAM_FORMAT_MODIFIERS.color.map(m => m.key));
+
 /**
- * Convert a C++ template with `{paramName}` placeholders into a JS template literal expression.
- * @param {string} templateText - C++ code template.
+ * Return available template format modifiers for a given parameter type.
+ * @param {string} paramType - parameter type (`matrix`, `color`, ...).
+ * @returns {Array.<{key: string, label: string, desc: string}>} list of supported modifiers.
+ */
+const getParamFormatModifiers = paramType => PARAM_FORMAT_MODIFIERS[paramType] || [];
+
+/**
+ * Check whether a template string uses any `{PARAM:modifier}` quick-format token.
+ * @param {string} text - template code string.
+ * @returns {boolean} true if any modifier token is present.
+ */
+const hasFormatModifierTokens = text => /\{[a-zA-Z_][a-zA-Z0-9_]*:[a-zA-Z0-9_]+\}/.test(String(text || ''));
+
+const toHexPadded = (num, digits) => {
+    const hex = Number(num || 0)
+        .toString(16)
+        .toUpperCase();
+    return `0x${hex.padStart(digits, '0')}`;
+};
+
+/**
+ * Format a Matrix bitstring (`0`/`1`) into byte lists or micro:bit Image string.
+ * @param {string} rawBits - raw bitstring.
+ * @param {string} modifier - `bytes`, `bytes_lsb`, `cols`, or `microbit`.
+ * @param {number|string} [width] - grid columns.
+ * @param {number|string} [height] - grid rows.
+ * @returns {string} formatted C++/Python expression snippet.
+ */
+const formatMatrixParamValue = (rawBits, modifier, width = 5, height = 5) => {
+    const w = normalizeMatrixDimension(width, 5);
+    const h = normalizeMatrixDimension(height, 5);
+    const bits = normalizeMatrixBits(rawBits, w, h);
+    const mod = String(modifier || '').toLowerCase();
+
+    if (mod === 'microbit') {
+        const rows = [];
+        for (let r = 0; r < h; r++) {
+            rows.push(bits.slice(r * w, (r + 1) * w).replace(/1/g, '9'));
+        }
+        return JSON.stringify(rows.join(':'));
+    }
+
+    if (mod === 'bytes') {
+        const out = [];
+        for (let r = 0; r < h; r++) {
+            const rowStr = bits.slice(r * w, (r + 1) * w);
+            if (w <= 8) {
+                const v = parseInt(rowStr, 2) || 0;
+                out.push(toHexPadded(v, 2));
+            } else {
+                for (let c = 0; c < w; c += 8) {
+                    const chunk = rowStr.slice(c, c + 8).padEnd(8, '0');
+                    const v = parseInt(chunk, 2) || 0;
+                    out.push(toHexPadded(v, 2));
+                }
+            }
+        }
+        return out.join(', ');
+    }
+
+    if (mod === 'bytes_lsb') {
+        const out = [];
+        for (let r = 0; r < h; r++) {
+            const rowStr = bits.slice(r * w, (r + 1) * w);
+            for (let c = 0; c < w; c += 8) {
+                let v = 0;
+                const lim = Math.min(8, w - c);
+                for (let b = 0; b < lim; b++) {
+                    if (rowStr[c + b] === '1') {
+                        v |= (1 << b); // eslint-disable-line no-bitwise
+                    }
+                }
+                out.push(toHexPadded(v, 2));
+            }
+        }
+        return out.join(', ');
+    }
+
+    if (mod === 'cols') {
+        const out = [];
+        for (let c = 0; c < w; c++) {
+            let colStr = '';
+            for (let r = 0; r < h; r++) {
+                colStr += bits[(r * w) + c] || '0';
+            }
+            if (h <= 8) {
+                const v = parseInt(colStr, 2) || 0;
+                out.push(toHexPadded(v, 2));
+            } else {
+                for (let r = 0; r < h; r += 8) {
+                    const chunk = colStr.slice(r, r + 8).padEnd(8, '0');
+                    const v = parseInt(chunk, 2) || 0;
+                    out.push(toHexPadded(v, 2));
+                }
+            }
+        }
+        return out.join(', ');
+    }
+
+    return bits;
+};
+
+/**
+ * Format a `#RRGGBB` color string into channel numbers, RGB tuple, 24-bit hex, or RGB565.
+ * @param {string} rawColor - raw color string (`#ff33aa`, `"#ff33aa"`, etc.).
+ * @param {string} modifier - `r`, `g`, `b`, `rgb`, `hex`, or `rgb565`.
+ * @returns {string} formatted C++/Python expression snippet.
+ */
+const formatColorParamValue = (rawColor, modifier) => {
+    let hex = String(rawColor || '').replace(/[^0-9a-fA-F]/g, '');
+    if (hex.length === 3) {
+        hex = hex.split('')
+            .map(ch => ch + ch)
+            .join('');
+    }
+    const hex6 = `${hex}000000`.slice(0, 6).toUpperCase();
+    const r = parseInt(hex6.slice(0, 2), 16) || 0;
+    const g = parseInt(hex6.slice(2, 4), 16) || 0;
+    const b = parseInt(hex6.slice(4, 6), 16) || 0;
+    const mod = String(modifier || '').toLowerCase();
+
+    if (mod === 'r') {
+        return String(r);
+    }
+    if (mod === 'g') {
+        return String(g);
+    }
+    if (mod === 'b') {
+        return String(b);
+    }
+    if (mod === 'rgb') {
+        return `${r}, ${g}, ${b}`;
+    }
+    if (mod === 'hex') {
+        return `0x${hex6}`;
+    }
+    if (mod === 'rgb565') {
+        const val = (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)) >>> 0; // eslint-disable-line no-bitwise
+        return toHexPadded(val, 4);
+    }
+    return `#${hex6.toLowerCase()}`;
+};
+
+/**
+ * Convert a C++/Python template with `{paramName}` or `{paramName:modifier}` placeholders
+ * into a JS template literal expression.
+ * @param {string} templateText - C++/Python code template.
  * @param {Map.<string, string>} paramVarMap - mapping from paramName to JS variable name.
+ * @param {Map.<string, object>} [paramMetaMap] - optional mapping from paramName to parameter descriptor.
+ * @param {{matrix: boolean, color: boolean}} [usedHelpers] - mutable flags tracking needed runtime helpers.
  * @returns {string} JS backtick template literal expression.
  */
-const compileCppTemplateToJsExpr = (templateText, paramVarMap) => {
+const compileCppTemplateToJsExpr = (templateText, paramVarMap, paramMetaMap = null, usedHelpers = null) => {
     const raw = String(templateText || '');
     let out = '';
     let lastIndex = 0;
-    const regex = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
+    const regex = /\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([a-zA-Z0-9_]+))?\}/g;
     let match = regex.exec(raw);
 
     const escapeSegment = seg => seg
@@ -755,8 +922,27 @@ const compileCppTemplateToJsExpr = (templateText, paramVarMap) => {
     while (match) {
         out += escapeSegment(raw.slice(lastIndex, match.index));
         const paramName = match[1];
+        const modifier = match[2] ? match[2].toLowerCase() : '';
         if (paramVarMap.has(paramName)) {
-            out += `\${${paramVarMap.get(paramName)}}`;
+            const varExpr = paramVarMap.get(paramName);
+            const pMeta = paramMetaMap ? paramMetaMap.get(paramName) : null;
+            if (!modifier) {
+                out += `\${${varExpr}}`;
+            } else if (pMeta && pMeta.type === 'matrix' && VALID_MATRIX_MODIFIERS.has(modifier)) {
+                if (usedHelpers) {
+                    usedHelpers.matrix = true;
+                }
+                const matW = normalizeMatrixDimension(pMeta.matrixWidth, 5);
+                const matH = normalizeMatrixDimension(pMeta.matrixHeight, 5);
+                out += `\${__mkeFmtMatrix(${varExpr}, '${modifier}', ${matW}, ${matH})}`;
+            } else if (pMeta && pMeta.type === 'color' && VALID_COLOR_MODIFIERS.has(modifier)) {
+                if (usedHelpers) {
+                    usedHelpers.color = true;
+                }
+                out += `\${__mkeFmtColor(${varExpr}, '${modifier}')}`;
+            } else {
+                out += match[0];
+            }
         } else {
             out += match[0];
         }
@@ -1501,7 +1687,9 @@ const compileBuilderProject = (project, options = {}) => {
         );
     }
     const usedMatrixShadows = new Map();
-    const generatorLines = [`function registerGenerators (Blockly) {`];
+    const usedFormatHelpers = {matrix: false, color: false};
+    const generatorHeaderLines = [`function registerGenerators (Blockly) {`];
+    const generatorLines = [];
     const hasJsSections = (modes, blkShape) => Boolean(
         modes && (modes.declare === 'js' || modes.setup === 'js' || modes.loop === 'js' ||
             (blkShape === 'hat' && modes.code === 'js'))
@@ -1512,7 +1700,7 @@ const compileBuilderProject = (project, options = {}) => {
         )
     );
     if (needsJsHashHelper) {
-        generatorLines.push(
+        generatorHeaderLines.push(
             `    const __mkeHash = str => {`,
             `        let h = 2166136261;`,
             `        const s = String(str || '');`,
@@ -1710,9 +1898,11 @@ const compileBuilderProject = (project, options = {}) => {
 
             // Build Blockly.Arduino[opcode] and/or Blockly.Python[opcode]
             const paramVarMap = new Map();
+            const paramMetaMap = new Map();
             const codeParams = params.filter(p => p.type !== 'image');
             codeParams.forEach(p => {
                 paramVarMap.set(p.name, `arg_${sanitizeIdentifier(p.name, 'val')}`);
+                paramMetaMap.set(p.name, p);
             });
 
             const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
@@ -1727,7 +1917,7 @@ const compileBuilderProject = (project, options = {}) => {
 
             const buildDynamicKeySuffix = templateStr => {
                 const used = Array.from(paramVarMap.keys()).filter(pName =>
-                    new RegExp(`\\{${pName}\\}`).test(templateStr || '')
+                    new RegExp(`\\{${pName}(?::[a-zA-Z0-9_]+)?\\}`).test(templateStr || '')
                 );
                 if (used.length === 0) {
                     return `''`;
@@ -1821,7 +2011,12 @@ const compileBuilderProject = (project, options = {}) => {
                             `${pad}}`
                         ];
                     }
-                    const compiledTemplateExpr = compileCppTemplateToJsExpr(trimmed, extraVarMap);
+                    const compiledTemplateExpr = compileCppTemplateToJsExpr(
+                        trimmed,
+                        extraVarMap,
+                        paramMetaMap,
+                        usedFormatHelpers
+                    );
                     const finalExpr = (isPythonTarget && targetMapProp === 'loops_') ?
                         `String(${compiledTemplateExpr}).replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
                         compiledTemplateExpr;
@@ -1880,7 +2075,10 @@ const compileBuilderProject = (project, options = {}) => {
                                 `${pad}}`
                             ];
                         } else {
-                            const codeWithoutTokens = codeRaw.replace(/\{[a-zA-Z_][a-zA-Z0-9_]*\}/g, '');
+                            const codeWithoutTokens = codeRaw.replace(
+                                /\{[a-zA-Z_][a-zA-Z0-9_]*(?::[a-zA-Z0-9_]+)?\}/g,
+                                ''
+                            );
                             const hasStatements = isPythonTarget ?
                                 /^(?:if\b|while\b|for\b|def\b)/.test(codeWithoutTokens.trim()) ||
                                     codeWithoutTokens.includes(':') :
@@ -1889,7 +2087,12 @@ const compileBuilderProject = (project, options = {}) => {
                             const dynamicKey = buildDynamicKeySuffix(codeRaw || loopTrimmed);
                             const loopKeyExpr = `'${extensionId}_evt_' + fnName + ${dynamicKey}`;
                             if (hasCallbackToken || hasStatements) {
-                                const compiledExpr = compileCppTemplateToJsExpr(codeRaw, hatVarMap);
+                                const compiledExpr = compileCppTemplateToJsExpr(
+                                    codeRaw,
+                                    hatVarMap,
+                                    paramMetaMap,
+                                    usedFormatHelpers
+                                );
                                 hatPollLines = [
                                     `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${isPythonTarget ?
                                         `String(${compiledExpr}).replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
@@ -1899,11 +2102,15 @@ const compileBuilderProject = (project, options = {}) => {
                                 const wrappedExpr = isPythonTarget ?
                                     compileCppTemplateToJsExpr(
                                         `if ${codeRaw}:\n{callback}()`,
-                                        hatVarMap
+                                        hatVarMap,
+                                        paramMetaMap,
+                                        usedFormatHelpers
                                     ) :
                                     compileCppTemplateToJsExpr(
                                         `if (${codeRaw}) { {callback}(); }`,
-                                        hatVarMap
+                                        hatVarMap,
+                                        paramMetaMap,
+                                        usedFormatHelpers
                                     );
                                 hatPollLines = [
                                     `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${isPythonTarget ?
@@ -1959,12 +2166,19 @@ const compileBuilderProject = (project, options = {}) => {
                             ];
                         }
                     } else if (isReporter) {
-                        const expr = codeRaw ? compileCppTemplateToJsExpr(codeRaw, paramVarMap) : `'0'`;
+                        const expr = codeRaw ?
+                            compileCppTemplateToJsExpr(codeRaw, paramVarMap, paramMetaMap, usedFormatHelpers) :
+                            `'0'`;
                         returnLines = [`${pad}return [${expr}, ${targetNs}.ORDER_ATOMIC];`];
                     } else {
                         returnLines = [
                             codeRaw ?
-                                `${pad}return ${compileCppTemplateToJsExpr(`${codeRaw}\n`, paramVarMap)};` :
+                                `${pad}return ${compileCppTemplateToJsExpr(
+                                    `${codeRaw}\n`,
+                                    paramVarMap,
+                                    paramMetaMap,
+                                    usedFormatHelpers
+                                )};` :
                                 `${pad}return '';`
                         ];
                     }
@@ -2127,8 +2341,103 @@ const compileBuilderProject = (project, options = {}) => {
         );
     });
 
+    if (usedFormatHelpers.matrix) {
+        generatorHeaderLines.push(
+            `    const __mkeFmtMatrix = (rawBits, mod, w, h) => {`,
+            `        const total = w * h;`,
+            `        const clean = String(rawBits || '').replace(/[^01]/g, '');`,
+            `        const bits = clean.length >= total ?`,
+            `            clean.slice(0, total) :`,
+            `            clean + '0'.repeat(total - clean.length);`,
+            `        if (mod === 'microbit') {`,
+            `            const rows = [];`,
+            `            for (let r = 0; r < h; r++) {`,
+            `                rows.push(bits.slice(r * w, (r + 1) * w).replace(/1/g, '9'));`,
+            `            }`,
+            `            return JSON.stringify(rows.join(':'));`,
+            `        }`,
+            `        const out = [];`,
+            `        if (mod === 'bytes') {`,
+            `            for (let r = 0; r < h; r++) {`,
+            `                const rowStr = bits.slice(r * w, (r + 1) * w);`,
+            `                if (w <= 8) {`,
+            `                    const v = parseInt(rowStr, 2) || 0;`,
+            `                    out.push('0x' + v.toString(16).toUpperCase().padStart(2, '0'));`,
+            `                } else {`,
+            `                    for (let c = 0; c < w; c += 8) {`,
+            `                        const chunk = rowStr.slice(c, c + 8).padEnd(8, '0');`,
+            `                        const v = parseInt(chunk, 2) || 0;`,
+            `                        out.push('0x' + v.toString(16).toUpperCase().padStart(2, '0'));`,
+            `                    }`,
+            `                }`,
+            `            }`,
+            `            return out.join(', ');`,
+            `        }`,
+            `        if (mod === 'bytes_lsb') {`,
+            `            for (let r = 0; r < h; r++) {`,
+            `                const rowStr = bits.slice(r * w, (r + 1) * w);`,
+            `                for (let c = 0; c < w; c += 8) {`,
+            `                    let v = 0;`,
+            `                    const lim = Math.min(8, w - c);`,
+            `                    for (let b = 0; b < lim; b++) {`,
+            `                        if (rowStr[c + b] === '1') v |= (1 << b);`,
+            `                    }`,
+            `                    out.push('0x' + v.toString(16).toUpperCase().padStart(2, '0'));`,
+            `                }`,
+            `            }`,
+            `            return out.join(', ');`,
+            `        }`,
+            `        if (mod === 'cols') {`,
+            `            for (let c = 0; c < w; c++) {`,
+            `                let colStr = '';`,
+            `                for (let r = 0; r < h; r++) colStr += bits[r * w + c] || '0';`,
+            `                if (h <= 8) {`,
+            `                    const v = parseInt(colStr, 2) || 0;`,
+            `                    out.push('0x' + v.toString(16).toUpperCase().padStart(2, '0'));`,
+            `                } else {`,
+            `                    for (let r = 0; r < h; r += 8) {`,
+            `                        const chunk = colStr.slice(r, r + 8).padEnd(8, '0');`,
+            `                        const v = parseInt(chunk, 2) || 0;`,
+            `                        out.push('0x' + v.toString(16).toUpperCase().padStart(2, '0'));`,
+            `                    }`,
+            `                }`,
+            `            }`,
+            `            return out.join(', ');`,
+            `        }`,
+            `        return bits;`,
+            `    };`,
+            ``
+        );
+    }
+    if (usedFormatHelpers.color) {
+        generatorHeaderLines.push(
+            `    const __mkeFmtColor = (rawColor, mod) => {`,
+            `        let hex = String(rawColor || '').replace(/[^0-9a-fA-F]/g, '');`,
+            `        if (hex.length === 3) hex = hex.split('').map(ch => ch + ch).join('');`,
+            `        const hex6 = (hex + '000000').slice(0, 6).toUpperCase();`,
+            `        const r = parseInt(hex6.slice(0, 2), 16) || 0;`,
+            `        const g = parseInt(hex6.slice(2, 4), 16) || 0;`,
+            `        const b = parseInt(hex6.slice(4, 6), 16) || 0;`,
+            `        if (mod === 'r') return String(r);`,
+            `        if (mod === 'g') return String(g);`,
+            `        if (mod === 'b') return String(b);`,
+            `        if (mod === 'rgb') return r + ', ' + g + ', ' + b;`,
+            `        if (mod === 'hex') return '0x' + hex6;`,
+            `        if (mod === 'rgb565') {`,
+            `            const val = (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)) >>> 0;`,
+            `            return '0x' + val.toString(16).toUpperCase().padStart(4, '0');`,
+            `        }`,
+            `        return '#' + hex6.toLowerCase();`,
+            `    };`,
+            ``
+        );
+    }
+
     blocksLines.push(`    return Blockly;`, `}`, ``, `exports = registerBlocks;`, ``);
-    generatorLines.push(`    return Blockly;`, `}`, ``, `exports = registerGenerators;`, ``);
+    const fullGeneratorLines = generatorHeaderLines.concat(
+        generatorLines,
+        [`    return Blockly;`, `}`, ``, `exports = registerGenerators;`, ``]
+    );
 
     const toolboxJs = [
         `function registerToolboxs () {`,
@@ -2185,7 +2494,7 @@ const compileBuilderProject = (project, options = {}) => {
     return {
         indexJs: indexLines.join('\n'),
         blocksJs: blocksLines.filter(line => line !== null).join('\n'),
-        generatorJs: generatorLines.filter(line => line !== null).join('\n'),
+        generatorJs: fullGeneratorLines.filter(line => line !== null).join('\n'),
         toolboxJs: toolboxJs,
         translationsJs: translationsLines.join('\n')
     };
@@ -2240,36 +2549,53 @@ const formatStarterBlockTitle = (content, params = []) => {
 const renderStarterBlockSnippet = (rawCode, params = []) => {
     const paramMap = new Map((params || []).map(p => [p.name, p]));
     return String(rawCode || '')
-        .replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (m, name) => {
+        .replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([a-zA-Z0-9_]+))?\}/g, (m, name, rawMod) => {
             const p = paramMap.get(name);
             if (!p) {
                 return m;
             }
+            const modifier = rawMod ? rawMod.toLowerCase() : '';
             if (p.type === 'string') {
-                return JSON.stringify(p.defaultValue || 'text');
+                return modifier ? m : JSON.stringify(p.defaultValue || 'text');
             }
             if (p.type === 'dropdown') {
+                if (modifier) {
+                    return m;
+                }
                 return (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') ?
                     String(p.defaultValue) :
                     ((p.options && p.options[0] && p.options[0].value) || '0');
             }
             if (p.type === 'color') {
-                return normalizeHexColor(p.defaultValue, '#ff0000');
+                const hex = normalizeHexColor(p.defaultValue, '#ff0000');
+                if (modifier) {
+                    return VALID_COLOR_MODIFIERS.has(modifier) ? formatColorParamValue(hex, modifier) : m;
+                }
+                return hex;
             }
             if (p.type === 'matrix') {
                 const matW = normalizeMatrixDimension(p.matrixWidth, 5);
                 const matH = normalizeMatrixDimension(p.matrixHeight, 5);
-                return normalizeMatrixBits(p.defaultValue, matW, matH);
+                const bits = normalizeMatrixBits(p.defaultValue, matW, matH);
+                if (modifier) {
+                    return VALID_MATRIX_MODIFIERS.has(modifier) ?
+                        formatMatrixParamValue(bits, modifier, matW, matH) :
+                        m;
+                }
+                return bits;
             }
             if (p.type === 'pin') {
+                if (modifier) {
+                    return m;
+                }
                 return (p.defaultValue && String(p.defaultValue).trim()) ||
                     ((resolvePinKindMeta(p.pinKind).fallback[0] || [])[1]) ||
                     '2';
             }
             if (p.type === 'boolean') {
-                return p.defaultValue || 'true';
+                return modifier ? m : (p.defaultValue || 'true');
             }
-            return p.defaultValue || '0';
+            return modifier ? m : (p.defaultValue || '0');
         })
         .trim();
 };
@@ -2452,6 +2778,7 @@ module.exports = {
     BUILDER_LOCALES,
     CATEGORY_COLORS,
     EXTENSION_TARGETS,
+    PARAM_FORMAT_MODIFIERS,
     PARAM_TYPES,
     PIN_KIND_META,
     buildStarterTutorialFromExtension,
@@ -2461,10 +2788,15 @@ module.exports = {
     createDefaultParamConfig,
     darkenHexColor,
     extractParamNamesFromContent,
+    formatColorParamValue,
+    formatMatrixParamValue,
+    getParamFormatModifiers,
+    hasFormatModifierTokens,
     isPythonSupportDevices,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,
+    renderStarterBlockSnippet,
     resolveDeviceLanguageMode,
     resolvePinKindMeta,
     resolveSafeDeviceBlockMessage,

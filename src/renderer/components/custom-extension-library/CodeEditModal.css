@@ -141,6 +141,66 @@
     background-color: #1e3a5f;
 }
 
+.format-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.38rem 1rem;
+    background-color: #172033;
+    border-bottom: 1px solid #334155;
+    flex-shrink: 0;
+}
+
+.format-chip {
+    padding: 0.14rem 0.46rem;
+    border-radius: 0.25rem;
+    border: 1px solid #0f766e;
+    background-color: #0b242a;
+    color: #5eead4;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.71rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.format-chip:hover {
+    border-color: #2dd4bf;
+    background-color: #11343c;
+    color: #99f6e4;
+}
+
+.live-preview-bar {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    padding: 0.4rem 1rem;
+    background-color: #0f172a;
+    border-bottom: 1px solid #334155;
+    flex-shrink: 0;
+    max-height: 76px;
+    overflow-y: auto;
+}
+
+.live-preview-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #34d399;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    flex-shrink: 0;
+    margin-top: 0.08rem;
+}
+
+.live-preview-code {
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: #d1fae5;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
 .editor-wrap {
     flex: 1;
     min-height: 0;

@@ -754,6 +754,51 @@
     background-color: #eff6ff;
 }
 
+.chip-btn-fmt {
+    border-color: #99f6e4;
+    background-color: #f0fdfa;
+    color: #0f766e;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.69rem;
+}
+
+.chip-btn-fmt:hover {
+    border-color: #0d9488;
+    color: #115e59;
+    background-color: #ccfbf1;
+}
+
+.format-preview-strip {
+    margin-top: 0.3rem;
+    padding: 0.32rem 0.55rem;
+    border-radius: 0.3rem;
+    background-color: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+    max-height: 68px;
+    overflow-y: auto;
+}
+
+.format-preview-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #15803d;
+    text-transform: uppercase;
+    flex-shrink: 0;
+    margin-top: 0.08rem;
+}
+
+.format-preview-code {
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: #14532d;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
 .param-box {
     flex-shrink: 0;
     border: 1px solid #e2e8f0;

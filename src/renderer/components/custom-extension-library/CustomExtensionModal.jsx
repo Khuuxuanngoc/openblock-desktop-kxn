@@ -23,10 +23,13 @@ import {
     compileBuilderProject,
     createDefaultBuilderProject,
     createDefaultParamConfig,
+    getParamFormatModifiers,
+    hasFormatModifierTokens,
     isPythonSupportDevices,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,
+    renderStarterBlockSnippet,
     resolveDeviceLanguageMode,
     syncParamsWithContent,
     validateTranslatedBlockContent
@@ -1215,6 +1218,7 @@ class CustomExtensionModal extends React.Component {
 
     handleInsertParamIntoCpp (e) {
         const paramName = e.currentTarget.getAttribute('data-param-name');
+        const paramModifier = e.currentTarget.getAttribute('data-param-modifier') || '';
         const logicalField = this.state.focusedCppField || 'code';
         const actualField = this.mapBlockFieldKey(logicalField);
         const modesProp = this.mapBlockFieldKey('codeModes');
@@ -1226,7 +1230,14 @@ class CustomExtensionModal extends React.Component {
             }
             const fieldMode = blk[modesProp] && blk[modesProp][logicalField];
             const useJsToken = this.isSpriteProject() || fieldMode === 'js';
-            const token = useJsToken ? `args.${paramName}` : `{${paramName}}`;
+            let token;
+            if (useJsToken) {
+                token = `args.${paramName}`;
+            } else if (paramModifier) {
+                token = `{${paramName}:${paramModifier}}`;
+            } else {
+                token = `{${paramName}}`;
+            }
             const currentVal = blk[actualField] || '';
             blk[actualField] = `${currentVal}${token}`;
         });
@@ -3259,18 +3270,40 @@ class CustomExtensionModal extends React.Component {
                                                 isSprite) ? (
                                                     <div className={styles.chipBar}>
                                                         {params.filter(p => p.type !== 'image').map(p => (
-                                                            <button
-                                                                className={styles.chipBtn}
-                                                                data-param-name={p.name}
-                                                                key={`ins-${p.name}`}
-                                                                title={isSprite ?
-                                                                    `Insert args.${p.name}` :
-                                                                    `Insert {${p.name}}`}
-                                                                type="button"
-                                                                onClick={this.handleInsertParamIntoCpp}
-                                                            >
-                                                                {isSprite ? `+ args.${p.name}` : `+ {${p.name}}`}
-                                                            </button>
+                                                            <React.Fragment key={`ins-${p.name}`}>
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-param-name={p.name}
+                                                                    title={isSprite ?
+                                                                        `Insert args.${p.name}` :
+                                                                        `Insert {${p.name}}`}
+                                                                    type="button"
+                                                                    onClick={this.handleInsertParamIntoCpp}
+                                                                >
+                                                                    {isSprite ? `+ args.${p.name}` : `+ {${p.name}}`}
+                                                                </button>
+                                                                {isSprite ? null :
+                                                                    getParamFormatModifiers(p.type).map(mod => {
+                                                                        const sample = renderStarterBlockSnippet(
+                                                                            `{${p.name}:${mod.key}}`,
+                                                                            params
+                                                                        );
+                                                                        return (
+                                                                            <button
+                                                                                className={`${styles.chipBtn} ` +
+                                                                                    `${styles.chipBtnFmt}`}
+                                                                                data-param-modifier={mod.key}
+                                                                                data-param-name={p.name}
+                                                                                key={`ins-${p.name}-${mod.key}`}
+                                                                                title={`${mod.desc} → ${sample}`}
+                                                                                type="button"
+                                                                                onClick={this.handleInsertParamIntoCpp}
+                                                                            >
+                                                                                {`+{${p.name}:${mod.key}}`}
+                                                                            </button>
+                                                                        );
+                                                                    })}
+                                                            </React.Fragment>
                                                         ))}
                                                         {(!isSprite && currentBlock.shape === 'hat') ? (
                                                             <button
@@ -3430,6 +3463,17 @@ class CustomExtensionModal extends React.Component {
                                                                 {hasCode ? fieldVal : placeholderText}
                                                             </pre>
                                                         </button>
+                                                        {(!isSprite && fieldMode === 'text' && hasCode &&
+                                                            hasFormatModifierTokens(fieldVal)) ? (
+                                                                <div className={styles.formatPreviewStrip}>
+                                                                    <span className={styles.formatPreviewLabel}>
+                                                                        Output:
+                                                                    </span>
+                                                                    <code className={styles.formatPreviewCode}>
+                                                                        {renderStarterBlockSnippet(fieldVal, params)}
+                                                                    </code>
+                                                                </div>
+                                                            ) : null}
                                                     </div>
                                                 );
                                             })}

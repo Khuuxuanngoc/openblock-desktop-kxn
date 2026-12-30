@@ -3,6 +3,12 @@ import PropTypes from 'prop-types';
 import React from 'react';
 import MonacoEditor from 'react-monaco-editor';
 
+import {
+    getParamFormatModifiers,
+    hasFormatModifierTokens,
+    renderStarterBlockSnippet
+} from '../../../common/extensionBuilder';
+
 import styles from './CodeEditModal.css';
 
 const MONACO_OPTIONS = {
@@ -92,10 +98,18 @@ class CodeEditModal extends React.Component {
 
     handleInsertParam (event) {
         const paramName = event.currentTarget.dataset.paramName;
+        const paramModifier = event.currentTarget.dataset.paramModifier || '';
         if (!paramName || this.props.readOnly) {
             return;
         }
-        const token = this.state.draftMode === 'js' ? `args.${paramName}` : `{${paramName}}`;
+        let token;
+        if (this.state.draftMode === 'js') {
+            token = `args.${paramName}`;
+        } else if (paramModifier) {
+            token = `{${paramName}:${paramModifier}}`;
+        } else {
+            token = `{${paramName}}`;
+        }
         if (this.editor) {
             const selection = this.editor.getSelection();
             if (selection) {
@@ -159,8 +173,32 @@ class CodeEditModal extends React.Component {
             title
         } = this.props;
         const activeLanguage = allowModeSwitch ?
-            (this.state.draftMode === 'js' ? 'javascript' : 'cpp') :
+            (this.state.draftMode === 'js' ? 'javascript' : (language || 'cpp')) :
             (language || 'cpp');
+        const textModeLabel = language === 'python' ? 'Text (Python)' : 'Text (C++)';
+        const formatChipEntries = (!readOnly && this.state.draftMode !== 'js' && Array.isArray(params)) ?
+            params.reduce((acc, p) => {
+                const mods = getParamFormatModifiers(p && p.type);
+                mods.forEach(mod => {
+                    const sample = renderStarterBlockSnippet(`{${p.name}:${mod.key}}`, params);
+                    acc.push({
+                        paramName: p.name,
+                        modifier: mod.key,
+                        desc: mod.desc,
+                        sample: sample
+                    });
+                });
+                return acc;
+            }, []) :
+            [];
+        const showLivePreview = !readOnly &&
+            this.state.draftMode !== 'js' &&
+            Array.isArray(params) &&
+            params.length > 0 &&
+            hasFormatModifierTokens(this.state.draftValue);
+        const livePreviewText = showLivePreview ?
+            renderStarterBlockSnippet(this.state.draftValue, params) :
+            '';
 
         const editorOptions = Object.assign({}, MONACO_OPTIONS, {
             readOnly: Boolean(readOnly)
@@ -228,7 +266,7 @@ class CodeEditModal extends React.Component {
                                         type="button"
                                         onClick={this.handleSwitchMode}
                                     >
-                                        Text (C++)
+                                        {textModeLabel}
                                     </button>
                                     <button
                                         className={this.state.draftMode === 'js' ?
@@ -242,6 +280,32 @@ class CodeEditModal extends React.Component {
                                     </button>
                                 </div>
                             ) : null}
+                        </div>
+                    ) : null}
+
+                    {formatChipEntries.length > 0 ? (
+                        <div className={styles.formatBar}>
+                            <span className={styles.paramBarLabel}>Format:</span>
+                            {formatChipEntries.map(entry => (
+                                <button
+                                    className={styles.formatChip}
+                                    data-param-modifier={entry.modifier}
+                                    data-param-name={entry.paramName}
+                                    key={`fmt-${entry.paramName}-${entry.modifier}`}
+                                    title={`${entry.desc} — Example: ${entry.sample}`}
+                                    type="button"
+                                    onClick={this.handleInsertParam}
+                                >
+                                    {`+{${entry.paramName}:${entry.modifier}}`}
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+
+                    {showLivePreview ? (
+                        <div className={styles.livePreviewBar}>
+                            <span className={styles.livePreviewLabel}>Preview:</span>
+                            <code className={styles.livePreviewCode}>{livePreviewText}</code>
                         </div>
                     ) : null}
 
@@ -290,7 +354,11 @@ CodeEditModal.propTypes = {
     onCancel: PropTypes.func.isRequired,
     onSave: PropTypes.func.isRequired,
     params: PropTypes.arrayOf(PropTypes.shape({
-        name: PropTypes.string.isRequired
+        defaultValue: PropTypes.oneOfType([PropTypes.string, PropTypes.number, PropTypes.bool]),
+        matrixHeight: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+        matrixWidth: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+        name: PropTypes.string.isRequired,
+        type: PropTypes.string
     })),
     readOnly: PropTypes.bool,
     subtitle: PropTypes.string,

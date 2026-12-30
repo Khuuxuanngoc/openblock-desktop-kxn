@@ -29,6 +29,7 @@ import {
     getCustomExtensionsDir,
     importCustomExtensionFromFile,
     importCustomExtensionFromFolder,
+    installBundledTutorialsFromExtensionDirs,
     listCustomExtensions,
     readLibFilesRecursive,
     saveCustomExtension
@@ -77,6 +78,10 @@ import {
     loadTutorialSampleProject,
     removeTutorialRegistryUrl
 } from './onlineTutorialManager';
+import {
+    extractProjectExtensionIds,
+    packTutorialToMketBuffer
+} from '../common/tutorialPackage';
 import {
     abortFirmwareFlash,
     downloadFirmwareToCache,
@@ -1179,15 +1184,36 @@ ipcMain.handle('custom-extensions:import-file', async (event, locale) => {
             return {canceled: true};
         }
         const imported = [];
+        const importedTutorials = [];
+        const seenTutIds = new Set();
         let latestResult = null;
         for (const filePath of result.filePaths) {
             latestResult = await importCustomExtensionFromFile(filePath, locale);
-            imported.push(...latestResult.imported);
+            imported.push(...(latestResult.imported || []));
+            if (Array.isArray(latestResult.importedTutorials) && latestResult.importedTutorials.length > 0) {
+                latestResult.importedTutorials.forEach(t => {
+                    if (t && !seenTutIds.has(t.id)) {
+                        seenTutIds.add(t.id);
+                        importedTutorials.push(t);
+                    }
+                });
+            } else if (Array.isArray(latestResult.imported) && latestResult.imported.length > 0) {
+                const extraTuts = await installBundledTutorialsFromExtensionDirs(
+                    latestResult.imported.map(item => item && item.extDir).filter(Boolean)
+                );
+                extraTuts.forEach(t => {
+                    if (t && !seenTutIds.has(t.id)) {
+                        seenTutIds.add(t.id);
+                        importedTutorials.push(t);
+                    }
+                });
+            }
         }
         return {
             ok: true,
             canceled: false,
             imported: imported,
+            importedTutorials: importedTutorials,
             extensions: latestResult ? latestResult.extensions : listCustomExtensions(locale).extensions,
             extensionsDir: latestResult ? latestResult.extensionsDir : getCustomExtensionsDir()
         };
@@ -1206,10 +1232,14 @@ ipcMain.handle('custom-extensions:import-folder', async (event, locale) => {
             return {canceled: true};
         }
         const res = importCustomExtensionFromFolder(result.filePaths[0], locale);
+        const importedTutorials = await installBundledTutorialsFromExtensionDirs(
+            (res.imported || []).map(item => item && item.extDir).filter(Boolean)
+        );
         return {
             ok: true,
             canceled: false,
             imported: res.imported,
+            importedTutorials: importedTutorials,
             extensions: res.extensions,
             extensionsDir: res.extensionsDir
         };
@@ -1229,8 +1259,31 @@ ipcMain.handle('custom-extensions:export-zip', async (event, payload) => {
         if (result.canceled || !result.filePath) {
             return {canceled: true};
         }
-        const res = await exportCustomExtensionToZip(payload, result.filePath);
-        return {ok: true, canceled: false, filePath: res.filePath};
+        let exportPayload = payload || {};
+        if (exportPayload.includeTutorial && !exportPayload.bundledTutorialBuffer) {
+            let tutSource = exportPayload.bundledTutorialPayload || null;
+            if (!tutSource && exportPayload.tutorialId) {
+                try {
+                    tutSource = await getCustomTutorialSources(exportPayload.tutorialId);
+                } catch (err) {
+                    // Tutorial might not be in custom store; allow caller-provided fallback or skip gracefully.
+                }
+            }
+            if (tutSource) {
+                const {buffer} = await packTutorialToMketBuffer(tutSource);
+                exportPayload = Object.assign({}, exportPayload, {
+                    bundledTutorialBuffer: buffer,
+                    bundledTutorialName: 'tutorial.mket'
+                });
+            }
+        }
+        const res = await exportCustomExtensionToZip(exportPayload, result.filePath);
+        return {
+            ok: true,
+            canceled: false,
+            filePath: res.filePath,
+            includedTutorial: Boolean(exportPayload.bundledTutorialBuffer)
+        };
     } catch (err) {
         return {ok: false, canceled: false, error: err.message};
     }
@@ -1514,6 +1567,15 @@ ipcMain.handle('custom-tutorials:save', async (event, payload) => {
         return await saveCustomTutorial(payload);
     } catch (err) {
         return {ok: false, error: err.message};
+    }
+});
+
+ipcMain.handle('custom-tutorials:detect-project-extensions', async (event, projectInput) => {
+    try {
+        const extensions = await extractProjectExtensionIds(projectInput);
+        return {ok: true, extensions};
+    } catch (err) {
+        return {ok: false, error: err.message, extensions: []};
     }
 });
 

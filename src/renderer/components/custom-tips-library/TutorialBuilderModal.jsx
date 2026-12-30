@@ -61,6 +61,7 @@ const createBlankDraft = (defaultDeviceId = '') => ({
     version: '1.0.0',
     deviceId: defaultDeviceId || '',
     tagsText: 'mke, tutorial',
+    requiredExtensionsText: '',
     imageDataUri: '',
     localizedImages: null,
     gifProject: null,
@@ -212,6 +213,7 @@ class TutorialBuilderModal extends React.Component {
             'handleUseOpenProjectDefault',
             'handleBrowseProjectDefault',
             'handleClearDefaultProject',
+            'handleDetectRequiredExtensions',
             'handleSelectStep',
             'handleAddStep',
             'handleMoveStepUp',
@@ -274,25 +276,78 @@ class TutorialBuilderModal extends React.Component {
     }
 
     componentDidMount () {
-        if (this.props.visible && this.props.editingTutorialId) {
+        if (this.props.visible && this.props.initialDraft) {
+            this.applyExternalDraft(this.props.initialDraft);
+        } else if (this.props.visible && this.props.editingTutorialId) {
             this.loadTutorialIntoEditor(this.props.editingTutorialId);
         }
     }
 
     componentDidUpdate (prevProps) {
         if (this.props.visible && !prevProps.visible) {
-            if (this.props.editingTutorialId) {
+            if (this.props.initialDraft) {
+                this.applyExternalDraft(this.props.initialDraft);
+            } else if (this.props.editingTutorialId) {
                 this.loadTutorialIntoEditor(this.props.editingTutorialId);
             } else if (this.state.loadedTutorialId) {
                 this.handleNewTutorial();
             }
         } else if (
             this.props.visible &&
+            this.props.initialDraft &&
+            this.props.initialDraft !== prevProps.initialDraft
+        ) {
+            this.applyExternalDraft(this.props.initialDraft);
+        } else if (
+            this.props.visible &&
+            !this.props.initialDraft &&
             this.props.editingTutorialId &&
             this.props.editingTutorialId !== prevProps.editingTutorialId
         ) {
             this.loadTutorialIntoEditor(this.props.editingTutorialId);
         }
+    }
+
+    applyExternalDraft (t) {
+        if (!t || typeof t !== 'object') {
+            return;
+        }
+        const steps = Array.isArray(t.steps) && t.steps.length > 0 ?
+            t.steps.map((s, idx) => Object.assign(createEmptyStep(idx), s)) :
+            [createEmptyStep(0)];
+        const fallbackLang = /^vi/i.test(this.props.locale || '') ? 'vi' : 'en';
+        const nextCover = {
+            imageDataUri: t.imageDataUri || t.img || '',
+            localizedImages: t.localizedImages || null,
+            gifProject: t.gifProject || null,
+            localizedGifProjects: t.localizedGifProjects || null
+        };
+        this.setState({
+            draft: Object.assign({
+                id: t.id || 'custom-tutorial',
+                name: t.name || {vi: '', en: ''},
+                description: t.description || {vi: '', en: ''},
+                author: t.author || 'User',
+                version: t.version || '1.0.0',
+                deviceId: t.deviceId || '',
+                tagsText: Array.isArray(t.tags) ? t.tags.join(', ') : (t.tagsText || ''),
+                requiredExtensionsText: Array.isArray(t.requiredExtensions) ?
+                    t.requiredExtensions.join(', ') :
+                    (t.requiredExtensionsText || ''),
+                sampleProject: t.sampleProject || null,
+                steps
+            }, nextCover),
+            coverImageLang: deriveInitialImageLang(nextCover, fallbackLang),
+            stepImageLang: deriveInitialImageLang(steps[0], fallbackLang),
+            idManuallyEdited: true,
+            loadedTutorialId: t.id || '',
+            selectedStepIndex: 0,
+            showInfo: false,
+            showSavedDrawer: false,
+            busy: false,
+            statusMessage: 'Loaded starter tutorial draft from Extension Builder. Customize and click Save!',
+            statusType: 'info'
+        });
     }
 
     setStatus (message, type = 'info') {
@@ -315,6 +370,10 @@ class TutorialBuilderModal extends React.Component {
                 .split(',')
                 .map(t => t.trim())
                 .filter(Boolean),
+            requiredExtensions: String(d.requiredExtensionsText || '')
+                .split(/[\s,]+/)
+                .map(e => e.trim())
+                .filter(Boolean),
             imageDataUri: d.imageDataUri || '',
             localizedImages: d.localizedImages || null,
             gifProject: d.gifProject || null,
@@ -325,6 +384,7 @@ class TutorialBuilderModal extends React.Component {
                 description: step.description,
                 code: step.code || '',
                 codeLanguage: step.codeLanguage || 'cpp',
+                blockOpcode: step.blockOpcode || '',
                 imageDataUri: step.imageDataUri || '',
                 localizedImages: step.localizedImages || null,
                 gifProject: step.gifProject || null,
@@ -362,6 +422,9 @@ class TutorialBuilderModal extends React.Component {
                     version: t.version || '1.0.0',
                     deviceId: t.deviceId || '',
                     tagsText: Array.isArray(t.tags) ? t.tags.join(', ') : '',
+                    requiredExtensionsText: Array.isArray(t.requiredExtensions) ?
+                        t.requiredExtensions.join(', ') :
+                        '',
                     sampleProject: t.sampleProject || null,
                     steps
                 }, nextCover),
@@ -747,6 +810,59 @@ class TutorialBuilderModal extends React.Component {
         this.setState(prev => ({
             draft: Object.assign({}, prev.draft, {sampleProject: null})
         }));
+    }
+
+    async handleDetectRequiredExtensions () {
+        const {draft} = this.state;
+        const detected = [];
+        const pushUnique = extId => {
+            const clean = String(extId || '').trim();
+            if (clean && !detected.some(x => x.toLowerCase() === clean.toLowerCase())) {
+                detected.push(clean);
+            }
+        };
+
+        const sampleProj = draft.sampleProject ||
+            (Array.isArray(draft.steps) && draft.steps.find(s => s && s.sampleProject) &&
+                draft.steps.find(s => s && s.sampleProject).sampleProject) ||
+            null;
+        if (sampleProj && sampleProj.base64) {
+            try {
+                const res = await ipcRenderer.invoke('custom-tutorials:detect-project-extensions', sampleProj);
+                if (res && res.ok && Array.isArray(res.extensions)) {
+                    res.extensions.forEach(pushUnique);
+                }
+            } catch (err) {
+                // Continue with workspace inspection fallback.
+            }
+        }
+
+        const vm = this.props.vm;
+        if (vm && vm.runtime) {
+            if (typeof vm.runtime.getLoadedDeviceExtension === 'function') {
+                (vm.runtime.getLoadedDeviceExtension() || []).forEach(pushUnique);
+            }
+            if (typeof vm.runtime.getLoadedScratchExtension === 'function') {
+                (vm.runtime.getLoadedScratchExtension() || []).forEach(pushUnique);
+            }
+        }
+
+        if (detected.length === 0) {
+            this.setStatus('No non-core extensions detected in attached .mkeb or workspace.', 'info');
+            return;
+        }
+
+        const merged = Array.from(new Set(
+            String(draft.requiredExtensionsText || '')
+                .split(/[\s,]+/)
+                .map(s => s.trim())
+                .filter(Boolean)
+                .concat(detected)
+        ));
+        this.setState(prev => ({
+            draft: Object.assign({}, prev.draft, {requiredExtensionsText: merged.join(', ')})
+        }));
+        this.setStatus(`Detected required extension(s): ${detected.join(', ')}`, 'success');
     }
 
     handleSelectStep (event) {
@@ -1576,6 +1692,33 @@ class TutorialBuilderModal extends React.Component {
                     style={{marginTop: '10px'}}
                 >
                     <label className={styles.fieldLabel}>
+                        Required Extensions (comma-separated extension IDs)
+                    </label>
+                    <div className={styles.assetRow}>
+                        <input
+                            className={styles.input}
+                            data-field="requiredExtensionsText"
+                            placeholder="e.g. mySensor, mkeStateMachine"
+                            type="text"
+                            value={draft.requiredExtensionsText || ''}
+                            onChange={this.handleMetaFieldChange}
+                        />
+                        <button
+                            className={styles.smallBtn}
+                            title="Detect extension IDs from attached .mkeb file or open workspace"
+                            type="button"
+                            onClick={this.handleDetectRequiredExtensions}
+                        >
+                            Detect from .mkeb
+                        </button>
+                    </div>
+                </div>
+
+                <div
+                    className={styles.fieldGroup}
+                    style={{marginTop: '10px'}}
+                >
+                    <label className={styles.fieldLabel}>
                         Default Sample Project (.mkeb / .ob)
                     </label>
                     <div className={styles.assetRow}>
@@ -2388,6 +2531,9 @@ TutorialBuilderModal.propTypes = {
     defaultDeviceId: PropTypes.string,
     deviceLabel: PropTypes.string,
     editingTutorialId: PropTypes.string,
+    initialDraft: PropTypes.shape({
+        id: PropTypes.string
+    }),
     locale: PropTypes.string,
     onClose: PropTypes.func.isRequired,
     onSaved: PropTypes.func,

@@ -159,6 +159,104 @@ const normalizeTags = rawTags => {
 };
 
 /**
+ * Normalize a list of required extension IDs from an array or comma/whitespace-separated string.
+ * Preserves canonical extension ID casing while deduplicating case-insensitively.
+ * @param {Array|string} rawExts - extension IDs input.
+ * @returns {Array.<string>} unique non-empty extension IDs.
+ */
+const normalizeRequiredExtensions = rawExts => {
+    const arr = Array.isArray(rawExts) ?
+        rawExts :
+        String(rawExts || '').split(/[\s,]+/);
+    const seen = new Set();
+    const out = [];
+    arr.forEach(item => {
+        const clean = String(item || '').trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+            seen.add(clean.toLowerCase());
+            out.push(clean);
+        }
+    });
+    return out;
+};
+
+const CORE_PROJECT_EXTENSIONS = new Set([
+    'argument', 'arduino', 'control', 'data', 'device', 'event', 'looks',
+    'math', 'microbit', 'micropython', 'motion', 'operator', 'procedures',
+    'sensing', 'sequence', 'sound'
+]);
+
+/**
+ * Inspect an OpenBlock/MKEBlock `.mkeb`/`.ob`/`.sb3` buffer (or base64 string / parsed project JSON)
+ * and extract non-core Sprite & Device extension IDs referenced by the project.
+ * @param {Buffer|string|object} projectInput - zip buffer, base64 data string, or parsed `project.json`.
+ * @returns {Promise.<Array.<string>>} unique required extension IDs.
+ */
+const extractProjectExtensionIds = async projectInput => {
+    if (!projectInput) {
+        return [];
+    }
+    let projectJson = null;
+    try {
+        if (typeof projectInput === 'object' && !Buffer.isBuffer(projectInput) &&
+            !(projectInput instanceof Uint8Array)) {
+            if (typeof projectInput.base64 === 'string') {
+                const buf = Buffer.from(projectInput.base64, 'base64');
+                const zip = await JSZip.loadAsync(buf);
+                const entry = zip.file('project.json');
+                if (entry) {
+                    projectJson = JSON.parse(await entry.async('string'));
+                }
+            } else {
+                projectJson = projectInput;
+            }
+        } else {
+            const buf = Buffer.isBuffer(projectInput) || projectInput instanceof Uint8Array ?
+                projectInput :
+                Buffer.from(String(projectInput), 'base64');
+            const zip = await JSZip.loadAsync(buf);
+            const entry = zip.file('project.json');
+            if (entry) {
+                projectJson = JSON.parse(await entry.async('string'));
+            }
+        }
+    } catch (err) {
+        return [];
+    }
+    if (!projectJson || typeof projectJson !== 'object') {
+        return [];
+    }
+
+    const collected = [];
+    const pushExt = id => {
+        const clean = String(id || '').trim();
+        if (clean && !CORE_PROJECT_EXTENSIONS.has(clean.toLowerCase())) {
+            collected.push(clean);
+        }
+    };
+
+    if (Array.isArray(projectJson.extensions)) {
+        projectJson.extensions.forEach(pushExt);
+    }
+    if (Array.isArray(projectJson.deviceExtensions)) {
+        projectJson.deviceExtensions.forEach(pushExt);
+    }
+    if (Array.isArray(projectJson.targets)) {
+        projectJson.targets.forEach(target => {
+            const blocks = target && target.blocks && typeof target.blocks === 'object' ? target.blocks : {};
+            Object.values(blocks).forEach(blk => {
+                const opcode = blk && typeof blk.opcode === 'string' ? blk.opcode : '';
+                const idx = opcode.indexOf('_');
+                if (idx > 0) {
+                    pushExt(opcode.slice(0, idx));
+                }
+            });
+        });
+    }
+    return normalizeRequiredExtensions(collected);
+};
+
+/**
  * Normalize code language tag for tutorial code snippets.
  * @param {string} rawLang - input language identifier.
  * @returns {string} normalized language key.
@@ -283,6 +381,7 @@ const normalizeTutorialPayload = raw => {
             description: stepDesc,
             code: typeof s.code === 'string' ? s.code : '',
             codeLanguage: normalizeCodeLanguage(s.codeLanguage),
+            blockOpcode: typeof s.blockOpcode === 'string' ? s.blockOpcode.trim() : '',
             imageDataUri,
             imageRelPath,
             localizedImages: stepLocalizedImages,
@@ -346,6 +445,7 @@ const normalizeTutorialPayload = raw => {
         version: typeof source.version === 'string' && source.version.trim() ? source.version.trim() : '1.0.0',
         deviceId: typeof source.deviceId === 'string' ? source.deviceId.trim() : '',
         tags: normalizeTags(source.tags),
+        requiredExtensions: normalizeRequiredExtensions(source.requiredExtensions),
         imageDataUri: coverImageDataUri,
         imageRelPath: coverImageRelPath,
         localizedImages: coverLocalizedImages,
@@ -554,6 +654,9 @@ const serializeTutorialPackageAssets = tutorial => {
         if (step.code) {
             outStep.code = step.code;
             outStep.codeLanguage = step.codeLanguage;
+            if (step.blockOpcode) {
+                outStep.blockOpcode = String(step.blockOpcode).trim();
+            }
         }
         if (stepProjectRelPath) {
             outStep.sampleProject = stepProjectRelPath;
@@ -571,6 +674,7 @@ const serializeTutorialPackageAssets = tutorial => {
         author: normalized.author,
         version: normalized.version,
         tags: normalized.tags,
+        requiredExtensions: normalized.requiredExtensions,
         steps: manifestSteps
     };
     if (normalized.deviceId) {
@@ -821,6 +925,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
             description: step.description || '',
             code: typeof step.code === 'string' ? step.code : '',
             codeLanguage: step.codeLanguage || 'cpp',
+            blockOpcode: typeof step.blockOpcode === 'string' ? step.blockOpcode.trim() : '',
             imageDataUri: stepImgRes.imageDataUri,
             imageRelPath: stepImgRes.imageRelPath || (stepImgRes.imageDataUri ? `images/step-${i + 1}.png` : ''),
             localizedImages: stepImgRes.localizedImages,
@@ -840,6 +945,7 @@ const hydrateManifestEntryFromZip = async (entry, zip, baseDir) => {
         version: entry.version,
         deviceId: entry.deviceId,
         tags: entry.tags,
+        requiredExtensions: normalizeRequiredExtensions(entry.requiredExtensions),
         imageDataUri: coverImgRes.imageDataUri,
         imageRelPath: coverImgRes.imageRelPath || (coverImgRes.imageDataUri ? 'images/cover.png' : ''),
         localizedImages: coverImgRes.localizedImages,
@@ -916,11 +1022,13 @@ const unpackTutorialsFromArchiveBuffer = async zipBuffer => {
 };
 
 export {
+    extractProjectExtensionIds,
     hydrateGifSource,
     hydrateLocalizedGifSource,
     imageBufferToDataUri,
     normalizeBilingualText,
     normalizeCodeLanguage,
+    normalizeRequiredExtensions,
     normalizeTags,
     normalizeTutorialPayload,
     packTutorialToMketBuffer,

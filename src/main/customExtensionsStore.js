@@ -9,6 +9,7 @@ import log from '../common/log';
 import {sanitizeExtensionId} from '../common/customExtensions';
 import {convertMextZipToPayload, isMextArchive} from '../common/mextImporter';
 import {imageFileToDataUri, parseImageDataUri} from './customBoardsStore';
+import {importCustomTutorialFromBuffer} from './customTutorialsStore';
 
 /**
  * Get the user custom extensions directory and ensure it exists.
@@ -279,6 +280,11 @@ const loadExtensionMetadataFromDir = (extDir, locale = 'en') => {
         author: content.author ? String(content.author) : '',
         learnMore: typeof content.learnMore === 'string' ? content.learnMore.trim() : '',
         helpLink: typeof content.helpLink === 'string' ? content.helpLink.trim() : '',
+        tutorialId: typeof content.tutorialId === 'string' ? content.tutorialId.trim() : '',
+        bundledTutorial: typeof content.bundledTutorial === 'string' ? content.bundledTutorial.trim() : '',
+        blockHelp: (content.blockHelp && typeof content.blockHelp === 'object' && !Array.isArray(content.blockHelp)) ?
+            content.blockHelp :
+            null,
         buyUrl: String(content.buyUrl || content.buyLink || '').trim(),
         supportDevice: supportDevice,
         tags: tags,
@@ -487,6 +493,46 @@ const importCustomExtensionFromFolder = (sourceDir, locale = 'en') => {
         extensions: listResult.extensions,
         extensionsDir: listResult.extensionsDir
     };
+};
+
+const sanitizeAssetFileNameSafe = (rawName, fallback) => {
+    const base = path.posix.basename(String(rawName || '').replace(/\\/g, '/'));
+    const cleaned = base.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+    return cleaned || fallback;
+};
+
+/**
+ * Find and auto-install any bundled `.mket` tutorial packages located inside imported extension directories.
+ * @param {Array.<string>} extDirs - list of extension root directories on disk.
+ * @returns {Promise.<Array.<object>>} array of installed tutorial metadata objects.
+ */
+const installBundledTutorialsFromExtensionDirs = async (extDirs = []) => {
+    const installedTutorials = [];
+    const seenIds = new Set();
+    for (const dir of extDirs) {
+        if (!dir || !fs.existsSync(dir)) {
+            continue;
+        }
+        const entries = fs.readdirSync(dir, {withFileTypes: true});
+        const mketFiles = entries
+            .filter(entry => entry.isFile() && /\.mket$/i.test(entry.name))
+            .map(entry => path.join(dir, entry.name));
+        for (const mketPath of mketFiles) {
+            try {
+                const buf = fs.readFileSync(mketPath);
+                const res = await importCustomTutorialFromBuffer(buf);
+                (res.tutorials || []).forEach(tut => {
+                    if (tut && !seenIds.has(tut.id)) {
+                        seenIds.add(tut.id);
+                        installedTutorials.push(tut);
+                    }
+                });
+            } catch (err) {
+                log.warn(`Failed installing bundled tutorial "${mketPath}": ${err.message}`);
+            }
+        }
+    }
+    return installedTutorials;
 };
 
 /**
@@ -715,10 +761,32 @@ const importCustomExtensionFromZip = async (zipPath, locale = 'en') => {
             imported.push(...res.imported);
         }
 
+        const importedTutorials = await installBundledTutorialsFromExtensionDirs(
+            imported.map(item => item && item.extDir).filter(Boolean)
+        );
+        // Also check top-level `.mket` files inside the zip archive if placed alongside extension folder
+        const mketEntries = fileEntries.filter(entry => /\.mket$/i.test(entry.name));
+        const seenTutIds = new Set(importedTutorials.map(t => t.id));
+        for (const mketEntry of mketEntries) {
+            try {
+                const mketBuf = await mketEntry.async('nodebuffer');
+                const tutRes = await importCustomTutorialFromBuffer(mketBuf);
+                (tutRes.tutorials || []).forEach(t => {
+                    if (t && !seenTutIds.has(t.id)) {
+                        seenTutIds.add(t.id);
+                        importedTutorials.push(t);
+                    }
+                });
+            } catch (err) {
+                log.warn(`Skipped invalid bundled tutorial "${mketEntry.name}": ${err.message}`);
+            }
+        }
+
         const listResult = listCustomExtensions(locale);
         return {
             ok: true,
             imported: imported,
+            importedTutorials: importedTutorials,
             extensions: listResult.extensions,
             extensionsDir: listResult.extensionsDir
         };
@@ -805,6 +873,11 @@ const exportCustomExtensionToZip = async (payload, targetZipPath) => {
         addDirectoryToZip(rootFolder, extDir);
     }
 
+    if (payload && payload.bundledTutorialBuffer) {
+        const fileName = sanitizeAssetFileNameSafe(payload.bundledTutorialName || 'tutorial.mket', 'tutorial.mket');
+        rootFolder.file(fileName, payload.bundledTutorialBuffer);
+    }
+
     const zipBuffer = await zip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'});
     fs.writeFileSync(targetZipPath, zipBuffer);
     return {ok: true, filePath: targetZipPath};
@@ -858,6 +931,7 @@ export {
     getCustomExtensionsDir,
     importCustomExtensionFromFile,
     importCustomExtensionFromFolder,
+    installBundledTutorialsFromExtensionDirs,
     listCustomExtensions,
     readLibFilesRecursive,
     saveCustomExtension,

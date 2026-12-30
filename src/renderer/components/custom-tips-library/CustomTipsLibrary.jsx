@@ -721,6 +721,33 @@ class CustomTipsLibrary extends React.PureComponent {
                                                             {item.deviceId}
                                                         </span>
                                                     ) : null}
+                                                    {Array.isArray(item.requiredExtensions) &&
+                                                    item.requiredExtensions.length > 0 ?
+                                                        item.requiredExtensions.map(extId => {
+                                                            const em = this.props.vm &&
+                                                                this.props.vm.extensionManager;
+                                                            const loaded = Boolean(em && (
+                                                                (typeof em.isDeviceExtensionLoaded === 'function' &&
+                                                                    em.isDeviceExtensionLoaded(extId)) ||
+                                                                (typeof em.isExtensionLoaded === 'function' &&
+                                                                    em.isExtensionLoaded(extId))
+                                                            ));
+                                                            return (
+                                                                <span
+                                                                    className={classNames(
+                                                                        styles.extReqBadge,
+                                                                        loaded ? styles.extReqBadgeOk : null
+                                                                    )}
+                                                                    key={extId}
+                                                                    title={loaded ?
+                                                                        `Extension "${extId}" is loaded` :
+                                                                        `Requires extension "${extId}"`}
+                                                                >
+                                                                    {`${loaded ? '✓ ' : 'Ext: '}${extId}`}
+                                                                </span>
+                                                            );
+                                                        }) :
+                                                        null}
                                                 </div>
                                                 <div className={styles.cardFooter}>
                                                     <button

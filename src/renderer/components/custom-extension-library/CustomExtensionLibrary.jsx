@@ -13,7 +13,11 @@ import LibraryComponent from 'openblock-gui/src/components/library/library.jsx';
 import extensionIcon from 'openblock-gui/src/components/action-menu/icon--sprite.svg';
 
 import {createAddonSlotComponent} from '../../addonRuntime';
-import {registerCardBuyUrls} from '../custom-library-item/cardLinksRegistry';
+import {registerCustomTutorials} from '../../onlineTutorialsRuntime';
+import {
+    registerCardBuyUrls,
+    registerCardTutorialCloser
+} from '../custom-library-item/cardLinksRegistry';
 import {
     isSpriteExtensionBuilderEnabled,
     subscribeExtensionBuilderPolicy,
@@ -129,6 +133,7 @@ class ExtensionLibrary extends React.PureComponent {
 
     componentWillUnmount () {
         window.removeEventListener('keydown', this.handleKeyDown);
+        registerCardTutorialCloser(null);
         if (this._unsubscribeScope) {
             this._unsubscribeScope();
         }
@@ -284,8 +289,21 @@ class ExtensionLibrary extends React.PureComponent {
 
         await this.handleExtensionsChanged();
 
+        const importedTuts = Array.isArray(result.importedTutorials) ? result.importedTutorials : [];
+        if (importedTuts.length > 0) {
+            try {
+                const tutListRes = await ipcRenderer.invoke('custom-tutorials:list');
+                if (tutListRes && tutListRes.ok && Array.isArray(tutListRes.tutorials)) {
+                    registerCustomTutorials(tutListRes.tutorials);
+                }
+            } catch (err) {
+                // Ignore refresh error; disk state is already updated.
+            }
+        }
+
         const imported = Array.isArray(result.imported) ? result.imported : [];
         const names = imported.map(ext => `${ext.name} (${ext.extensionId})`).join(', ');
+        const tutNames = importedTuts.map(t => t.id).join(', ');
         const hasDeviceImport = imported.some(ext => !ext || ext.target !== 'sprite');
         let detail = '';
         if (this.isShowingScratchExtensions() && hasDeviceImport) {
@@ -305,7 +323,7 @@ class ExtensionLibrary extends React.PureComponent {
         this.setState({
             statusNotice: {
                 type: 'success',
-                text: `Imported ${names}.${detail}`
+                text: `Imported ${names}${tutNames ? ` + tutorial (${tutNames})` : ''}.${detail}`
             }
         });
     }
@@ -370,6 +388,7 @@ class ExtensionLibrary extends React.PureComponent {
             extensionLibraryThumbnailData = filterAndSort(this.state.deviceExtensions);
         }
         registerCardBuyUrls('extension', extensionLibraryThumbnailData, this.props.locale);
+        registerCardTutorialCloser(this.props.onRequestClose);
 
         const {statusNotice} = this.state;
 
@@ -445,6 +464,7 @@ class ExtensionLibrary extends React.PureComponent {
                     <CustomExtensionModal
                         defaultPreset={showingScratch && this.state.allowSpriteBuilder ? 'sprite' : 'arduino'}
                         locale={this.props.locale}
+                        vm={this.props.vm}
                         onBeforeDeleteExtension={this.handleBeforeDeleteExtension}
                         onExtensionsChanged={this.handleExtensionsChanged}
                         onRequestClose={this.handleCloseCreateModal}

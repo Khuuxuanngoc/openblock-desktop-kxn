@@ -23,14 +23,29 @@ import programLanguagePythonIconURL from 'openblock-gui/src/components/library-i
 import programLanguageMicroPythonIconURL from 'openblock-gui/src/components/library-item/program-language-microPython.svg';
 
 import {resolveDeveloperAttribution} from '../../../common/developerAttribution';
-import {getCardBuyUrl, getCardDeveloperMeta} from './cardLinksRegistry';
+import {
+    getCardBuyUrl,
+    getCardDeveloperMeta,
+    getCardTutorialId,
+    openExtensionCardTutorial
+} from './cardLinksRegistry';
 import DeveloperBadge from './DeveloperBadge.jsx';
 import customStyles from './CustomLibraryItem.css';
 
 /* eslint-disable react/prefer-stateless-function */
 class LibraryItemComponent extends React.PureComponent {
+    handleClickTutorial (e) {
+        e.stopPropagation();
+        e.preventDefault();
+        const tid = e.currentTarget.getAttribute('data-tutorial-id');
+        if (tid) {
+            openExtensionCardTutorial(tid);
+        }
+    }
+
     render () {
         const buyUrl = this.props.buyUrl || getCardBuyUrl(this.props.deviceId, this.props.extensionId);
+        const tutorialId = this.props.tutorialId || getCardTutorialId(this.props.deviceId, this.props.extensionId);
         const isDeviceOrExt = Boolean(this.props.extensionId || this.props.deviceId);
         const registeredDevMeta = getCardDeveloperMeta(this.props.deviceId, this.props.extensionId);
         const resolvedDevMeta = registeredDevMeta || resolveDeveloperAttribution(
@@ -273,7 +288,7 @@ class LibraryItemComponent extends React.PureComponent {
                             </div>
                         </div>
                     ) : null}
-                    {this.props.learnMore || this.props.helpLink || buyUrl ? (
+                    {this.props.learnMore || this.props.helpLink || buyUrl || tutorialId ? (
                         <div className={styles.featuredExtensionMetadataThirdRow}>
                             {this.props.learnMore ? (
                                 <div className={styles.featuredExtensionLearnMore}>
@@ -305,6 +320,23 @@ class LibraryItemComponent extends React.PureComponent {
                                             id="gui.extensionLibrary.extensionHelp"
                                         />
                                     </a>
+                                </div>
+                            ) : null}
+                            {tutorialId ? (
+                                <div className={customStyles.featuredExtensionTutorialLink}>
+                                    <button
+                                        className={customStyles.featuredExtensionTutorialBtn}
+                                        data-tutorial-id={tutorialId}
+                                        title={`Open tutorial: ${tutorialId}`}
+                                        type="button"
+                                        onClick={this.handleClickTutorial}
+                                    >
+                                        <FormattedMessage
+                                            defaultMessage="Tutorial"
+                                            description="Button text to open linked in-app tutorial"
+                                            id="gui.extensionLibrary.extensionTutorial"
+                                        />
+                                    </button>
                                 </div>
                             ) : null}
                             {buyUrl ? (
@@ -453,6 +485,7 @@ LibraryItemComponent.propTypes = {
     programMode: PropTypes.arrayOf(PropTypes.string),
     serialportRequired: PropTypes.bool,
     showPlayButton: PropTypes.bool,
+    tutorialId: PropTypes.string,
     version: PropTypes.string
 };
 

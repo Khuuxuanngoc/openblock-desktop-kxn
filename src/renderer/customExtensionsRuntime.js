@@ -4,6 +4,11 @@ import ArgumentType from 'openblock-vm/src/extension-support/argument-type';
 import BlockType from 'openblock-vm/src/extension-support/block-type';
 import Cast from 'openblock-vm/src/util/cast';
 
+import {
+    clearExtensionBlockHelp,
+    registerExtensionBlockHelp
+} from './onlineTutorialsRuntime';
+
 const SPRITE_DEV_STORAGE_KEY = 'mke_internal_sprite_builder';
 
 let cachedUserCustomExtensions = [];
@@ -100,6 +105,70 @@ const getExtensionBuilderPolicy = () => ({
 });
 
 /**
+ * Synchronize per-extension and per-block Help/Tutorial rules into `onlineTutorialsRuntime`.
+ * Per-block `blockHelp` entries take higher priority than extension-wide `tutorialId` prefixes,
+ * while `myBlockAddon` OTA rules always take highest precedence.
+ * @param {Array.<object>} [extensions] - custom or device extensions metadata list.
+ */
+const syncExtensionBlockHelpRules = (extensions = []) => {
+    clearExtensionBlockHelp();
+    if (!Array.isArray(extensions)) {
+        return;
+    }
+    extensions.forEach(ext => {
+        if (!ext || !ext.extensionId) {
+            return;
+        }
+        const extId = String(ext.extensionId).trim();
+        const defaultTutorialId = typeof ext.tutorialId === 'string' ? ext.tutorialId.trim() : '';
+        const defaultHelpUrl = typeof ext.helpLink === 'string' && ext.helpLink.trim() ?
+            ext.helpLink.trim() :
+            (typeof ext.learnMore === 'string' ? ext.learnMore.trim() : '');
+        const blockHelp = ext.blockHelp && typeof ext.blockHelp === 'object' && !Array.isArray(ext.blockHelp) ?
+            ext.blockHelp :
+            null;
+
+        if (blockHelp) {
+            Object.keys(blockHelp).forEach(opcode => {
+                const entry = blockHelp[opcode];
+                if (!entry || typeof entry !== 'object') {
+                    return;
+                }
+                const tid = typeof entry.tutorialId === 'string' && entry.tutorialId.trim() ?
+                    entry.tutorialId.trim() :
+                    defaultTutorialId;
+                const hUrl = typeof entry.helpUrl === 'string' && entry.helpUrl.trim() ?
+                    entry.helpUrl.trim() :
+                    defaultHelpUrl;
+                if (tid || hUrl) {
+                    registerExtensionBlockHelp({
+                        id: `ext:${extId}:block:${opcode}`,
+                        opcode,
+                        tutorialId: tid,
+                        tutorialStep: Number.isFinite(Number(entry.tutorialStep)) ?
+                            Math.max(0, Math.floor(Number(entry.tutorialStep))) :
+                            0,
+                        helpUrl: hUrl,
+                        priority: 10
+                    });
+                }
+            });
+        }
+
+        if (defaultTutorialId || defaultHelpUrl) {
+            registerExtensionBlockHelp({
+                id: `ext:${extId}:prefix`,
+                prefix: `${extId}_`,
+                tutorialId: defaultTutorialId,
+                tutorialStep: 0,
+                helpUrl: defaultHelpUrl,
+                priority: 0
+            });
+        }
+    });
+};
+
+/**
  * Refresh the cached list of user-installed custom extensions from the main process.
  * @param {string} [locale] - active UI locale.
  * @returns {Promise<{extensions: Array.<object>, extensionsDir: string}>} loaded extensions and dir path.
@@ -110,8 +179,10 @@ const refreshUserCustomExtensions = async (locale = 'en') => {
         cachedUserCustomExtensions = Array.isArray(result && result.extensions) ? result.extensions : [];
         cachedExtensionsDir = (result && result.extensionsDir) || '';
         hasLoadedUserExtensions = true;
+        syncExtensionBlockHelpRules(cachedUserCustomExtensions);
     } catch (err) {
         cachedUserCustomExtensions = [];
+        syncExtensionBlockHelpRules([]);
     }
     return {
         extensions: cachedUserCustomExtensions,
@@ -205,8 +276,33 @@ const loadScriptText = (code, label) => new Promise((resolve, reject) => {
 });
 
 /**
+ * Extract ordered numeric Blockly placeholder signature (e.g. `1,2` from `"addr %1 mode %2"`),
+ * or `null` if any token is zero/duplicated.
+ * @param {string} message - localized Blockly message0 text.
+ * @returns {string|null} canonical comma-joined sorted index list, or `null` when malformed.
+ */
+const getPlaceholderSignature = message => {
+    const tokens = [];
+    const seen = new Set();
+    const re = /%(\d+)/g;
+    let match = re.exec(String(message || ''));
+    while (match) {
+        const idx = Number(match[1]);
+        if (idx <= 0 || seen.has(idx)) {
+            return null;
+        }
+        seen.add(idx);
+        tokens.push(idx);
+        match = re.exec(String(message || ''));
+    }
+    tokens.sort((a, b) => a - b);
+    return tokens.join(',');
+};
+
+/**
  * Backfill newly registered Blockly extension messages into any active locales that were not defined
- * by the extension's translations.js (e.g. Vietnamese when an extension only ships en/zh/ru).
+ * by the extension's translations.js, and sanitize invalid/mismatched locale strings against English
+ * so switching locales (e.g. `vi`) cannot crash `Blockly.Block.prototype.interpolate_`.
  * @param {object} Blockly - ScratchBlocks instance.
  * @param {object} beforeLocales - snapshot of Blockly.ScratchMsgs.locales before registration.
  */
@@ -225,8 +321,11 @@ const backfillMissingBlockMessages = (Blockly, beforeLocales) => {
         }
         const prevMap = beforeLocales[loc] || {};
         Object.keys(currentMap).forEach(key => {
-            if (!(key in prevMap) && !(key in fallbackPool)) {
-                fallbackPool[key] = currentMap[key];
+            const val = currentMap[key];
+            if (typeof val === 'string' && val.trim() && (!(key in prevMap) || !(key in fallbackPool))) {
+                if (!(key in prevMap)) {
+                    fallbackPool[key] = val;
+                }
             }
         });
     };
@@ -244,8 +343,14 @@ const backfillMissingBlockMessages = (Blockly, beforeLocales) => {
             locales[loc] = {};
         }
         newKeys.forEach(key => {
-            if (typeof locales[loc][key] === 'undefined') {
-                locales[loc][key] = fallbackPool[key];
+            const baseStr = String((locales.en && locales.en[key]) || fallbackPool[key] || '');
+            const baseSig = getPlaceholderSignature(baseStr);
+            const locVal = locales[loc][key];
+            const isMissingOrEmpty = typeof locVal !== 'string' || !locVal.trim();
+            const isBrokenPlaceholders = !isMissingOrEmpty && baseSig !== null &&
+                getPlaceholderSignature(locVal) !== baseSig;
+            if (isMissingOrEmpty || isBrokenPlaceholders) {
+                locales[loc][key] = baseStr;
             }
         });
     });
@@ -254,13 +359,99 @@ const backfillMissingBlockMessages = (Blockly, beforeLocales) => {
     const activeMessages = locales[activeLocale] || fallbackPool;
     if (Blockly.Msg) {
         newKeys.forEach(key => {
-            if (typeof activeMessages[key] === 'undefined') {
-                Blockly.Msg[key] = fallbackPool[key];
-            } else {
-                Blockly.Msg[key] = activeMessages[key];
-            }
+            const val = activeMessages[key];
+            Blockly.Msg[key] = (typeof val === 'string' && val.trim()) ? val : fallbackPool[key];
         });
     }
+};
+
+/**
+ * Wrap `defineBlocks` so every custom device block's `init()` automatically cleans up and falls back
+ * to English messages (or a minimal safe block) if an unexpected locale error throws in `Flyout.show`.
+ * @param {Function|null} rawDefineBlocks - extension's `registerBlocks(Blockly)` function.
+ * @returns {Function|null} wrapped `defineBlocks` callback.
+ */
+const wrapDefineBlocksWithLocaleGuard = rawDefineBlocks => {
+    if (typeof rawDefineBlocks !== 'function') {
+        return rawDefineBlocks;
+    }
+    return Blockly => {
+        const blocksObj = Blockly && Blockly.Blocks;
+        const prevInitMap = new Map();
+        if (blocksObj) {
+            Object.keys(blocksObj).forEach(k => {
+                prevInitMap.set(k, blocksObj[k] && blocksObj[k].init);
+            });
+        }
+        const result = rawDefineBlocks(Blockly) || Blockly;
+        const updatedBlocksObj = (result && result.Blocks) || blocksObj;
+        if (!updatedBlocksObj) {
+            return result;
+        }
+        Object.keys(updatedBlocksObj).forEach(blockType => {
+            const def = updatedBlocksObj[blockType];
+            if (!def || typeof def.init !== 'function') {
+                return;
+            }
+            if (prevInitMap.get(blockType) === def.init || def.init.__mkeGuarded) {
+                return;
+            }
+            const origInit = def.init;
+            const guardedWrapper = {
+                init () {
+                    try {
+                        return origInit.call(this);
+                    } catch (err) {
+                        // eslint-disable-next-line no-console
+                        console.warn(
+                            `[MKEBlock] Block "${blockType}" init failed, retrying in English: ${err.message}`
+                        );
+                        const clearPartialBlock = blockInst => {
+                            while (blockInst.inputList && blockInst.inputList.length > 0) {
+                                blockInst.removeInput(blockInst.inputList[0].name, true);
+                            }
+                            if (blockInst.outputConnection && typeof blockInst.setOutput === 'function') {
+                                blockInst.setOutput(false);
+                            }
+                            if (blockInst.previousConnection &&
+                                typeof blockInst.setPreviousStatement === 'function') {
+                                blockInst.setPreviousStatement(false);
+                            }
+                            if (blockInst.nextConnection && typeof blockInst.setNextStatement === 'function') {
+                                blockInst.setNextStatement(false);
+                            }
+                        };
+                        clearPartialBlock(this);
+                        const locales = result && result.ScratchMsgs && result.ScratchMsgs.locales;
+                        const savedMsg = result && result.Msg;
+                        if (locales && locales.en && savedMsg) {
+                            try {
+                                result.Msg = Object.assign({}, savedMsg, locales.en);
+                                return origInit.call(this);
+                            } catch (retryErr) {
+                                // eslint-disable-next-line no-console
+                                console.error(
+                                    `[MKEBlock] Block "${blockType}" English fallback failed: ${retryErr.message}`
+                                );
+                            } finally {
+                                result.Msg = savedMsg;
+                            }
+                        }
+                        clearPartialBlock(this);
+                        if (typeof this.appendDummyInput === 'function') {
+                            this.appendDummyInput().appendField(blockType);
+                        }
+                        if (typeof this.setColour === 'function') {
+                            this.setColour('#D32F2F');
+                        }
+                    }
+                }
+            };
+            guardedWrapper.init.__mkeGuarded = true;
+            def.init = guardedWrapper.init;
+        });
+        return result;
+    };
 };
 
 const buildSpriteExtensionInstance = (extensionId, scripts, runtime, locale) => {
@@ -367,6 +558,7 @@ const patchVmCustomExtensions = (vm, getLocale) => {
 
     const extensionManager = vm.extensionManager;
     extensionManager.__customExtensionsPatched = true;
+    refreshUserCustomExtensions(typeof getLocale === 'function' ? getLocale() : 'en');
 
     const origGetExtensionsList = extensionManager.getExtensionsList.bind(extensionManager);
     extensionManager.getExtensionsList = async (extensions = []) => {
@@ -495,7 +687,7 @@ const patchVmCustomExtensions = (vm, getLocale) => {
             } : null;
 
             const deviceExtensionsRegister = {
-                defineBlocks: global.registerBlocks,
+                defineBlocks: wrapDefineBlocksWithLocaleGuard(global.registerBlocks),
                 defineGenerators: global.registerGenerators,
                 defineMessages: defineMessages
             };
@@ -521,5 +713,6 @@ export {
     refreshUserCustomExtensions,
     setAddonExtensionBuilderPolicy,
     subscribeExtensionBuilderPolicy,
+    syncExtensionBlockHelpRules,
     toggleSpriteExtensionBuilderInternal
 };

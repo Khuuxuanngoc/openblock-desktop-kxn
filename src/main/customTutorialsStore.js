@@ -9,6 +9,7 @@ import {
     imageBufferToDataUri,
     normalizeBilingualText,
     normalizeCodeLanguage,
+    normalizeRequiredExtensions,
     normalizeTags,
     normalizeTutorialPayload,
     packTutorialToMketBuffer,
@@ -189,6 +190,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
 
         const codeLanguage = normalizeCodeLanguage(step.codeLanguage);
         const code = typeof step.code === 'string' ? step.code : '';
+        const blockOpcode = typeof step.blockOpcode === 'string' ? step.blockOpcode.trim() : '';
         const deckIds = normalizeTags(step.deckIds || step.nextTutorialIds);
 
         const runtimeStepImg = stepImgRes.localizedMap ||
@@ -202,6 +204,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
             image: runtimeStepImg,
             code,
             codeLanguage,
+            blockOpcode,
             sampleProjectUrl: hasStepProj ? stepProjPath : '',
             sampleProjectName: hasStepProj ? path.basename(stepProjPath) : ''
         };
@@ -215,6 +218,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
             description: stepDesc,
             code,
             codeLanguage,
+            blockOpcode,
             imageDataUri: stepImgDataUri,
             imageRelPath: stepImgRes.relPath,
             localizedImages: stepImgRes.localizedMap,
@@ -231,6 +235,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         coverDataUri ||
         (firstStepImg ? firstStepImg.image : '');
     const tags = normalizeTags(manifest.tags);
+    const requiredExtensions = normalizeRequiredExtensions(manifest.requiredExtensions);
 
     const runtimeEntry = {
         id,
@@ -240,6 +245,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         version: typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version.trim() : '1.0.0',
         deviceId: typeof manifest.deviceId === 'string' ? manifest.deviceId.trim() : '',
         tags,
+        requiredExtensions,
         img: displayImg,
         sampleProjectUrl: hasDefaultProj ? defaultProjPath : '',
         sampleProjectName: hasDefaultProj ? path.basename(defaultProjPath) : '',
@@ -259,6 +265,7 @@ const readCustomTutorialDirectory = async tutorialDir => {
         version: runtimeEntry.version,
         deviceId: runtimeEntry.deviceId,
         tags,
+        requiredExtensions,
         imageDataUri: coverDataUri,
         imageRelPath: coverImgRes.relPath,
         localizedImages: coverImgRes.localizedMap,
@@ -395,14 +402,13 @@ const exportCustomTutorialToArchive = async (rawPayload, targetPath) => {
 };
 
 /**
- * Import one or more tutorials from a local `.mket` or `.zip` archive into `<userData>/custom-tutorials`.
- * @param {string} archivePath - path to `.mket` or `.zip` file.
+ * Import one or more tutorials from an in-memory `.mket` or `.zip` Buffer into `<userData>/custom-tutorials`.
+ * @param {Buffer} zipBuffer - raw `.mket` or `.zip` bytes.
  * @param {string} [overrideRoot] - optional root directory override.
  * @returns {Promise.<{ok: boolean, importedCount: number, firstId: string, tutorials: Array.<object>}>} import summary.
  */
-const importCustomTutorialFromArchive = async (archivePath, overrideRoot) => {
-    const buffer = await fs.readFile(archivePath);
-    const unpackedList = await unpackTutorialsFromArchiveBuffer(buffer);
+const importCustomTutorialFromBuffer = async (zipBuffer, overrideRoot) => {
+    const unpackedList = await unpackTutorialsFromArchiveBuffer(zipBuffer);
     const savedEntries = [];
     for (let i = 0; i < unpackedList.length; i++) {
         const res = await saveCustomTutorial(unpackedList[i], overrideRoot);
@@ -414,6 +420,17 @@ const importCustomTutorialFromArchive = async (archivePath, overrideRoot) => {
         firstId: savedEntries[0] ? savedEntries[0].id : '',
         tutorials: savedEntries
     };
+};
+
+/**
+ * Import one or more tutorials from a local `.mket` or `.zip` archive into `<userData>/custom-tutorials`.
+ * @param {string} archivePath - path to `.mket` or `.zip` file.
+ * @param {string} [overrideRoot] - optional root directory override.
+ * @returns {Promise.<{ok: boolean, importedCount: number, firstId: string, tutorials: Array.<object>}>} import summary.
+ */
+const importCustomTutorialFromArchive = async (archivePath, overrideRoot) => {
+    const buffer = await fs.readFile(archivePath);
+    return importCustomTutorialFromBuffer(buffer, overrideRoot);
 };
 
 const MAX_TUTORIAL_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -596,6 +613,7 @@ export {
     getCustomTutorialSources,
     getCustomTutorialsDir,
     importCustomTutorialFromArchive,
+    importCustomTutorialFromBuffer,
     listCustomGifs,
     listCustomTutorials,
     readProjectFileAttachment,

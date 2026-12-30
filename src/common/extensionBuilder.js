@@ -697,6 +697,86 @@ const contentToBlocklyMessage = (content, params) => {
 };
 
 /**
+ * Inspect numeric `%N` placeholder tokens in a Blockly message string against expected argument count.
+ * @param {string} message - converted Blockly message0 string.
+ * @param {number} argCount - number of block arguments (`args0.length`).
+ * @returns {{ok: boolean, missing: Array.<number>, duplicate: Array.<number>, outOfRange: Array.<number>}}
+ * validation summary.
+ */
+const inspectBlocklyPlaceholders = (message, argCount) => {
+    const seen = new Set();
+    const duplicate = [];
+    const outOfRange = [];
+    const re = /%(\d+)/g;
+    let match = re.exec(String(message || ''));
+    while (match) {
+        const idx = Number(match[1]);
+        if (idx <= 0 || idx > argCount) {
+            outOfRange.push(idx);
+        } else if (seen.has(idx)) {
+            duplicate.push(idx);
+        } else {
+            seen.add(idx);
+        }
+        match = re.exec(String(message || ''));
+    }
+    const missing = [];
+    for (let i = 1; i <= argCount; i++) {
+        if (!seen.has(i)) {
+            missing.push(i);
+        }
+    }
+    return {
+        ok: missing.length === 0 && duplicate.length === 0 && outOfRange.length === 0,
+        missing: missing,
+        duplicate: duplicate,
+        outOfRange: outOfRange
+    };
+};
+
+/**
+ * Validate a translated block content template against the block's canonical parameter list.
+ * Empty content is allowed (falls back cleanly to the English source content).
+ * @param {string} rawContent - translated block template entered by user.
+ * @param {Array.<object>} [params] - ordered parameter definitions from English block content.
+ * @returns {{ok: boolean, missingParams: Array.<string>, duplicateParams: Array.<string>, outOfRange: Array.<number>}}
+ * structured validation result.
+ */
+const validateTranslatedBlockContent = (rawContent, params = []) => {
+    const trimmed = String(rawContent || '').trim();
+    if (!trimmed) {
+        return {ok: true, missingParams: [], duplicateParams: [], outOfRange: []};
+    }
+    const list = Array.isArray(params) ? params : [];
+    const converted = contentToBlocklyMessage(trimmed, list);
+    const check = inspectBlocklyPlaceholders(converted, list.length);
+    return {
+        ok: check.ok,
+        missingParams: check.missing.map(i => (list[i - 1] && list[i - 1].name) || `%${i}`),
+        duplicateParams: check.duplicate.map(i => (list[i - 1] && list[i - 1].name) || `%${i}`),
+        outOfRange: check.outOfRange
+    };
+};
+
+/**
+ * Resolve a safe Blockly `message0` string for a non-English locale, falling back to English
+ * whenever placeholder indices would violate `Blockly.Block.prototype.interpolate_` invariants.
+ * @param {string} rawContent - raw translated template from `translations[loc]`.
+ * @param {Array.<object>} params - ordered block parameter definitions.
+ * @param {string} fallbackEnMessage - compiled English `message0` string.
+ * @returns {string} safe Blockly `message0` string.
+ */
+const resolveSafeDeviceBlockMessage = (rawContent, params, fallbackEnMessage) => {
+    const trimmed = String(rawContent || '').trim();
+    if (!trimmed) {
+        return fallbackEnMessage;
+    }
+    const converted = contentToBlocklyMessage(trimmed, params || []);
+    const check = inspectBlocklyPlaceholders(converted, (params || []).length);
+    return check.ok ? converted : fallbackEnMessage;
+};
+
+/**
  * Convert raw Sprite block JS body into a compilable JS function body.
  * Supports full function expressions or concise statements/expressions using `args`, `state`, `util`.
  * @param {string} rawCode - JS snippet or function.
@@ -720,6 +800,50 @@ const normalizeSpriteJsBody = rawCode => {
 };
 
 /**
+ * Collect per-block help metadata (`{ [fullOpcode]: {tutorialStep, helpUrl} }`) across categories.
+ * @param {Array.<object>} categories - builder categories list.
+ * @param {string} extensionId - normalized extension identifier.
+ * @returns {object} map of full Blockly opcode to help metadata.
+ */
+const collectBlockHelpMap = (categories = [], extensionId = '') => {
+    const blockHelpMap = {};
+    const helpUsedOpcodes = new Set();
+    categories.forEach((cat, catIdx) => {
+        const blocks = Array.isArray(cat.blocks) ? cat.blocks : [];
+        blocks.forEach((blk, blkIdx) => {
+            if (!blk || blk.shape === 'label') {
+                return;
+            }
+            const rawBlockId = sanitizeIdentifier(blk.id, `block_${catIdx + 1}_${blkIdx + 1}`);
+            let op = rawBlockId;
+            let suffix = 2;
+            while (helpUsedOpcodes.has(op)) {
+                op = `${rawBlockId}_${suffix++}`;
+            }
+            helpUsedOpcodes.add(op);
+            const fullOpcode = `${extensionId}_${op}`;
+            const hasStep = typeof blk.tutorialStep !== 'undefined' &&
+                blk.tutorialStep !== null &&
+                String(blk.tutorialStep).trim() !== '' &&
+                Number.isFinite(Number(blk.tutorialStep));
+            const parsedStep = hasStep ? Math.max(0, Math.floor(Number(blk.tutorialStep))) : null;
+            const blkHelpUrl = String(blk.helpLink || '').trim();
+            if (parsedStep !== null || blkHelpUrl) {
+                const entry = {};
+                if (parsedStep !== null) {
+                    entry.tutorialStep = parsedStep;
+                }
+                if (blkHelpUrl) {
+                    entry.helpUrl = blkHelpUrl;
+                }
+                blockHelpMap[fullOpcode] = entry;
+            }
+        });
+    });
+    return blockHelpMap;
+};
+
+/**
  * Compile a Sprite (JavaScript VM Runtime) builder project into `index.js`, `extension.js`, and `translations.js`.
  * @param {object} project - builder project with `meta.extensionTarget === 'sprite'`.
  * @param {object} [options] - extra flags (`{hasLibrary}`).
@@ -735,12 +859,24 @@ const compileSpriteBuilderProject = (project, options = {}) => {
     const learnMore = String(meta.learnMore || '').trim();
     const helpLink = String(meta.helpLink || '').trim();
     const buyUrl = String(meta.buyUrl || meta.buyLink || '').trim();
+    const tutorialId = String(meta.tutorialId || '').trim();
+    const bundledTutorial = String(options.bundledTutorial || meta.bundledTutorial || '').trim();
     const tag = EXTENSION_TAGS.includes(meta.tag) ? meta.tag : 'other';
     const iconRelPath = meta.iconRelPath || '';
     const hasLibrary = Boolean(options.hasLibrary);
 
     const categories = Array.isArray(project && project.categories) ? project.categories : [];
     const customTranslations = (project && project.translations) || {};
+    const blockHelpMap = collectBlockHelpMap(categories, extensionId);
+
+    const optionalIndexProps = [
+        learnMore ? `    learnMore: '${escapeSingleQuote(learnMore)}'` : null,
+        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'` : null,
+        buyUrl ? `    buyUrl: '${escapeSingleQuote(buyUrl)}'` : null,
+        tutorialId ? `    tutorialId: '${escapeSingleQuote(tutorialId)}'` : null,
+        bundledTutorial ? `    bundledTutorial: '${escapeSingleQuote(bundledTutorial)}'` : null,
+        Object.keys(blockHelpMap).length > 0 ? `    blockHelp: ${JSON.stringify(blockHelpMap)}` : null
+    ].filter(Boolean);
 
     // 1. index.js
     const indexLines = [
@@ -765,10 +901,8 @@ const compileSpriteBuilderProject = (project, options = {}) => {
         `    translations: 'translations.js',`,
         hasLibrary ? `    library: 'lib',` : null,
         `    official: false,`,
-        `    tags: ['${tag}']${(learnMore || helpLink || buyUrl) ? ',' : ''}`,
-        learnMore ? `    learnMore: '${escapeSingleQuote(learnMore)}'${(helpLink || buyUrl) ? ',' : ''}` : null,
-        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'${buyUrl ? ',' : ''}` : null,
-        buyUrl ? `    buyUrl: '${escapeSingleQuote(buyUrl)}'` : null,
+        `    tags: ['${tag}']${optionalIndexProps.length > 0 ? ',' : ''}`,
+        optionalIndexProps.length > 0 ? optionalIndexProps.join(',\n') : null,
         `});`,
         ``,
         `module.exports = ${extensionId};`,
@@ -1100,6 +1234,8 @@ const compileBuilderProject = (project, options = {}) => {
     const learnMore = String(meta.learnMore || '').trim();
     const helpLink = String(meta.helpLink || '').trim();
     const buyUrl = String(meta.buyUrl || meta.buyLink || '').trim();
+    const tutorialId = String(meta.tutorialId || '').trim();
+    const bundledTutorial = String(options.bundledTutorial || meta.bundledTutorial || '').trim();
     const tag = EXTENSION_TAGS.includes(meta.tag) ? meta.tag : 'other';
     const supportDevice = Array.isArray(meta.supportDevice) && meta.supportDevice.length > 0 ?
         meta.supportDevice :
@@ -1109,6 +1245,16 @@ const compileBuilderProject = (project, options = {}) => {
 
     const categories = Array.isArray(project && project.categories) ? project.categories : [];
     const customTranslations = (project && project.translations) || {};
+    const blockHelpMap = collectBlockHelpMap(categories, extensionId);
+
+    const optionalIndexProps = [
+        learnMore ? `    learnMore: '${escapeSingleQuote(learnMore)}'` : null,
+        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'` : null,
+        buyUrl ? `    buyUrl: '${escapeSingleQuote(buyUrl)}'` : null,
+        tutorialId ? `    tutorialId: '${escapeSingleQuote(tutorialId)}'` : null,
+        bundledTutorial ? `    bundledTutorial: '${escapeSingleQuote(bundledTutorial)}'` : null,
+        Object.keys(blockHelpMap).length > 0 ? `    blockHelp: ${JSON.stringify(blockHelpMap)}` : null
+    ].filter(Boolean);
 
     // 1. index.js
     const supportDeviceLiteral = supportDevice.map(dev => `'${escapeSingleQuote(dev)}'`).join(', ');
@@ -1136,10 +1282,8 @@ const compileBuilderProject = (project, options = {}) => {
         `    translations: 'translations.js',`,
         hasLibrary ? `    library: 'lib',` : null,
         `    official: false,`,
-        `    tags: ['${tag}']${(learnMore || helpLink || buyUrl) ? ',' : ''}`,
-        learnMore ? `    learnMore: '${escapeSingleQuote(learnMore)}'${(helpLink || buyUrl) ? ',' : ''}` : null,
-        helpLink ? `    helpLink: '${escapeSingleQuote(helpLink)}'${buyUrl ? ',' : ''}` : null,
-        buyUrl ? `    buyUrl: '${escapeSingleQuote(buyUrl)}'` : null,
+        `    tags: ['${tag}']${optionalIndexProps.length > 0 ? ',' : ''}`,
+        optionalIndexProps.length > 0 ? optionalIndexProps.join(',\n') : null,
         `});`,
         ``,
         `module.exports = ${extensionId};`,
@@ -1226,9 +1370,11 @@ const compileBuilderProject = (project, options = {}) => {
                 const locBlk = customTranslations[loc] &&
                     customTranslations[loc].blocks &&
                     customTranslations[loc].blocks[blk.id];
-                const translatedContent = locBlk && locBlk.content && locBlk.content.trim() ?
-                    contentToBlocklyMessage(locBlk.content, params) :
-                    message0;
+                const translatedContent = resolveSafeDeviceBlockMessage(
+                    locBlk && locBlk.content,
+                    params,
+                    message0
+                );
                 extraLocaleMessages[loc][blkMsgKey] = translatedContent;
             });
 
@@ -1730,12 +1876,245 @@ const compileBuilderProject = (project, options = {}) => {
     };
 };
 
+/**
+ * Format a human-readable block label from content text by replacing `{paramName}` with defaults/tags.
+ * @param {string} content - raw block content template.
+ * @param {Array.<object>} params - block parameters list.
+ * @returns {string} clean readable label.
+ */
+const formatStarterBlockTitle = (content, params = []) => {
+    const paramMap = new Map((params || []).map(p => [p.name, p]));
+    return String(content || '')
+        .replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (m, name) => {
+            const p = paramMap.get(name);
+            if (!p) {
+                return `[${name}]`;
+            }
+            if (p.type === 'image') {
+                return '';
+            }
+            if (p.type === 'dropdown' && Array.isArray(p.options) && p.options.length > 0) {
+                return `[${p.options[0].label || p.options[0].value || name}]`;
+            }
+            if (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') {
+                return `[${name}: ${p.defaultValue}]`;
+            }
+            return `[${name}]`;
+        })
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+};
+
+/**
+ * Substitute default parameter values into a C++/Python snippet for readable starter tutorial code.
+ * @param {string} rawCode - block code template.
+ * @param {Array.<object>} params - block parameters list.
+ * @returns {string} formatted snippet.
+ */
+const renderStarterBlockSnippet = (rawCode, params = []) => {
+    const paramMap = new Map((params || []).map(p => [p.name, p]));
+    return String(rawCode || '')
+        .replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (m, name) => {
+            const p = paramMap.get(name);
+            if (!p) {
+                return m;
+            }
+            if (p.type === 'string') {
+                return JSON.stringify(p.defaultValue || 'text');
+            }
+            if (p.type === 'dropdown') {
+                return (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') ?
+                    String(p.defaultValue) :
+                    ((p.options && p.options[0] && p.options[0].value) || '0');
+            }
+            if (p.type === 'boolean') {
+                return p.defaultValue || 'true';
+            }
+            return p.defaultValue || '0';
+        })
+        .trim();
+};
+
+/**
+ * Generate a ready-to-edit Starter Tutorial draft from an Extension Builder project.
+ * Converts extension metadata -> cover, and each non-label block -> 1 tutorial step with code snippet.
+ * Preserves existing custom images/GIFs when re-syncing an existing tutorial draft.
+ * @param {object} project - builder project object.
+ * @param {object} [options] - `{tutorialId, existingTutorial}`.
+ * @returns {{tutorial: object, blockStepMap: object}} generated draft & block->step map.
+ */
+const buildStarterTutorialFromExtension = (project = {}, options = {}) => {
+    const meta = (project && project.meta) || {};
+    const extensionId = sanitizeExtensionId(meta.extensionId, meta.name || 'customExtension');
+    const isSprite = String(meta.extensionTarget || '').toLowerCase() === EXTENSION_TARGETS.SPRITE;
+    const categories = Array.isArray(project && project.categories) ? project.categories : [];
+    const trans = (project && project.translations) || {};
+    const viTrans = trans.vi || {};
+    const existing = options.existingTutorial && typeof options.existingTutorial === 'object' ?
+        options.existingTutorial :
+        null;
+
+    const cleanTutorialId = String(options.tutorialId || meta.tutorialId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '') ||
+        `${extensionId.toLowerCase()}-guide`;
+
+    const langMode = isSprite ? 'javascript' : resolveDeviceLanguageMode(meta, categories);
+    const codeLang = langMode === 'python' ? 'python' : (langMode === 'javascript' ? 'javascript' : 'cpp');
+    const enExtName = String(meta.name || extensionId).trim() || extensionId;
+    const viExtName = (viTrans.extensionName && viTrans.extensionName.trim()) || enExtName;
+    const enExtDesc = String(meta.description || `${enExtName} extension guide.`).trim();
+    const viExtDesc = (viTrans.extensionDescription && viTrans.extensionDescription.trim()) || enExtDesc;
+
+    const existingSteps = existing && Array.isArray(existing.steps) ? existing.steps : [];
+    const usedOpcodes = new Set();
+    const steps = [];
+    const blockStepMap = {};
+
+    const shapeViMap = {
+        statement: 'Khối lệnh',
+        hat: 'Khối sự kiện (Hat)',
+        number: 'Khối giá trị số',
+        string: 'Khối chuỗi chữ',
+        boolean: 'Khối điều kiện Đúng/Sai'
+    };
+
+    categories.forEach((cat, catIdx) => {
+        const blocks = Array.isArray(cat.blocks) ? cat.blocks : [];
+        const catEn = String(cat.name || `Category ${catIdx + 1}`).trim();
+        const catVi = (viTrans.categories && viTrans.categories[cat.id] && viTrans.categories[cat.id].trim()) ||
+            catEn;
+
+        blocks.forEach((blk, blkIdx) => {
+            if (!blk || blk.shape === 'label') {
+                return;
+            }
+            const rawBlockId = sanitizeIdentifier(blk.id, `block_${catIdx + 1}_${blkIdx + 1}`);
+            let op = rawBlockId;
+            let suffix = 2;
+            while (usedOpcodes.has(op)) {
+                op = `${rawBlockId}_${suffix++}`;
+            }
+            usedOpcodes.add(op);
+            const fullOpcode = `${extensionId}_${op}`;
+            const params = syncParamsWithContent(blk.content, blk.params || []);
+
+            const blkTransVi = (viTrans.blocks && viTrans.blocks[blk.id]) || {};
+            const titleEn = formatStarterBlockTitle(blk.content || op, params) || op;
+            const titleVi = blkTransVi.content && blkTransVi.content.trim() ?
+                formatStarterBlockTitle(blkTransVi.content, params) :
+                titleEn;
+
+            const paramListStr = params
+                .filter(p => p.type !== 'image')
+                .map(p => `${p.name} (${p.type})`)
+                .join(', ');
+            const shapeNameVi = shapeViMap[blk.shape] || 'Khối lệnh';
+            const descEn = paramListStr ?
+                `Category: ${catEn}. Shape: ${blk.shape || 'statement'}. Inputs: ${paramListStr}.` :
+                `Category: ${catEn}. Shape: ${blk.shape || 'statement'}.`;
+            const descVi = paramListStr ?
+                `Nhóm: ${catVi} (${shapeNameVi}). Tham số: ${paramListStr}.` :
+                `Nhóm: ${catVi} (${shapeNameVi}).`;
+
+            const codeParts = [];
+            if (isSprite) {
+                if (blk.code && String(blk.code).trim()) {
+                    codeParts.push(String(blk.code).trim());
+                }
+            } else {
+                const usePy = langMode === 'python';
+                const incs = Array.isArray(blk.includes) ? blk.includes : [];
+                incs.forEach(inc => {
+                    const formattedInc = formatIncludeDirective(inc, usePy);
+                    if (formattedInc) {
+                        codeParts.push(formattedInc);
+                    }
+                });
+                ['declare', 'setup', 'code', 'loop'].forEach(field => {
+                    if (blk[field] && String(blk[field]).trim()) {
+                        codeParts.push(renderStarterBlockSnippet(blk[field], params));
+                    }
+                });
+            }
+
+            const stepIdx = steps.length;
+            if (blk.id) {
+                blockStepMap[blk.id] = stepIdx;
+            }
+            blockStepMap[fullOpcode] = stepIdx;
+
+            const matchedExisting = existingSteps.find(s => s && s.blockOpcode === fullOpcode) ||
+                existingSteps[stepIdx] ||
+                null;
+
+            steps.push({
+                id: (matchedExisting && matchedExisting.id) || `step-${stepIdx + 1}-${op}`,
+                blockOpcode: fullOpcode,
+                title: {
+                    vi: titleVi,
+                    en: titleEn
+                },
+                description: {
+                    vi: descVi,
+                    en: descEn
+                },
+                image: (matchedExisting && matchedExisting.image) || '',
+                imageEn: (matchedExisting && matchedExisting.imageEn) || '',
+                gifProject: (matchedExisting && matchedExisting.gifProject) || null,
+                gifProjectEn: (matchedExisting && matchedExisting.gifProjectEn) || null,
+                video: (matchedExisting && matchedExisting.video) || '',
+                code: codeParts.join('\n'),
+                codeLanguage: codeLang,
+                deckIds: (matchedExisting && Array.isArray(matchedExisting.deckIds)) ? matchedExisting.deckIds : []
+            });
+        });
+    });
+
+    const supportDevs = Array.isArray(meta.supportDevice) ?
+        meta.supportDevice.filter(d => d && d !== '*') :
+        [];
+    const primaryTag = EXTENSION_TAGS.includes(meta.tag) ? meta.tag : 'other';
+
+    return {
+        tutorial: {
+            id: cleanTutorialId,
+            name: {
+                vi: viExtName,
+                en: enExtName
+            },
+            description: {
+                vi: viExtDesc,
+                en: enExtDesc
+            },
+            author: String(meta.author || 'User').trim() || 'User',
+            tags: Array.from(new Set([primaryTag, 'extension'].filter(Boolean))),
+            deviceId: isSprite ? '' : (supportDevs[0] || ''),
+            requiredExtensions: [extensionId],
+            img: String(meta.iconDataUri || (existing && existing.img) || '').trim(),
+            steps: steps.length > 0 ? steps : [{
+                id: 'step-1',
+                title: {vi: viExtName, en: enExtName},
+                description: {vi: viExtDesc, en: enExtDesc},
+                image: '',
+                code: '',
+                codeLanguage: codeLang,
+                deckIds: []
+            }]
+        },
+        blockStepMap
+    };
+};
+
 module.exports = {
     BLOCK_SHAPES,
     BUILDER_LOCALES,
     CATEGORY_COLORS,
     EXTENSION_TARGETS,
     PARAM_TYPES,
+    buildStarterTutorialFromExtension,
     compileBuilderProject,
     contentToBlocklyMessage,
     createDefaultBuilderProject,
@@ -1744,5 +2123,7 @@ module.exports = {
     isPythonSupportDevices,
     normalizeHexColor,
     resolveDeviceLanguageMode,
-    syncParamsWithContent
+    resolveSafeDeviceBlockMessage,
+    syncParamsWithContent,
+    validateTranslatedBlockContent
 };

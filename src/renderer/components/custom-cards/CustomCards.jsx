@@ -265,6 +265,25 @@ class CustomCards extends React.Component {
                                     {deck.deviceId ? <span>Board: {deck.deviceId}</span> : null}
                                 </div>
 
+                                {Array.isArray(deck.requiredExtensions) && deck.requiredExtensions.length > 0 ? (() => {
+                                    const em = this.props.vm && this.props.vm.extensionManager;
+                                    const missing = deck.requiredExtensions.filter(extId => !(em && (
+                                        (typeof em.isDeviceExtensionLoaded === 'function' &&
+                                            em.isDeviceExtensionLoaded(extId)) ||
+                                        (typeof em.isExtensionLoaded === 'function' &&
+                                            em.isExtensionLoaded(extId))
+                                    )));
+                                    return missing.length > 0 ? (
+                                        <div className={styles.extNoticeBar}>
+                                            {`Requires extension: ${missing.join(', ')} (enable in + Extensions)`}
+                                        </div>
+                                    ) : (
+                                        <div className={classNames(styles.extNoticeBar, styles.extNoticeBarOk)}>
+                                            {`✓ Extensions ready: ${deck.requiredExtensions.join(', ')}`}
+                                        </div>
+                                    );
+                                })() : null}
+
                                 {this.state.loadedNotice ? (
                                     <div className={classNames(styles.sampleBanner, styles.sampleBannerOk)}>
                                         {this.state.loadedNotice}

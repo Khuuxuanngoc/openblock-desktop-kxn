@@ -348,6 +348,10 @@ const normalizeTutorialEntry = (rawItem, baseUrl, index = 0) => {
             .filter(Boolean) :
         ['mke', 'tutorial'];
 
+    const requiredExtensions = Array.isArray(rawItem.requiredExtensions) ?
+        rawItem.requiredExtensions.map(extId => String(extId || '').trim()).filter(Boolean) :
+        [];
+
     const stepsRaw = Array.isArray(rawItem.steps) ? rawItem.steps : [];
     const steps = stepsRaw.map(step => normalizeTutorialStep(step, baseUrl));
     if (steps.length === 0) {
@@ -367,6 +371,7 @@ const normalizeTutorialEntry = (rawItem, baseUrl, index = 0) => {
         description,
         author,
         tags,
+        requiredExtensions,
         deviceId,
         img,
         sampleProjectUrl,
@@ -599,6 +604,9 @@ const hydrateArchiveBufferToTutorials = async (archiveBuffer, cachePrefix, metaO
         const tags = (Array.isArray(meta.tags) && meta.tags.length > 0 && meta.tags[0] !== 'mke') ?
             meta.tags :
             item.tags;
+        const requiredExtensions = (Array.isArray(meta.requiredExtensions) && meta.requiredExtensions.length > 0) ?
+            meta.requiredExtensions :
+            (Array.isArray(item.requiredExtensions) ? item.requiredExtensions : []);
         const devOrigin = isBundledOfficial ?
             'official' :
             (/^https?:\/\//i.test(String(registryUrl || cleanUrl)) ?
@@ -621,6 +629,7 @@ const hydrateArchiveBufferToTutorials = async (archiveBuffer, cachePrefix, metaO
             author: meta.author || item.author,
             version: item.version || '1.0.0',
             tags: tags && tags.length > 0 ? tags : ['mke', 'tutorial'],
+            requiredExtensions,
             deviceId: meta.deviceId || item.deviceId || '',
             img: resolvedCoverImg,
             sampleProjectUrl: persistedDefault.url || meta.sampleProjectUrl || '',

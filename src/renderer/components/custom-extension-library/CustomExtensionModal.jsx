@@ -2,6 +2,7 @@ import {ipcRenderer} from 'electron';
 import bindAll from 'lodash.bindall';
 import PropTypes from 'prop-types';
 import React from 'react';
+import VM from 'openblock-vm';
 import {FormattedMessage} from 'react-intl';
 
 import Modal from 'openblock-gui/src/containers/modal.jsx';
@@ -17,20 +18,27 @@ import {
     CATEGORY_COLORS,
     EXTENSION_TARGETS,
     PARAM_TYPES,
+    buildStarterTutorialFromExtension,
     compileBuilderProject,
     createDefaultBuilderProject,
     isPythonSupportDevices,
     normalizeHexColor,
     resolveDeviceLanguageMode,
-    syncParamsWithContent
+    syncParamsWithContent,
+    validateTranslatedBlockContent
 } from '../../../common/extensionBuilder';
 import {
     getCachedUserCustomExtensionsInfo,
     isSpriteExtensionBuilderEnabled,
     subscribeExtensionBuilderPolicy
 } from '../../customExtensionsRuntime';
+import {
+    pickLocalizedField,
+    registerCustomTutorials
+} from '../../onlineTutorialsRuntime';
 
 import BlockPreview from './BlockPreview.jsx';
+import TutorialBuilderModal from '../custom-tips-library/TutorialBuilderModal.jsx';
 import {
     appendHexSuffix,
     createTimestampHex
@@ -150,6 +158,11 @@ class CustomExtensionModal extends React.Component {
             'handleEditSavedExtension',
             'handleExportSavedExtension',
             'handleDeleteSavedExtension',
+            'handleBlockTutorialStepChange',
+            'handleCreateOrSyncTutorial',
+            'handleCloseTutorialBuilder',
+            'handleTutorialBuilderSaved',
+            'handleToggleIncludeTutorial',
             'handleDismissNotice'
         ]);
 
@@ -189,6 +202,10 @@ class CustomExtensionModal extends React.Component {
             userExtensions: cached.extensions,
             extensionsDir: cached.extensionsDir,
             allowSpriteBuilder: allowSprite,
+            tutorialsList: [],
+            tutorialBuilderOpen: false,
+            tutorialStarterDraft: null,
+            includeTutorialOnExport: true,
             notice: null,
             isSaving: false
         };
@@ -235,6 +252,7 @@ class CustomExtensionModal extends React.Component {
             });
         });
         this.loadUserExtensions();
+        this.loadTutorialsList();
     }
 
     componentWillUnmount () {
@@ -1502,10 +1520,17 @@ class CustomExtensionModal extends React.Component {
             return;
         }
         const names = (result.imported || []).map(item => item.name).join(', ');
+        const importedTuts = Array.isArray(result.importedTutorials) ? result.importedTutorials : [];
+        if (importedTuts.length > 0) {
+            await this.loadTutorialsList(true);
+        }
+        const tutNote = importedTuts.length > 0 ?
+            ` + tutorial (${importedTuts.map(t => t.id).join(', ')})` :
+            '';
         this.setState({
             userExtensions: result.extensions || [],
             extensionsDir: result.extensionsDir || this.state.extensionsDir,
-            notice: {type: 'success', text: `Imported extension(s): ${names}`}
+            notice: {type: 'success', text: `Imported extension(s): ${names}${tutNote}`}
         });
         if (this.props.onExtensionsChanged) {
             await this.props.onExtensionsChanged();
@@ -1523,10 +1548,17 @@ class CustomExtensionModal extends React.Component {
             return;
         }
         const names = (result.imported || []).map(item => item.name).join(', ');
+        const importedTuts = Array.isArray(result.importedTutorials) ? result.importedTutorials : [];
+        if (importedTuts.length > 0) {
+            await this.loadTutorialsList(true);
+        }
+        const tutNote = importedTuts.length > 0 ?
+            ` + tutorial (${importedTuts.map(t => t.id).join(', ')})` :
+            '';
         this.setState({
             userExtensions: result.extensions || [],
             extensionsDir: result.extensionsDir || this.state.extensionsDir,
-            notice: {type: 'success', text: `Imported extension folder: ${names}`}
+            notice: {type: 'success', text: `Imported extension folder: ${names}${tutNote}`}
         });
         if (this.props.onExtensionsChanged) {
             await this.props.onExtensionsChanged();
@@ -1540,12 +1572,115 @@ class CustomExtensionModal extends React.Component {
         }
     }
 
-    buildSavePayload () {
+    async loadTutorialsList (syncRuntime = false) {
+        try {
+            const res = await ipcRenderer.invoke('custom-tutorials:list');
+            const list = res && res.ok && Array.isArray(res.tutorials) ? res.tutorials : [];
+            if (syncRuntime) {
+                registerCustomTutorials(list);
+            }
+            this.setState({tutorialsList: list});
+        } catch (err) {
+            // Keep existing list on IPC errors.
+        }
+    }
+
+    handleBlockTutorialStepChange (e) {
+        const raw = e.target.value;
+        this.updateSelectedBlock(blk => {
+            if (raw === '') {
+                delete blk.tutorialStep;
+            } else {
+                const parsed = Number(raw);
+                blk.tutorialStep = Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+            }
+        });
+    }
+
+    handleToggleIncludeTutorial () {
+        this.setState(prev => ({includeTutorialOnExport: !prev.includeTutorialOnExport}));
+    }
+
+    getOrderedNonLabelBlocks () {
+        const flatBlocks = [];
+        const cats = (this.state.project && this.state.project.categories) || [];
+        cats.forEach(c => {
+            (c.blocks || []).forEach(b => {
+                if (b && b.shape !== 'label') {
+                    flatBlocks.push(b);
+                }
+            });
+        });
+        return flatBlocks;
+    }
+
+    async handleCreateOrSyncTutorial () {
+        const {project} = this.state;
+        const meta = (project && project.meta) || {};
+        let existingTutorial = null;
+        if (meta.tutorialId) {
+            try {
+                const existingRes = await ipcRenderer.invoke('custom-tutorials:get-sources', meta.tutorialId);
+                if (existingRes && existingRes.ok && existingRes.tutorial) {
+                    existingTutorial = existingRes.tutorial;
+                }
+            } catch (err) {
+                // Ignore; scaffold a fresh starter draft.
+            }
+        }
+        const {tutorial, blockStepMap} = buildStarterTutorialFromExtension(project, {
+            tutorialId: meta.tutorialId || '',
+            existingTutorial
+        });
+        this.updateProject(proj => {
+            proj.meta.tutorialId = tutorial.id;
+            (proj.categories || []).forEach(cat => {
+                (cat.blocks || []).forEach(blk => {
+                    if (blk && blk.id && Object.prototype.hasOwnProperty.call(blockStepMap, blk.id)) {
+                        blk.tutorialStep = blockStepMap[blk.id];
+                    }
+                });
+            });
+        });
+        this.setState({
+            tutorialStarterDraft: tutorial,
+            tutorialBuilderOpen: true,
+            infoDrawerOpen: false
+        });
+    }
+
+    handleCloseTutorialBuilder () {
+        this.setState({tutorialBuilderOpen: false});
+    }
+
+    async handleTutorialBuilderSaved (savedTutorial) {
+        const savedId = savedTutorial && savedTutorial.id ? savedTutorial.id : '';
+        await this.loadTutorialsList(true);
+        if (savedId) {
+            this.updateProject(proj => {
+                proj.meta.tutorialId = savedId;
+            });
+        }
+        this.setState({
+            tutorialBuilderOpen: false,
+            tutorialStarterDraft: null,
+            notice: savedId ? {
+                type: 'success',
+                text: `Tutorial "${savedId}" saved & linked. Click "Save & Apply" to save block-help links.`
+            } : null
+        });
+    }
+
+    buildSavePayload (options = {}) {
         const {project, rawFiles, rawCodeMode, libFiles, originalExtensionId} = this.state;
         const extensionId = sanitizeExtensionId(project.meta.extensionId, project.meta.name || 'customExtension');
+        const bundledTutorial = options.bundledTutorial ? String(options.bundledTutorial) : '';
         const files = rawCodeMode ?
             rawFiles :
-            compileBuilderProject(project, {hasLibrary: libFiles.length > 0});
+            compileBuilderProject(project, {
+                hasLibrary: libFiles.length > 0,
+                bundledTutorial
+            });
 
         return {
             originalExtensionId: originalExtensionId,
@@ -1559,11 +1694,21 @@ class CustomExtensionModal extends React.Component {
     }
 
     async handleDownloadZip () {
-        const payload = this.buildSavePayload();
+        const meta = (this.state.project && this.state.project.meta) || {};
+        const linkedTutorialId = String(meta.tutorialId || '').trim();
+        const includeTut = Boolean(this.state.includeTutorialOnExport && linkedTutorialId);
+        const payload = this.buildSavePayload({
+            bundledTutorial: includeTut ? 'tutorial.mket' : ''
+        });
+        if (includeTut) {
+            payload.includeTutorial = true;
+            payload.tutorialId = linkedTutorialId;
+        }
         const result = await ipcRenderer.invoke('custom-extensions:export-zip', payload);
         if (result && result.ok) {
+            const extra = result.includedTutorial ? ' (with bundled tutorial.mket)' : '';
             this.setState({
-                notice: {type: 'success', text: `Exported extension archive to ${result.filePath}`}
+                notice: {type: 'success', text: `Exported extension archive${extra} to ${result.filePath}`}
             });
         } else if (result && result.error) {
             this.setState({notice: {type: 'error', text: result.error}});
@@ -1643,6 +1788,7 @@ class CustomExtensionModal extends React.Component {
                     tag: primaryTag,
                     learnMore: ext.learnMore || '',
                     helpLink: ext.helpLink || '',
+                    tutorialId: ext.tutorialId || '',
                     supportDevice: isSprite ?
                         [] :
                         (Array.isArray(ext.supportDevice) ? ext.supportDevice.slice() : ['*']),
@@ -1843,6 +1989,39 @@ class CustomExtensionModal extends React.Component {
                             value={meta.helpLink}
                             onChange={this.handleMetaFieldChange}
                         />
+                    </div>
+                    <div className={styles.field}>
+                        <label className={styles.label}>Linked In-App Tutorial</label>
+                        <div className={styles.includeInputRow}>
+                            <select
+                                className={styles.select}
+                                name="tutorialId"
+                                value={meta.tutorialId || ''}
+                                onChange={this.handleMetaFieldChange}
+                            >
+                                <option value="">-- None --</option>
+                                {(this.state.tutorialsList || []).map(tut => (
+                                    <option
+                                        key={tut.id}
+                                        value={tut.id}
+                                    >
+                                        {`${pickLocalizedField(tut.name, this.props.locale) || tut.id} (${tut.id})`}
+                                    </option>
+                                ))}
+                                {meta.tutorialId &&
+                                    !(this.state.tutorialsList || []).some(t => t.id === meta.tutorialId) ? (
+                                        <option value={meta.tutorialId}>{`${meta.tutorialId} (External)`}</option>
+                                    ) : null}
+                            </select>
+                            <button
+                                className={styles.button}
+                                title="Generate or sync a starter step-by-step tutorial from your blocks"
+                                type="button"
+                                onClick={this.handleCreateOrSyncTutorial}
+                            >
+                                + Create / Sync
+                            </button>
+                        </div>
                     </div>
                     <div className={styles.field}>
                         <label className={styles.label}>Learn More Link (Optional)</label>
@@ -2312,6 +2491,47 @@ class CustomExtensionModal extends React.Component {
                                     />
                                 </div>
                             </div>
+
+                            {currentBlock.shape === 'label' ? null : (
+                                <div className={styles.formGrid}>
+                                    <div className={styles.field}>
+                                        <label className={styles.label}>Right-Click Tutorial Step</label>
+                                        <select
+                                            className={styles.select}
+                                            value={(typeof currentBlock.tutorialStep === 'undefined' ||
+                                                currentBlock.tutorialStep === null ||
+                                                currentBlock.tutorialStep === '') ?
+                                                '' :
+                                                String(currentBlock.tutorialStep)}
+                                            onChange={this.handleBlockTutorialStepChange}
+                                        >
+                                            <option value="">Extension Default (Step 1)</option>
+                                            {this.getOrderedNonLabelBlocks().map((b, sIdx) => {
+                                                const snippet = String(b.content || b.id || '').slice(0, 36);
+                                                return (
+                                                    <option
+                                                        key={`step-${b.id || sIdx}-${sIdx}`}
+                                                        value={String(sIdx)}
+                                                    >
+                                                        {`Step ${sIdx + 1}: ${snippet}`}
+                                                    </option>
+                                                );
+                                            })}
+                                        </select>
+                                    </div>
+                                    <div className={styles.field}>
+                                        <label className={styles.label}>Block Help URL (Override)</label>
+                                        <input
+                                            className={styles.input}
+                                            name="helpLink"
+                                            placeholder="Optional https://... for this block"
+                                            type="text"
+                                            value={currentBlock.helpLink || ''}
+                                            onChange={this.handleBlockFieldChange}
+                                        />
+                                    </div>
+                                </div>
+                            )}
 
                             <div className={`${styles.field} ${styles.contentFieldWrap}`}>
                                 <div className={styles.labelRow}>
@@ -3236,24 +3456,42 @@ class CustomExtensionModal extends React.Component {
                                     </td>
                                 </tr>
                                 {(cat.blocks || []).filter(b => b.shape !== 'label')
-                                    .map(blk => (
-                                        <tr key={`tr-blk-${blk.id}`}>
-                                            <td>{`Block: ${blk.id}`}</td>
-                                            <td>{blk.content}</td>
-                                            <td>
-                                                <input
-                                                    className={styles.input}
-                                                    data-blk-id={blk.id}
-                                                    placeholder={blk.content}
-                                                    type="text"
-                                                    value={(locData.blocks &&
-                                                        locData.blocks[blk.id] &&
-                                                        locData.blocks[blk.id].content) || ''}
-                                                    onChange={this.handleTransBlockContentChange}
-                                                />
-                                            </td>
-                                        </tr>
-                                    ))}
+                                    .map(blk => {
+                                        const blkTransVal = (locData.blocks &&
+                                            locData.blocks[blk.id] &&
+                                            locData.blocks[blk.id].content) || '';
+                                        const blkParams = syncParamsWithContent(blk.content, blk.params || []);
+                                        const transCheck = validateTranslatedBlockContent(blkTransVal, blkParams);
+                                        return (
+                                            <tr key={`tr-blk-${blk.id}`}>
+                                                <td>{`Block: ${blk.id}`}</td>
+                                                <td>{blk.content}</td>
+                                                <td>
+                                                    <input
+                                                        className={styles.input}
+                                                        data-blk-id={blk.id}
+                                                        placeholder={blk.content}
+                                                        type="text"
+                                                        value={blkTransVal}
+                                                        onChange={this.handleTransBlockContentChange}
+                                                    />
+                                                    {transCheck.ok ? null : (
+                                                        <div
+                                                            style={{
+                                                                color: '#b91c1c',
+                                                                fontSize: '11px',
+                                                                marginTop: '3px'
+                                                            }}
+                                                        >
+                                                            {`Placeholder mismatch (keep {${
+                                                                blkParams.map(p => p.name).join('}, {')
+                                                            }})`}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
                             </React.Fragment>
                         ))}
                     </tbody>
@@ -3374,6 +3612,19 @@ class CustomExtensionModal extends React.Component {
                             >
                                 Download (.zip)
                             </button>
+                            {meta.tutorialId ? (
+                                <label
+                                    className={styles.checkboxLabel}
+                                    title="Embed linked tutorial.mket into the exported .zip archive"
+                                >
+                                    <input
+                                        checked={this.state.includeTutorialOnExport}
+                                        type="checkbox"
+                                        onChange={this.handleToggleIncludeTutorial}
+                                    />
+                                    + .mket
+                                </label>
+                            ) : null}
                             <button
                                 className={`${styles.button} ${styles.buttonPrimary}`}
                                 disabled={isSaving}
@@ -3449,6 +3700,18 @@ class CustomExtensionModal extends React.Component {
                             onSave={this.handleCodeModalSave}
                         />
                     ) : null}
+                    <TutorialBuilderModal
+                        customTutorials={this.state.tutorialsList}
+                        defaultDeviceId={this.isSpriteProject() ?
+                            '' :
+                            ((((this.state.project && this.state.project.meta) || {}).supportDevice || [])[0] || '')}
+                        initialDraft={this.state.tutorialStarterDraft}
+                        locale={this.props.locale}
+                        visible={this.state.tutorialBuilderOpen}
+                        vm={this.props.vm}
+                        onClose={this.handleCloseTutorialBuilder}
+                        onSaved={this.handleTutorialBuilderSaved}
+                    />
                 </div>
             </Modal>
         );
@@ -3458,6 +3721,7 @@ class CustomExtensionModal extends React.Component {
 CustomExtensionModal.propTypes = {
     defaultPreset: PropTypes.oneOf(['arduino', 'micropython', 'hybrid', 'sprite']),
     locale: PropTypes.string,
+    vm: PropTypes.instanceOf(VM),
     onBeforeDeleteExtension: PropTypes.func,
     onExtensionsChanged: PropTypes.func,
     onRequestClose: PropTypes.func.isRequired

@@ -1,4 +1,5 @@
 import {ipcRenderer} from 'electron';
+import JSZip from 'jszip';
 
 const onlineDecksMap = {};
 const customDecksMap = {};
@@ -188,6 +189,44 @@ const loadSampleProjectIntoVm = async ({vm, projectUrl, tutorialId, tutorialName
         }
 
         const arrayBuffer = base64ToArrayBuffer(res.base64);
+
+        // Pre-validate required device extensions BEFORE calling vm.loadProject() so a missing
+        // extension never leaves the workspace half-loaded in a broken Stage/target state.
+        try {
+            const sampleZip = await JSZip.loadAsync(arrayBuffer);
+            const projJsonFile = sampleZip.file('project.json');
+            if (projJsonFile) {
+                const projJson = JSON.parse(await projJsonFile.async('string'));
+                const neededDeviceExts = Array.isArray(projJson && projJson.deviceExtensions) ?
+                    projJson.deviceExtensions.filter(Boolean) :
+                    [];
+                if (neededDeviceExts.length > 0 && vm.extensionManager &&
+                    typeof vm.extensionManager.getDeviceExtensionsList === 'function') {
+                    const available = await vm.extensionManager.getDeviceExtensionsList();
+                    const availableSet = new Set(
+                        (Array.isArray(available) ? available : [])
+                            .map(item => item && item.extensionId)
+                            .filter(Boolean)
+                    );
+                    const missing = neededDeviceExts.filter(extId =>
+                        !availableSet.has(extId) &&
+                        !(typeof vm.extensionManager.isDeviceExtensionLoaded === 'function' &&
+                            vm.extensionManager.isDeviceExtensionLoaded(extId))
+                    );
+                    if (missing.length > 0) {
+                        const errorMsg = `Missing required extension(s): ${missing.join(', ')}. ` +
+                            'Please import/enable the extension in "+ Extensions" first.';
+                        SAMPLE_CARD_STATUS.loadingTutorialId = null;
+                        SAMPLE_CARD_STATUS.error = errorMsg;
+                        emitSampleState();
+                        return {ok: false, error: errorMsg};
+                    }
+                }
+            }
+        } catch (precheckErr) {
+            // Non-zip / malformed project will be reported cleanly by vm.loadProject below.
+        }
+
         await vm.loadProject(arrayBuffer);
 
         if (typeof onSetProjectTitle === 'function') {
@@ -204,7 +243,9 @@ const loadSampleProjectIntoVm = async ({vm, projectUrl, tutorialId, tutorialName
             fromCache: Boolean(res.fromCache)
         };
     } catch (err) {
-        const errorMsg = err.message || 'Unable to load sample project file.';
+        const errorMsg = (err && err.message) ?
+            err.message :
+            (typeof err === 'string' && err.trim() ? err : 'Unable to load sample project file.');
         SAMPLE_CARD_STATUS.loadingTutorialId = null;
         SAMPLE_CARD_STATUS.error = errorMsg;
         emitSampleState();
@@ -245,6 +286,7 @@ const BUILTIN_BLOCK_HELP_RULES = [
 ];
 
 const addonHelpRules = new Map();
+const extensionHelpRules = new Map();
 let addonRuleSeq = 0;
 
 /**
@@ -360,17 +402,44 @@ const registerBlockHelp = (ruleOrMap, maybeMeta) => {
 const unregisterBlockHelp = ruleId => addonHelpRules.delete(String(ruleId || '').trim());
 
 /**
- * Clear all OTA-registered block-help overrides while preserving built-in MKE defaults.
+ * Clear all OTA-registered block-help overrides while preserving built-in MKE and extension defaults.
  */
 const clearAddonBlockHelp = () => {
     addonHelpRules.clear();
 };
 
 /**
- * Inspect currently active block-help rules (OTA overrides followed by built-in rules).
+ * Register a block-help rule originating from an installed custom/builder extension.
+ * Extension rules have lower precedence than `myBlockAddon` OTA rules and built-in rules,
+ * and survive `clearAddonBlockHelp()` reloads.
+ * @param {object} rule - `{id, opcode, opcodes, prefix, match, tutorialId, tutorialStep, helpUrl, helpLabel}`.
+ */
+const registerExtensionBlockHelp = rule => {
+    if (!rule || typeof rule !== 'object') {
+        return;
+    }
+    const cleanId = String(rule.id || rule.opcode || rule.prefix || `ext_${addonRuleSeq++}`).trim();
+    const record = Object.assign({}, rule, {
+        id: cleanId,
+        _order: ++addonRuleSeq
+    });
+    extensionHelpRules.set(cleanId, record);
+};
+
+/**
+ * Clear all extension-registered block-help rules (e.g. before re-syncing custom extensions).
+ */
+const clearExtensionBlockHelp = () => {
+    extensionHelpRules.clear();
+};
+
+/**
+ * Inspect currently active block-help rules (OTA overrides, built-in rules, then extension rules).
  * @returns {Array.<object>} rule snapshot.
  */
-const getBlockHelpRules = () => Array.from(addonHelpRules.values()).concat(BUILTIN_BLOCK_HELP_RULES);
+const getBlockHelpRules = () => Array.from(addonHelpRules.values())
+    .concat(BUILTIN_BLOCK_HELP_RULES)
+    .concat(Array.from(extensionHelpRules.values()));
 
 const doesRuleMatchBlock = (rule, block, ctx) => {
     if (!rule || !block) {
@@ -410,10 +479,17 @@ const resolveBlockHelp = (block, ctx = {}) => {
         const pDiff = (Number(b.priority) || 0) - (Number(a.priority) || 0);
         return pDiff === 0 ? ((b._order || 0) - (a._order || 0)) : pDiff;
     });
+    const orderedExt = Array.from(extensionHelpRules.values()).sort((a, b) => {
+        const pDiff = (Number(b.priority) || 0) - (Number(a.priority) || 0);
+        return pDiff === 0 ? ((b._order || 0) - (a._order || 0)) : pDiff;
+    });
 
     let matched = orderedAddon.find(rule => doesRuleMatchBlock(rule, block, ctx)) || null;
     if (!matched) {
         matched = BUILTIN_BLOCK_HELP_RULES.find(rule => doesRuleMatchBlock(rule, block, ctx)) || null;
+    }
+    if (!matched) {
+        matched = orderedExt.find(rule => doesRuleMatchBlock(rule, block, ctx)) || null;
     }
 
     if (matched && matched.hidden) {
@@ -454,6 +530,7 @@ export {
     arrayBufferToBase64,
     base64ToArrayBuffer,
     clearAddonBlockHelp,
+    clearExtensionBlockHelp,
     getBlockHelpRules,
     getMergedDeckContent,
     loadSampleProjectIntoVm,
@@ -462,6 +539,7 @@ export {
     registerBlockHelp,
     registerCustomTutorials,
     registerDeckOpener,
+    registerExtensionBlockHelp,
     registerOnlineTutorials,
     resolveBlockHelp,
     subscribeOnlineTutorials,

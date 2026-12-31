@@ -1265,3 +1265,128 @@
     color: #64748b;
     font-weight: 500;
 }
+
+.preview-checkbox-slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.05rem;
+    height: 1.05rem;
+    border-radius: 3px;
+    background-color: #ffffff;
+    border: 1.5px solid rgba(15, 23, 42, 0.35);
+    color: #0f172a;
+    font-size: 0.72rem;
+    font-weight: 800;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.preview-checkbox-checked {
+    background-color: #ffffff;
+    color: #16a34a;
+}
+
+.preview-attached-reporter {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid rgba(0, 0, 0, 0.25);
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 600;
+    max-width: 11rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.preview-attached-boolean {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.7rem;
+    clip-path: polygon(7px 0%, calc(100% - 7px) 0%, 100% 50%, calc(100% - 7px) 100%, 7px 100%, 0% 50%);
+    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 600;
+    max-width: 11rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.preview-wrap-if-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.5rem;
+    border-radius: 999px;
+    background-color: #fef3c7;
+    border: 1px solid #f59e0b;
+    color: #92400e;
+    font-size: 0.68rem;
+    font-weight: 700;
+    margin-right: 0.55rem;
+    flex-shrink: 0;
+}
+
+.checkbox-toggle-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #1e293b;
+    cursor: pointer;
+    user-select: none;
+}
+
+.checkbox-toggle-row input {
+    width: 0.95rem;
+    height: 0.95rem;
+    accent-color: #2563eb;
+    cursor: pointer;
+}
+
+.toolbox-preset-box {
+    border-top: 1px solid #e2e8f0;
+    padding: 0.55rem 0.6rem;
+    background-color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.toolbox-preset-card {
+    border: 1px solid #cbd5e1;
+    border-radius: 0.35rem;
+    background-color: #ffffff;
+    padding: 0.45rem 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.toolbox-preset-header {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.toolbox-preset-step-row {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.toolbox-preset-step-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #475569;
+    background-color: #f1f5f9;
+    border-radius: 0.2rem;
+    padding: 0.1rem 0.32rem;
+    flex-shrink: 0;
+}

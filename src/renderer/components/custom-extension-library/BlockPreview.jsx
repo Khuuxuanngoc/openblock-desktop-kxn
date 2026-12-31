@@ -5,6 +5,7 @@ import {
     darkenHexColor,
     midiNoteToLabel,
     normalizeAngleValue,
+    normalizeCheckboxValue,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,
@@ -134,6 +135,47 @@ const buildScratchBlockSvg = (shape, width, bodyHeight) => {
         };
     }
 
+    if (shape === 'c_block') {
+        const topH = h;
+        const mouthH = 26;
+        const footH = 24;
+        const spineW = 16;
+        const footW = Math.max(112, Math.min(w, 148));
+        const totalH = topH + mouthH + footH;
+        const path = [
+            `M 0,4`,
+            `A 4,4 0 0,1 4,0`,
+            `H 12`,
+            NOTCH_PATH_LEFT,
+            `H ${w - 4}`,
+            `a 4,4 0 0,1 4,4`,
+            `V ${topH - 4}`,
+            `a 4,4 0 0,1 -4,4`,
+            `H ${spineW + 48}`,
+            NOTCH_PATH_RIGHT,
+            `H ${spineW + 4}`,
+            `a 4,4 0 0,0 -4,4`,
+            `V ${topH + mouthH - 4}`,
+            `a 4,4 0 0,0 4,4`,
+            `H ${footW - 4}`,
+            `a 4,4 0 0,1 4,4`,
+            `V ${totalH - 4}`,
+            `a 4,4 0 0,1 -4,4`,
+            `H 48`,
+            NOTCH_PATH_RIGHT,
+            `H 4`,
+            `a 4,4 0 0,1 -4,-4`,
+            `Z`
+        ].join(' ');
+        return {
+            path,
+            svgW: w + 2,
+            svgH: totalH + 10,
+            bodyTop: 6,
+            bodyH: topH - 6
+        };
+    }
+
     // Default: statement (command) block with Scratch top & bottom puzzle notches
     const path = [
         `M 0,4`,
@@ -193,7 +235,7 @@ class BlockPreview extends React.Component {
     }
 
     render () {
-        const {block, color} = this.props;
+        const {allBlocks, block, color} = this.props;
         const bgColor = normalizeHexColor(color, '#00BFA5');
         const borderColor = darkenHexColor(bgColor, 0.22);
 
@@ -214,15 +256,26 @@ class BlockPreview extends React.Component {
         const shape = block.shape || 'statement';
         const tokens = tokenizeContent(block.content || 'my block', block.params || []);
         const padX = shape === 'boolean' ? 24 : (shape === 'number' || shape === 'string' ? 18 : 14);
-        const padY = shape === 'statement' ? 16 : 12;
+        const padY = (shape === 'statement' || shape === 'c_block') ? 16 : 12;
         const metrics = buildScratchBlockSvg(
             shape,
             this.state.contentWidth + (padX * 2),
             this.state.contentHeight + padY
         );
+        const attachedLookup = new Map();
+        (allBlocks || []).forEach(b => {
+            if (b && b.id && !attachedLookup.has(b.id)) {
+                attachedLookup.set(b.id, b);
+            }
+        });
 
         return (
             <div className={styles.previewWrap}>
+                {shape === 'boolean' && block.wrapInControlIf ? (
+                    <span className={styles.previewWrapIfBadge}>
+                        {'Toolbox: if <...> then'}
+                    </span>
+                ) : null}
                 <div
                     className={styles.previewSvgStage}
                     style={{
@@ -427,6 +480,44 @@ class BlockPreview extends React.Component {
                                         </span>
                                     );
                                 }
+                                if (p.type === 'checkbox') {
+                                    const isChecked = normalizeCheckboxValue(p.defaultValue, true);
+                                    return (
+                                        <span
+                                            className={isChecked ?
+                                                `${styles.previewCheckboxSlot} ${styles.previewCheckboxChecked}` :
+                                                styles.previewCheckboxSlot}
+                                            key={`prm-${idx}`}
+                                        >
+                                            {isChecked ? '✓' : ''}
+                                        </span>
+                                    );
+                                }
+                                const attachedTarget = (
+                                    (p.type === 'number' || p.type === 'string' || p.type === 'boolean') &&
+                                    p.attachedBlockId
+                                ) ? attachedLookup.get(p.attachedBlockId) : null;
+                                if (attachedTarget) {
+                                    const attColor = normalizeHexColor(attachedTarget.color, bgColor);
+                                    const attBorder = darkenHexColor(attColor, 0.22);
+                                    const attLabel = String(attachedTarget.content || attachedTarget.id || '')
+                                        .replace(/\{[^}]+\}/g, '…')
+                                        .trim();
+                                    return (
+                                        <span
+                                            className={attachedTarget.shape === 'boolean' ?
+                                                styles.previewAttachedBoolean :
+                                                styles.previewAttachedReporter}
+                                            key={`prm-${idx}`}
+                                            style={{
+                                                backgroundColor: attColor,
+                                                borderColor: attBorder
+                                            }}
+                                        >
+                                            {attLabel || attachedTarget.id}
+                                        </span>
+                                    );
+                                }
                                 if (p.type === 'boolean') {
                                     return (
                                         <span
@@ -456,9 +547,16 @@ class BlockPreview extends React.Component {
 }
 
 BlockPreview.propTypes = {
+    allBlocks: PropTypes.arrayOf(PropTypes.shape({
+        color: PropTypes.string,
+        content: PropTypes.string,
+        id: PropTypes.string,
+        shape: PropTypes.string
+    })),
     block: PropTypes.shape({
         content: PropTypes.string,
         params: PropTypes.arrayOf(PropTypes.shape({
+            attachedBlockId: PropTypes.string,
             defaultValue: PropTypes.string,
             imageDataUri: PropTypes.string,
             matrixHeight: PropTypes.number,
@@ -476,7 +574,8 @@ BlockPreview.propTypes = {
             step: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
             type: PropTypes.string
         })),
-        shape: PropTypes.string
+        shape: PropTypes.string,
+        wrapInControlIf: PropTypes.bool
     }),
     color: PropTypes.string
 };

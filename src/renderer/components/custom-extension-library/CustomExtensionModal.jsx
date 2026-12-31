@@ -29,6 +29,7 @@ import {
     midiNoteToFreq,
     midiNoteToLabel,
     normalizeAngleValue,
+    normalizeCheckboxValue,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,
@@ -117,6 +118,7 @@ class CustomExtensionModal extends React.Component {
             'handleMoveBlock',
             'handleDeleteBlock',
             'handleBlockFieldChange',
+            'handleBlockWrapIfToggle',
             'handleBlockContentChange',
             'handleContentKeyDown',
             'handlePickAtParam',
@@ -125,6 +127,14 @@ class CustomExtensionModal extends React.Component {
             'handleParamNameChange',
             'handleParamTypeChange',
             'handleParamDefaultChange',
+            'handleParamCheckboxToggle',
+            'handleParamAttachedBlockChange',
+            'handleAddToolboxPreset',
+            'handleDeleteToolboxPreset',
+            'handleToolboxPresetModeChange',
+            'handleToolboxPresetStepChange',
+            'handleAddToolboxPresetStep',
+            'handleRemoveToolboxPresetStep',
             'handlePickParamImage',
             'handleClearParamImage',
             'handleParamSizeChange',
@@ -793,6 +803,17 @@ class CustomExtensionModal extends React.Component {
         });
     }
 
+    handleBlockWrapIfToggle (e) {
+        const checked = Boolean(e.target.checked);
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            if (blk) {
+                blk.wrapInControlIf = checked;
+            }
+        });
+    }
+
     handleBlockContentChange (e) {
         const nextContent = e.target.value;
         const cursorPos = typeof e.target.selectionStart === 'number' ?
@@ -836,6 +857,7 @@ class CustomExtensionModal extends React.Component {
                 dropdown: 'option',
                 string: 'text',
                 image: 'icon',
+                checkbox: 'checked',
                 color: 'color',
                 matrix: 'matrix',
                 pin: 'pin',
@@ -960,14 +982,23 @@ class CustomExtensionModal extends React.Component {
                 param.defaultValue = String(normalizeAngleValue(param.defaultValue, 90));
             } else if (nextType === 'note') {
                 param.defaultValue = String(normalizeMidiNote(param.defaultValue, 60));
+            } else if (nextType === 'checkbox') {
+                param.defaultValue = normalizeCheckboxValue(param.defaultValue, true) ? 'true' : 'false';
+                param.attachedBlockId = '';
             } else if (nextType === 'slider') {
                 const sliderCfg = normalizeSliderConfig(Object.assign({}, defaults, param));
                 param.min = sliderCfg.min;
                 param.max = sliderCfg.max;
                 param.step = sliderCfg.step;
                 param.defaultValue = sliderCfg.defaultValue;
-            } else if (!param.defaultValue) {
-                param.defaultValue = defaults.defaultValue;
+                param.attachedBlockId = '';
+            } else {
+                if (nextType !== 'number' && nextType !== 'string' && nextType !== 'boolean') {
+                    param.attachedBlockId = '';
+                }
+                if (!param.defaultValue) {
+                    param.defaultValue = defaults.defaultValue;
+                }
             }
         });
     }
@@ -980,6 +1011,137 @@ class CustomExtensionModal extends React.Component {
             const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
             if (param) {
                 param.defaultValue = value;
+            }
+        });
+    }
+
+    handleParamCheckboxToggle (e) {
+        const checked = Boolean(e.target.checked);
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.defaultValue = checked ? 'true' : 'false';
+            }
+        });
+    }
+
+    handleParamAttachedBlockChange (e) {
+        const nextId = e.target.value || '';
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.attachedBlockId = nextId;
+            }
+        });
+    }
+
+    getAllExtensionBlocks () {
+        const cats = (this.state.project && this.state.project.categories) || [];
+        const list = [];
+        cats.forEach(cat => {
+            const catColor = normalizeHexColor(cat && cat.color, '#00BFA5');
+            ((cat && cat.blocks) || []).forEach(blk => {
+                if (blk && blk.shape !== 'label' && blk.id) {
+                    list.push({
+                        id: blk.id,
+                        content: blk.content || blk.id,
+                        shape: blk.shape || 'statement',
+                        color: catColor
+                    });
+                }
+            });
+        });
+        return list;
+    }
+
+    handleAddToolboxPreset () {
+        const allBlocks = this.getAllExtensionBlocks();
+        const boolBlocks = allBlocks.filter(b => b.shape === 'boolean');
+        const defaultStep1 = (boolBlocks[0] && boolBlocks[0].id) || (allBlocks[0] && allBlocks[0].id) || '';
+        const defaultStep2 = (boolBlocks[1] && boolBlocks[1].id) ||
+            (allBlocks[1] && allBlocks[1].id) ||
+            defaultStep1;
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            if (!cat) {
+                return;
+            }
+            if (!Array.isArray(cat.toolboxPresets)) {
+                cat.toolboxPresets = [];
+            }
+            const presetSuffix = Date.now()
+                .toString(36)
+                .slice(-5);
+            cat.toolboxPresets.push({
+                id: `preset_${presetSuffix}`,
+                mode: 'nested_if',
+                blocks: defaultStep1 ? (defaultStep2 ? [defaultStep1, defaultStep2] : [defaultStep1]) : []
+            });
+        });
+    }
+
+    handleDeleteToolboxPreset (e) {
+        const presetIdx = Number(e.currentTarget.getAttribute('data-preset-index'));
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            if (cat && Array.isArray(cat.toolboxPresets)) {
+                cat.toolboxPresets.splice(presetIdx, 1);
+            }
+        });
+    }
+
+    handleToolboxPresetModeChange (e) {
+        const presetIdx = Number(e.currentTarget.getAttribute('data-preset-index'));
+        const nextMode = e.target.value === 'chain' ? 'chain' : 'nested_if';
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            if (cat && Array.isArray(cat.toolboxPresets) && cat.toolboxPresets[presetIdx]) {
+                cat.toolboxPresets[presetIdx].mode = nextMode;
+            }
+        });
+    }
+
+    handleToolboxPresetStepChange (e) {
+        const presetIdx = Number(e.currentTarget.getAttribute('data-preset-index'));
+        const stepIdx = Number(e.currentTarget.getAttribute('data-step-index'));
+        const nextBlockId = e.target.value || '';
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const preset = cat && Array.isArray(cat.toolboxPresets) && cat.toolboxPresets[presetIdx];
+            if (preset && Array.isArray(preset.blocks)) {
+                preset.blocks[stepIdx] = nextBlockId;
+            }
+        });
+    }
+
+    handleAddToolboxPresetStep (e) {
+        const presetIdx = Number(e.currentTarget.getAttribute('data-preset-index'));
+        const allBlocks = this.getAllExtensionBlocks();
+        const fallbackId = (allBlocks[0] && allBlocks[0].id) || '';
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const preset = cat && Array.isArray(cat.toolboxPresets) && cat.toolboxPresets[presetIdx];
+            if (preset) {
+                if (!Array.isArray(preset.blocks)) {
+                    preset.blocks = [];
+                }
+                preset.blocks.push(fallbackId);
+            }
+        });
+    }
+
+    handleRemoveToolboxPresetStep (e) {
+        const presetIdx = Number(e.currentTarget.getAttribute('data-preset-index'));
+        const stepIdx = Number(e.currentTarget.getAttribute('data-step-index'));
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const preset = cat && Array.isArray(cat.toolboxPresets) && cat.toolboxPresets[presetIdx];
+            if (preset && Array.isArray(preset.blocks)) {
+                preset.blocks.splice(stepIdx, 1);
             }
         });
     }
@@ -2690,6 +2852,106 @@ class CustomExtensionModal extends React.Component {
                             +
                         </button>
                     </div>
+                    {(!this.isSpriteProject() && currentCategory) ? (() => {
+                        const presets = Array.isArray(currentCategory.toolboxPresets) ?
+                            currentCategory.toolboxPresets :
+                            [];
+                        const allExtBlocks = this.getAllExtensionBlocks();
+                        return (
+                            <div className={styles.toolboxPresetBox}>
+                                <div className={styles.labelRow}>
+                                    <span className={styles.label}>
+                                        {`Toolbox Presets (${presets.length})`}
+                                    </span>
+                                    <button
+                                        className={`${styles.button} ${styles.buttonSmall}`}
+                                        disabled={allExtBlocks.length === 0}
+                                        title="Add compound preset (nested if or block chain)"
+                                        type="button"
+                                        onClick={this.handleAddToolboxPreset}
+                                    >
+                                        + Preset
+                                    </button>
+                                </div>
+                                {presets.length === 0 ? (
+                                    <span className={styles.hint}>
+                                        Ghép lồng 2 khối if hoặc chuỗi khối trong toolbox.js (như MFRC522).
+                                    </span>
+                                ) : presets.map((preset, presetIdx) => (
+                                    <div
+                                        className={styles.toolboxPresetCard}
+                                        key={preset.id || `preset-${presetIdx}`}
+                                    >
+                                        <div className={styles.toolboxPresetHeader}>
+                                            <select
+                                                className={styles.select}
+                                                data-preset-index={presetIdx}
+                                                value={preset.mode === 'chain' ? 'chain' : 'nested_if'}
+                                                onChange={this.handleToolboxPresetModeChange}
+                                            >
+                                                <option value="nested_if">Nested if / C-block</option>
+                                                <option value="chain">Block Chain (&lt;next&gt;)</option>
+                                            </select>
+                                            <button
+                                                className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
+                                                data-preset-index={presetIdx}
+                                                title="Delete preset"
+                                                type="button"
+                                                onClick={this.handleDeleteToolboxPreset}
+                                            >
+                                                ×
+                                            </button>
+                                        </div>
+                                        {(preset.blocks || []).map((stepBlockId, stepIdx) => (
+                                            <div
+                                                className={styles.toolboxPresetStepRow}
+                                                key={`p-${presetIdx}-s-${stepIdx}`}
+                                            >
+                                                <span className={styles.toolboxPresetStepBadge}>
+                                                    {preset.mode === 'chain' ? `#${stepIdx + 1}` : `L${stepIdx + 1}`}
+                                                </span>
+                                                <select
+                                                    className={styles.select}
+                                                    data-preset-index={presetIdx}
+                                                    data-step-index={stepIdx}
+                                                    value={stepBlockId || ''}
+                                                    onChange={this.handleToolboxPresetStepChange}
+                                                >
+                                                    <option value="">-- Select block --</option>
+                                                    {allExtBlocks.map(b => (
+                                                        <option
+                                                            key={`opt-${b.id}`}
+                                                            value={b.id}
+                                                        >
+                                                            {`${b.content} (${b.shape})`}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <button
+                                                    className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
+                                                    data-preset-index={presetIdx}
+                                                    data-step-index={stepIdx}
+                                                    title="Remove step"
+                                                    type="button"
+                                                    onClick={this.handleRemoveToolboxPresetStep}
+                                                >
+                                                    ×
+                                                </button>
+                                            </div>
+                                        ))}
+                                        <button
+                                            className={`${styles.button} ${styles.buttonSmall}`}
+                                            data-preset-index={presetIdx}
+                                            type="button"
+                                            onClick={this.handleAddToolboxPresetStep}
+                                        >
+                                            + Add Step
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        );
+                    })() : null}
                 </div>
 
                 <div className={styles.columnCard}>
@@ -2699,6 +2961,7 @@ class CustomExtensionModal extends React.Component {
                     {currentBlock ? (
                         <div className={styles.settingsScroll}>
                             <BlockPreview
+                                allBlocks={this.getAllExtensionBlocks()}
                                 block={currentBlock}
                                 color={currentCategory ? currentCategory.color : '#00BFA5'}
                             />
@@ -2733,6 +2996,23 @@ class CustomExtensionModal extends React.Component {
                                     />
                                 </div>
                             </div>
+
+                            {(!this.isSpriteProject() && currentBlock.shape === 'boolean') ? (
+                                <div className={styles.field}>
+                                    <label className={styles.checkboxToggleRow}>
+                                        <input
+                                            checked={Boolean(currentBlock.wrapInControlIf)}
+                                            type="checkbox"
+                                            onChange={this.handleBlockWrapIfToggle}
+                                        />
+                                        <span>Wrap in control_if (nếu &lt;...&gt; thì) in Toolbox</span>
+                                    </label>
+                                    <span className={styles.hint}>
+                                        Xuất khối này trong <code>toolbox.js</code> nằm sẵn bên trong khối
+                                        {' '}<code>control_if</code> (giống MFRC522).
+                                    </span>
+                                </div>
+                            ) : null}
 
                             {currentBlock.shape === 'label' ? null : (
                                 <div className={styles.formGrid}>
@@ -2811,6 +3091,14 @@ class CustomExtensionModal extends React.Component {
                                                 onClick={this.handleInsertParamToken}
                                             >
                                                 + Boolean
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="checkbox"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Checkbox
                                             </button>
                                             <button
                                                 className={styles.chipBtn}
@@ -3557,6 +3845,26 @@ class CustomExtensionModal extends React.Component {
                                                     {' '}(mục chưa gắn ảnh sẽ tự hiển thị nhãn chữ).
                                                 </span>
                                             </div>
+                                        ) : (activeParam.type === 'checkbox' ? (
+                                            <div className={styles.field}>
+                                                <label className={styles.checkboxToggleRow}>
+                                                    <input
+                                                        checked={normalizeCheckboxValue(activeParam.defaultValue, true)}
+                                                        type="checkbox"
+                                                        onChange={this.handleParamCheckboxToggle}
+                                                    />
+                                                    <span>
+                                                        {normalizeCheckboxValue(activeParam.defaultValue, true) ?
+                                                            'Default: Checked (true / True)' :
+                                                            'Default: Unchecked (false / False)'}
+                                                    </span>
+                                                </label>
+                                                <span className={styles.hint}>
+                                                    Dùng <code>field_checkbox</code>: sinh <code>true</code>/
+                                                    <code>false</code> cho Arduino C++ và <code>True</code>/
+                                                    <code>False</code> cho MicroPython.
+                                                </span>
+                                            </div>
                                         ) : (
                                             <div className={styles.field}>
                                                 <label className={styles.label}>Default value</label>
@@ -3567,7 +3875,46 @@ class CustomExtensionModal extends React.Component {
                                                     onChange={this.handleParamDefaultChange}
                                                 />
                                             </div>
-                                        )))))))))}
+                                        ))))))))))}
+                                        {(!this.isSpriteProject() &&
+                                            (activeParam.type === 'number' ||
+                                                activeParam.type === 'string' ||
+                                                activeParam.type === 'boolean')) ? (() => {
+                                                const reporterBlocks = this.getAllExtensionBlocks()
+                                                    .filter(b =>
+                                                        b.id !== currentBlock.id &&
+                                                        (b.shape === 'number' ||
+                                                            b.shape === 'string' ||
+                                                            b.shape === 'boolean')
+                                                    );
+                                                return (
+                                                    <div className={styles.field}>
+                                                        <label className={styles.label}>
+                                                            Toolbox Pre-attached Reporter (Optional)
+                                                        </label>
+                                                        <select
+                                                            className={styles.select}
+                                                            value={activeParam.attachedBlockId || ''}
+                                                            onChange={this.handleParamAttachedBlockChange}
+                                                        >
+                                                            <option value="">None (Default Shadow)</option>
+                                                            {reporterBlocks.map(rep => (
+                                                                <option
+                                                                    key={`att-${rep.id}`}
+                                                                    value={rep.id}
+                                                                >
+                                                                    {`${rep.content} (${rep.shape})`}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                        <span className={styles.hint}>
+                                                            Gắn sẵn 1 khối Reporter khác vào ô tham số này trong
+                                                            {' '}<code>toolbox.js</code>
+                                                            {' '}(VD: <code>get card UID</code>).
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })() : null}
                                     </div>
                                 </div>
                             ) : null}
@@ -3634,14 +3981,18 @@ class CustomExtensionModal extends React.Component {
                                             key: 'code',
                                             label: currentBlock.shape === 'hat' ?
                                                 'event condition (checked in repeat(), calls attached blocks)' :
-                                                (currentBlock.shape === 'statement' ?
-                                                    'code (Python statement body)' :
-                                                    'code (Python return expression)'),
+                                                (currentBlock.shape === 'c_block' ?
+                                                    'code (C-block Python body — use {DO} or {SUBSTACK})' :
+                                                    (currentBlock.shape === 'statement' ?
+                                                        'code (Python statement body)' :
+                                                        'code (Python return expression)')),
                                             placeholder: currentBlock.shape === 'hat' ?
                                                 '# e.g. Pin({pin}, Pin.IN).value() == 0 (or {callback})' :
-                                                (currentBlock.shape === 'statement' ?
-                                                    '# e.g. Pin({pin}, Pin.OUT).value({level})' :
-                                                    '# e.g. ADC(Pin({pin})).read()'),
+                                                (currentBlock.shape === 'c_block' ?
+                                                    '# e.g. for _i in range(int({times})):\n#   {DO}' :
+                                                    (currentBlock.shape === 'statement' ?
+                                                        '# e.g. Pin({pin}, Pin.OUT).value({level})' :
+                                                        '# e.g. ADC(Pin({pin})).read()')),
                                             jsPlaceholder: '// JS: if (Number(args.val) > 0)\n' +
                                                 '//   return "Pin(" + args.pin + ", Pin.OUT).value(1)";\n' +
                                                 '// return "Pin(" + args.pin + ", Pin.OUT).value(0)";'
@@ -3672,14 +4023,19 @@ class CustomExtensionModal extends React.Component {
                                             key: 'code',
                                             label: currentBlock.shape === 'hat' ?
                                                 'event condition (checked in repeat(), calls attached blocks)' :
-                                                (currentBlock.shape === 'statement' ?
-                                                    'code (statement body)' :
-                                                    'code (C++ return expression)'),
+                                                (currentBlock.shape === 'c_block' ?
+                                                    'code (C-block C++ body — use {DO} or {SUBSTACK})' :
+                                                    (currentBlock.shape === 'statement' ?
+                                                        'code (statement body)' :
+                                                        'code (C++ return expression)')),
                                             placeholder: currentBlock.shape === 'hat' ?
                                                 '// e.g. digitalRead({pin}) == LOW (or {callback})' :
-                                                (currentBlock.shape === 'statement' ?
-                                                    '// e.g. digitalWrite({pin}, {state});' :
-                                                    '// e.g. analogRead({pin})'),
+                                                (currentBlock.shape === 'c_block' ?
+                                                    '// e.g. for (int i = 0; i < {times}; i++) {\n' +
+                                                    '//   {DO}\n// }' :
+                                                    (currentBlock.shape === 'statement' ?
+                                                        '// e.g. digitalWrite({pin}, {state});' :
+                                                        '// e.g. analogRead({pin})')),
                                             jsPlaceholder: '// JS: if (Number(args.val) > 0)\n' +
                                                 '//   return "LedController_" + args.pin + ".start();";\n' +
                                                 '// return "LedController_" + args.pin + ".stop();";'
@@ -3726,7 +4082,9 @@ class CustomExtensionModal extends React.Component {
                                                 ) : null}
                                             </div>
                                             {(params.some(p => p.type !== 'image') ||
-                                                (!isSprite && currentBlock.shape === 'hat') ||
+                                                (!isSprite &&
+                                                    (currentBlock.shape === 'hat' ||
+                                                        currentBlock.shape === 'c_block')) ||
                                                 isSprite) ? (
                                                     <div className={styles.chipBar}>
                                                         {params.filter(p => p.type !== 'image').map(p => (
@@ -3776,6 +4134,30 @@ class CustomExtensionModal extends React.Component {
                                                             >
                                                                 + {'{callback}'}
                                                             </button>
+                                                        ) : null}
+                                                        {(!isSprite && currentBlock.shape === 'c_block') ? (
+                                                            <React.Fragment>
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-param-name="DO"
+                                                                    key="ins-do"
+                                                                    title="Insert C-block inner statement body {DO}"
+                                                                    type="button"
+                                                                    onClick={this.handleInsertParamIntoCpp}
+                                                                >
+                                                                    + {'{DO}'}
+                                                                </button>
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-param-name="SUBSTACK"
+                                                                    key="ins-substack"
+                                                                    title="Insert C-block inner body {SUBSTACK}"
+                                                                    type="button"
+                                                                    onClick={this.handleInsertParamIntoCpp}
+                                                                >
+                                                                    + {'{SUBSTACK}'}
+                                                                </button>
+                                                            </React.Fragment>
                                                         ) : null}
                                                         {isSprite ? (
                                                             <React.Fragment>

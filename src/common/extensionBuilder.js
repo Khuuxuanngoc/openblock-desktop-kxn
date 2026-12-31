@@ -8,6 +8,7 @@ const BUILDER_LOCALES = ['en', 'vi', 'zh-cn'];
 
 const BLOCK_SHAPES = [
     {value: 'statement', label: 'Command (Statement)'},
+    {value: 'c_block', label: 'C-Block (Statement Input)'},
     {value: 'hat', label: 'Event (Hat)'},
     {value: 'number', label: 'Number Reporter'},
     {value: 'string', label: 'String Reporter'},
@@ -20,6 +21,7 @@ const PARAM_TYPES = [
     {value: 'string', label: 'String'},
     {value: 'dropdown', label: 'Dropdown'},
     {value: 'boolean', label: 'Boolean'},
+    {value: 'checkbox', label: 'Checkbox (True/False)'},
     {value: 'color', label: 'Color'},
     {value: 'matrix', label: 'Matrix (LED Grid)'},
     {value: 'pin', label: 'Device Pin'},
@@ -219,6 +221,31 @@ const sliderShadowKey = (min, max, step) =>
         .replace(/[^a-zA-Z0-9_]/g, '_');
 
 /**
+ * Normalize a checkbox default value into a strict boolean (`true` / `false`).
+ * @param {boolean|string|number} rawVal - raw checkbox value (`true`, `'TRUE'`, `'false'`, `'0'`, etc.).
+ * @param {boolean} [fallback] - fallback boolean when input is empty/undefined.
+ * @returns {boolean} normalized checkbox state.
+ */
+const normalizeCheckboxValue = (rawVal, fallback = true) => {
+    if (typeof rawVal === 'boolean') {
+        return rawVal;
+    }
+    if (typeof rawVal === 'number') {
+        return rawVal !== 0;
+    }
+    const s = String(rawVal === null || typeof rawVal === 'undefined' ? '' : rawVal)
+        .trim()
+        .toLowerCase();
+    if (s === 'true' || s === '1' || s === 'yes' || s === 'on') {
+        return true;
+    }
+    if (s === 'false' || s === '0' || s === 'no' || s === 'off') {
+        return false;
+    }
+    return Boolean(fallback);
+};
+
+/**
  * Build a default parameter object for a given parameter type and name.
  * @param {string} name - parameter identifier.
  * @param {string} paramType - one of `PARAM_TYPES` values.
@@ -256,6 +283,9 @@ const createDefaultParamConfig = (name, paramType) => {
     }
     if (paramType === 'boolean') {
         return {name: name, type: 'boolean', defaultValue: 'true', options: []};
+    }
+    if (paramType === 'checkbox') {
+        return {name: name, type: 'checkbox', defaultValue: 'true', options: []};
     }
     if (paramType === 'color') {
         return {name: name, type: 'color', defaultValue: '#ff0000', options: []};
@@ -466,6 +496,9 @@ const syncParamsWithContent = (content, existingParams = []) => {
         }
         if (lower.includes('icon') || lower.includes('img')) {
             return createDefaultParamConfig(name, 'image');
+        }
+        if (lower.includes('check')) {
+            return createDefaultParamConfig(name, 'checkbox');
         }
         if (lower.includes('bool') || lower.includes('flag')) {
             return createDefaultParamConfig(name, 'boolean');
@@ -1098,15 +1131,41 @@ const compileCppTemplateToJsExpr = (
         .replace(/\$\{/g, '\\${');
 
     while (match) {
-        out += escapeSegment(raw.slice(lastIndex, match.index));
+        let segBefore = raw.slice(lastIndex, match.index);
         const paramName = match[1];
         const modifier = match[2] ? match[2].toLowerCase() : '';
+        let nextLastIndex = match.index + match[0].length;
         if (paramVarMap.has(paramName)) {
             const varExpr = paramVarMap.get(paramName);
             const pMeta = paramMetaMap ? paramMetaMap.get(paramName) : null;
-            if (!modifier) {
+            if (!modifier && pMeta && pMeta.type === '__substack__') {
+                if (usedHelpers) {
+                    usedHelpers.substack = true;
+                }
+                const indentNs = isPython ? 'Blockly.Python' : 'Blockly.Arduino';
+                const leadMatch = /[ \t]*$/.exec(segBefore);
+                const leadWs = leadMatch ? leadMatch[0] : '';
+                const lineStartIdx = match.index - leadWs.length;
+                const atLineStart = lineStartIdx === 0 || raw.charAt(lineStartIdx - 1) === '\n';
+                const afterStr = raw.slice(nextLastIndex);
+                const trailMatch = /^[ \t]*(\r?\n|$)/.exec(afterStr);
+                if (atLineStart && trailMatch) {
+                    segBefore = segBefore.slice(0, segBefore.length - leadWs.length);
+                    nextLastIndex += trailMatch[0].length;
+                    regex.lastIndex = nextLastIndex;
+                    out += escapeSegment(segBefore);
+                    out += `\${__mkeFmtSubstack(${varExpr}, '${escapeSingleQuote(leadWs)}', ` +
+                        `${indentNs}.INDENT, ${isPython ? 'true' : 'false'})}`;
+                } else {
+                    out += escapeSegment(segBefore);
+                    out += `\${__mkeFmtSubstack(${varExpr}, '', ` +
+                        `${indentNs}.INDENT, ${isPython ? 'true' : 'false'}).trim()}`;
+                }
+            } else if (!modifier) {
+                out += escapeSegment(segBefore);
                 out += `\${${varExpr}}`;
             } else if (pMeta && pMeta.type === 'matrix' && VALID_MATRIX_MODIFIERS.has(modifier)) {
+                out += escapeSegment(segBefore);
                 if (usedHelpers) {
                     usedHelpers.matrix = true;
                 }
@@ -1114,22 +1173,26 @@ const compileCppTemplateToJsExpr = (
                 const matH = normalizeMatrixDimension(pMeta.matrixHeight, 5);
                 out += `\${__mkeFmtMatrix(${varExpr}, '${modifier}', ${matW}, ${matH})}`;
             } else if (pMeta && pMeta.type === 'color' && VALID_COLOR_MODIFIERS.has(modifier)) {
+                out += escapeSegment(segBefore);
                 if (usedHelpers) {
                     usedHelpers.color = true;
                 }
                 out += `\${__mkeFmtColor(${varExpr}, '${modifier}')}`;
             } else if (pMeta && pMeta.type === 'note' && VALID_NOTE_MODIFIERS.has(modifier)) {
+                out += escapeSegment(segBefore);
                 if (usedHelpers) {
                     usedHelpers.note = true;
                 }
                 out += `\${__mkeFmtNote(${varExpr}, '${modifier}', ${isPython ? 'true' : 'false'})}`;
             } else {
+                out += escapeSegment(segBefore);
                 out += match[0];
             }
         } else {
+            out += escapeSegment(segBefore);
             out += match[0];
         }
-        lastIndex = match.index + match[0].length;
+        lastIndex = nextLastIndex;
         match = regex.exec(raw);
     }
     out += escapeSegment(raw.slice(lastIndex));
@@ -1556,10 +1619,10 @@ const compileSpriteBuilderProject = (project, options = {}) => {
                         type: 'NUMBER',
                         defaultValue: Number(sliderCfg.defaultValue)
                     };
-                } else if (param.type === 'boolean') {
+                } else if (param.type === 'boolean' || param.type === 'checkbox') {
                     argumentsObj[argKey] = {
                         type: 'BOOLEAN',
-                        defaultValue: param.defaultValue !== 'false'
+                        defaultValue: normalizeCheckboxValue(param.defaultValue, true)
                     };
                 } else if (param.type === 'number') {
                     argumentsObj[argKey] = {
@@ -1627,7 +1690,7 @@ const compileSpriteBuilderProject = (project, options = {}) => {
                     param.type === 'slider'
                 ) {
                     castExpr = `Cast.toNumber(rawArgs.${argKey})`;
-                } else if (param.type === 'boolean') {
+                } else if (param.type === 'boolean' || param.type === 'checkbox') {
                     castExpr = `Cast.toBoolean(rawArgs.${argKey})`;
                 }
                 return [
@@ -1870,7 +1933,7 @@ const compileBuilderProject = (project, options = {}) => {
     const usedMatrixShadows = new Map();
     const usedSliderShadows = new Map();
     let hasNoteParams = false;
-    const usedFormatHelpers = {matrix: false, color: false, note: false};
+    const usedFormatHelpers = {matrix: false, color: false, note: false, substack: false};
     const generatorHeaderLines = [`function registerGenerators (Blockly) {`];
     const generatorLines = [];
     const hasJsSections = (modes, blkShape) => Boolean(
@@ -1905,6 +1968,226 @@ const compileBuilderProject = (project, options = {}) => {
     });
 
     const usedOpcodes = new Set();
+    const blockCatalogByRef = new Map();
+    const blockOpcodeByCatBlk = new Map();
+
+    // Pre-pass: resolve canonical opcodes & synced params for all blocks so Toolbox pre-attached
+    // reporters and Toolbox compound presets can reference any block in the same extension.
+    categories.forEach((cat, catIdx) => {
+        const blocks = Array.isArray(cat.blocks) ? cat.blocks : [];
+        blocks.forEach((blk, blkIdx) => {
+            const rawBlockId = sanitizeIdentifier(blk.id, `block_${catIdx + 1}_${blkIdx + 1}`);
+            let opcode = `${extensionId}_${rawBlockId}`;
+            let suffix = 2;
+            while (usedOpcodes.has(opcode)) {
+                opcode = `${extensionId}_${rawBlockId}_${suffix++}`;
+            }
+            usedOpcodes.add(opcode);
+            const params = blk.shape === 'label' ? [] : syncParamsWithContent(blk.content, blk.params || []);
+            const spec = {
+                opcode: opcode,
+                blk: blk,
+                params: params
+            };
+            blockOpcodeByCatBlk.set(`${catIdx}:${blkIdx}`, spec);
+            if (blk.shape !== 'label') {
+                if (blk.id && !blockCatalogByRef.has(blk.id)) {
+                    blockCatalogByRef.set(blk.id, spec);
+                }
+                blockCatalogByRef.set(opcode, spec);
+            }
+        });
+    });
+
+    const isReporterShape = shape => shape === 'number' || shape === 'string' || shape === 'boolean';
+
+    const buildBlockXml = (spec, indent = '    ', visited = new Set(), extraInnerXml = []) => {
+        const innerIndent = `${indent}    `;
+        const childXmls = [];
+        spec.params.forEach(p => {
+            const canAttach = (p.type === 'number' || p.type === 'string' || p.type === 'boolean') &&
+                p.attachedBlockId;
+            const attachedSpec = canAttach ? blockCatalogByRef.get(String(p.attachedBlockId)) : null;
+            if (attachedSpec && isReporterShape(attachedSpec.blk.shape) && !visited.has(attachedSpec.opcode)) {
+                const nextVisited = new Set(visited);
+                nextVisited.add(attachedSpec.opcode);
+                const nestedXml = buildBlockXml(attachedSpec, `${innerIndent}    `, nextVisited);
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    nestedXml,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+                return;
+            }
+            if (p.type === 'string') {
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="text">`,
+                    `${innerIndent}        <field name="TEXT">${escapeXmlAttr(p.defaultValue || '')}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'number') {
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="math_number">`,
+                    `${innerIndent}        <field name="NUM">${escapeXmlAttr(p.defaultValue || '0')}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'checkbox') {
+                const checkedStr = normalizeCheckboxValue(p.defaultValue, true) ? 'TRUE' : 'FALSE';
+                childXmls.push(
+                    `${innerIndent}<field name="${escapeXmlAttr(p.name)}">${checkedStr}</field>`
+                );
+            } else if (p.type === 'color') {
+                const hex = normalizeHexColor(p.defaultValue, '#ff0000').toLowerCase();
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="colour_picker">`,
+                    `${innerIndent}        <field name="COLOUR">${escapeXmlAttr(hex)}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'matrix') {
+                const matW = normalizeMatrixDimension(p.matrixWidth, 5);
+                const matH = normalizeMatrixDimension(p.matrixHeight, 5);
+                const bits = normalizeMatrixBits(p.defaultValue, matW, matH);
+                const shadowType = `${extensionId}_matrix_${matW}x${matH}`;
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="${escapeXmlAttr(shadowType)}">`,
+                    `${innerIndent}        <field name="MATRIX">${escapeXmlAttr(bits)}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'angle') {
+                const ang = String(normalizeAngleValue(p.defaultValue, 90));
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="math_angle">`,
+                    `${innerIndent}        <field name="NUM">${escapeXmlAttr(ang)}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'note') {
+                const midi = String(normalizeMidiNote(p.defaultValue, 60));
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="note">`,
+                    `${innerIndent}        <field name="NOTE">${escapeXmlAttr(midi)}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'slider') {
+                const sliderCfg = normalizeSliderConfig(p);
+                const shadowType = `${extensionId}_slider_${sliderShadowKey(
+                    sliderCfg.min,
+                    sliderCfg.max,
+                    sliderCfg.step
+                )}`;
+                childXmls.push([
+                    `${innerIndent}<value name="${escapeXmlAttr(p.name)}">`,
+                    `${innerIndent}    <shadow type="${escapeXmlAttr(shadowType)}">`,
+                    `${innerIndent}        <field name="NUM">${escapeXmlAttr(sliderCfg.defaultValue)}</field>`,
+                    `${innerIndent}    </shadow>`,
+                    `${innerIndent}</value>`
+                ].join('\n'));
+            } else if (p.type === 'iconmenu' && p.defaultValue && String(p.defaultValue).trim()) {
+                childXmls.push(
+                    `${innerIndent}<field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
+                );
+            } else if (p.type === 'pin' && p.defaultValue && String(p.defaultValue).trim()) {
+                childXmls.push(
+                    `${innerIndent}<field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
+                );
+            }
+        });
+
+        extraInnerXml.forEach(line => {
+            if (line) {
+                childXmls.push(line);
+            }
+        });
+
+        if (childXmls.length > 0) {
+            return [
+                `${indent}<block type="${spec.opcode}" id="${spec.opcode}">`,
+                ...childXmls,
+                `${indent}</block>`
+            ].join('\n');
+        }
+        return `${indent}<block type="${spec.opcode}" id="${spec.opcode}"/>`;
+    };
+
+    const wrapInControlIfXml = (condSpec, substackInnerXml = '', indent = '    ', nextXml = '') => {
+        const visited = new Set([condSpec.opcode]);
+        const condXml = buildBlockXml(condSpec, `${indent}        `, visited);
+        const lines = [
+            `${indent}<block type="control_if" id="control_if">`,
+            `${indent}    <value name="CONDITION">`,
+            condXml,
+            `${indent}    </value>`,
+            `${indent}    <statement name="SUBSTACK">`
+        ];
+        if (substackInnerXml) {
+            lines.push(substackInnerXml);
+        }
+        lines.push(`${indent}    </statement>`);
+        if (nextXml) {
+            lines.push(`${indent}    <next>`, nextXml, `${indent}    </next>`);
+        }
+        lines.push(`${indent}</block>`);
+        return lines.join('\n');
+    };
+
+    const buildCompoundPresetXml = (preset, baseIndent = '    ') => {
+        const rawIds = Array.isArray(preset && preset.blocks) ? preset.blocks : [];
+        const specs = rawIds
+            .map(id => blockCatalogByRef.get(String(id || '')))
+            .filter(Boolean);
+        if (specs.length === 0) {
+            return '';
+        }
+        const mode = (preset && preset.mode) === 'chain' ? 'chain' : 'nested_if';
+        if (mode === 'chain') {
+            const buildChainAt = (idx, indent) => {
+                const spec = specs[idx];
+                const hasNext = idx + 1 < specs.length;
+                const nextXml = hasNext ? buildChainAt(idx + 1, `${indent}        `) : '';
+                if (spec.blk.shape === 'boolean') {
+                    return wrapInControlIfXml(spec, '', indent, nextXml);
+                }
+                const extra = nextXml ?
+                    [`${indent}    <next>\n${nextXml}\n${indent}    </next>`] :
+                    [];
+                return buildBlockXml(spec, indent, new Set([spec.opcode]), extra);
+            };
+            return buildChainAt(0, baseIndent);
+        }
+        // mode === 'nested_if': nest each step inside the previous step's SUBSTACK
+        const buildNestedAt = (idx, indent) => {
+            const spec = specs[idx];
+            const hasInner = idx + 1 < specs.length;
+            if (spec.blk.shape === 'boolean') {
+                const innerXml = hasInner ? buildNestedAt(idx + 1, `${indent}        `) : '';
+                return wrapInControlIfXml(spec, innerXml, indent);
+            }
+            if (spec.blk.shape === 'c_block') {
+                const innerXml = hasInner ? buildNestedAt(idx + 1, `${indent}        `) : '';
+                const stmtXml = innerXml ?
+                    `${indent}    <statement name="SUBSTACK">\n${innerXml}\n${indent}    </statement>` :
+                    `${indent}    <statement name="SUBSTACK">\n${indent}    </statement>`;
+                return buildBlockXml(spec, indent, new Set([spec.opcode]), [stmtXml]);
+            }
+            const nextXml = hasInner ? buildNestedAt(idx + 1, `${indent}        `) : '';
+            const extra = nextXml ?
+                [`${indent}    <next>\n${nextXml}\n${indent}    </next>`] :
+                [];
+            return buildBlockXml(spec, indent, new Set([spec.opcode]), extra);
+        };
+        return buildNestedAt(0, baseIndent);
+    };
 
     categories.forEach((cat, catIdx) => {
         const catKey = sanitizeIdentifier(cat.id || cat.name, `cat${catIdx + 1}`);
@@ -1926,13 +2209,8 @@ const compileBuilderProject = (project, options = {}) => {
         const blocks = Array.isArray(cat.blocks) ? cat.blocks : [];
 
         blocks.forEach((blk, blkIdx) => {
-            const rawBlockId = sanitizeIdentifier(blk.id, `block_${catIdx + 1}_${blkIdx + 1}`);
-            let opcode = `${extensionId}_${rawBlockId}`;
-            let suffix = 2;
-            while (usedOpcodes.has(opcode)) {
-                opcode = `${extensionId}_${rawBlockId}_${suffix++}`;
-            }
-            usedOpcodes.add(opcode);
+            const blkSpec = blockOpcodeByCatBlk.get(`${catIdx}:${blkIdx}`);
+            const opcode = blkSpec.opcode;
 
             const blkMsgKey = `${prefix}_${opcode.slice(extensionId.length + 1).toUpperCase()}`;
 
@@ -1943,7 +2221,7 @@ const compileBuilderProject = (project, options = {}) => {
                 return;
             }
 
-            const params = syncParamsWithContent(blk.content, blk.params || []);
+            const params = blkSpec.params;
             const message0 = contentToBlocklyMessage(blk.content || opcode, params);
             enMessages[blkMsgKey] = message0;
 
@@ -2112,6 +2390,16 @@ const compileBuilderProject = (project, options = {}) => {
                         `                }`
                     ].join('\n');
                 }
+                if (param.type === 'checkbox') {
+                    const isChecked = normalizeCheckboxValue(param.defaultValue, true);
+                    return [
+                        `                {`,
+                        `                    type: 'field_checkbox',`,
+                        `                    name: '${escapeSingleQuote(param.name)}',`,
+                        `                    checked: ${isChecked ? 'true' : 'false'}`,
+                        `                }`
+                    ].join('\n');
+                }
                 return [
                     `                {`,
                     `                    type: 'input_value',`,
@@ -2120,6 +2408,7 @@ const compileBuilderProject = (project, options = {}) => {
                 ].join('\n');
             });
 
+            const isCBlock = blk.shape === 'c_block';
             let shapeExtension = 'shape_statement';
             if (blk.shape === 'hat') {
                 shapeExtension = 'shape_hat';
@@ -2136,7 +2425,16 @@ const compileBuilderProject = (project, options = {}) => {
                 `        init: function () {`,
                 `            this.jsonInit({`,
                 `                message0: Blockly.Msg.${blkMsgKey},`,
+                isCBlock ? `                message1: '%1',` : null,
                 params.length > 0 ? `                args0: [\n${argsLines.join(',\n')}\n                ],` : null,
+                isCBlock ? [
+                    `                args1: [`,
+                    `                    {`,
+                    `                        type: 'input_statement',`,
+                    `                        name: 'SUBSTACK'`,
+                    `                    }`,
+                    `                ],`
+                ].join('\n') : null,
                 `                colour: '${catColor}',`,
                 `                secondaryColour: '${catSecondary}',`,
                 `                extensions: ['${shapeExtension}']`,
@@ -2154,15 +2452,27 @@ const compileBuilderProject = (project, options = {}) => {
                 paramVarMap.set(p.name, `arg_${sanitizeIdentifier(p.name, 'val')}`);
                 paramMetaMap.set(p.name, p);
             });
+            if (isCBlock) {
+                paramVarMap.set('DO', '__substackRaw');
+                paramVarMap.set('SUBSTACK', '__substackRaw');
+                paramMetaMap.set('DO', {name: 'DO', type: '__substack__'});
+                paramMetaMap.set('SUBSTACK', {name: 'SUBSTACK', type: '__substack__'});
+            }
 
             const isReporter = blk.shape === 'number' || blk.shape === 'string' || blk.shape === 'boolean';
             const isHat = blk.shape === 'hat';
             const jsParamNames = codeParams.map(p => p.name);
+            if (isCBlock) {
+                jsParamNames.push('DO', 'SUBSTACK');
+            }
             const argsEntries = codeParams.map(p =>
                 `'${escapeSingleQuote(p.name)}': ${paramVarMap.get(p.name)}`
             );
             if (isHat) {
                 argsEntries.push(`'callback': fnName`);
+            }
+            if (isCBlock) {
+                argsEntries.push(`'DO': __substackBranch`, `'SUBSTACK': __substackBranch`);
             }
 
             const buildDynamicKeySuffix = templateStr => {
@@ -2200,6 +2510,12 @@ const compileBuilderProject = (project, options = {}) => {
                     const varName = paramVarMap.get(param.name);
                     if (param.type === 'dropdown' || param.type === 'pin' || param.type === 'iconmenu') {
                         return `${pad}const ${varName} = this.getFieldValue('${escapeSingleQuote(param.name)}');`;
+                    }
+                    if (param.type === 'checkbox') {
+                        const boolTrue = isPythonTarget ? 'True' : 'true';
+                        const boolFalse = isPythonTarget ? 'False' : 'false';
+                        return `${pad}const ${varName} = (block.getFieldValue('${escapeSingleQuote(param.name)}') ` +
+                            `=== 'TRUE') ? '${boolTrue}' : '${boolFalse}';`;
                     }
                     if (param.type === 'color') {
                         const colorDef = escapeSingleQuote(normalizeHexColor(param.defaultValue, '#ff0000'));
@@ -2459,8 +2775,18 @@ const compileBuilderProject = (project, options = {}) => {
                         ];
                     }
 
+                    const substackLines = isCBlock ? [
+                        `${pad}const __substackRaw = ${targetNs}.statementToCode(block, 'SUBSTACK') || '';`,
+                        usesAnyJs ? (
+                            isPythonTarget ?
+                                `${pad}const __substackBranch = __substackRaw || (${targetNs}.INDENT + 'pass\\n');` :
+                                `${pad}const __substackBranch = __substackRaw;`
+                        ) : null
+                    ].filter(Boolean) : [];
+
                     bodyLines = [
                         ...paramExtractLines,
+                        ...substackLines,
                         ...includeLines,
                         argsLine,
                         ...declareLines,
@@ -2517,96 +2843,18 @@ const compileBuilderProject = (project, options = {}) => {
             }
 
             // Build Toolbox XML for this block
-            const shadowAndFieldXmls = [];
-            params.forEach(p => {
-                if (p.type === 'string') {
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="text">`,
-                        `                <field name="TEXT">${escapeXmlAttr(p.defaultValue || '')}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'number') {
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="math_number">`,
-                        `                <field name="NUM">${escapeXmlAttr(p.defaultValue || '0')}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'color') {
-                    const hex = normalizeHexColor(p.defaultValue, '#ff0000').toLowerCase();
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="colour_picker">`,
-                        `                <field name="COLOUR">${escapeXmlAttr(hex)}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'matrix') {
-                    const matW = normalizeMatrixDimension(p.matrixWidth, 5);
-                    const matH = normalizeMatrixDimension(p.matrixHeight, 5);
-                    const bits = normalizeMatrixBits(p.defaultValue, matW, matH);
-                    const shadowType = `${extensionId}_matrix_${matW}x${matH}`;
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="${escapeXmlAttr(shadowType)}">`,
-                        `                <field name="MATRIX">${escapeXmlAttr(bits)}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'angle') {
-                    const ang = String(normalizeAngleValue(p.defaultValue, 90));
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="math_angle">`,
-                        `                <field name="NUM">${escapeXmlAttr(ang)}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'note') {
-                    const midi = String(normalizeMidiNote(p.defaultValue, 60));
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="note">`,
-                        `                <field name="NOTE">${escapeXmlAttr(midi)}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'slider') {
-                    const sliderCfg = normalizeSliderConfig(p);
-                    const shadowType = `${extensionId}_slider_${sliderShadowKey(
-                        sliderCfg.min,
-                        sliderCfg.max,
-                        sliderCfg.step
-                    )}`;
-                    shadowAndFieldXmls.push([
-                        `        <value name="${escapeXmlAttr(p.name)}">`,
-                        `            <shadow type="${escapeXmlAttr(shadowType)}">`,
-                        `                <field name="NUM">${escapeXmlAttr(sliderCfg.defaultValue)}</field>`,
-                        `            </shadow>`,
-                        `        </value>`
-                    ].join('\n'));
-                } else if (p.type === 'iconmenu' && p.defaultValue && String(p.defaultValue).trim()) {
-                    shadowAndFieldXmls.push(
-                        `        <field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
-                    );
-                } else if (p.type === 'pin' && p.defaultValue && String(p.defaultValue).trim()) {
-                    shadowAndFieldXmls.push(
-                        `        <field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
-                    );
-                }
-            });
-
-            if (shadowAndFieldXmls.length > 0) {
-                toolboxBlockXmls.push(
-                    `    <block type="${opcode}" id="${opcode}">`,
-                    ...shadowAndFieldXmls,
-                    `    </block>`
-                );
+            if (blk.shape === 'boolean' && blk.wrapInControlIf) {
+                toolboxBlockXmls.push(wrapInControlIfXml(blkSpec, '', '    '));
             } else {
-                toolboxBlockXmls.push(`    <block type="${opcode}" id="${opcode}"/>`);
+                toolboxBlockXmls.push(buildBlockXml(blkSpec, '    ', new Set([blkSpec.opcode])));
+            }
+        });
+
+        const presets = Array.isArray(cat.toolboxPresets) ? cat.toolboxPresets : [];
+        presets.forEach(preset => {
+            const presetXml = buildCompoundPresetXml(preset, '    ');
+            if (presetXml) {
+                toolboxBlockXmls.push(presetXml);
             }
         });
 
@@ -2673,6 +2921,10 @@ const compileBuilderProject = (project, options = {}) => {
             `                colourSecondary: Blockly.Colours.textField,`,
             `                colourTertiary: Blockly.Colours.textField`,
             `            });`,
+            `            const sliderField = typeof this.getField === 'function' ? this.getField('NUM') : null;`,
+            `            if (sliderField) {`,
+            `                sliderField.precision_ = ${sliderSpec.step};`,
+            `            }`,
             `        }`,
             `    };`,
             ``
@@ -2821,6 +3073,23 @@ const compileBuilderProject = (project, options = {}) => {
         );
     }
 
+    if (usedFormatHelpers.substack) {
+        generatorHeaderLines.push(
+            `    const __mkeFmtSubstack = (branch, leadWs, indentUnit, isPy) => {`,
+            `        const unit = (typeof indentUnit === 'string' && indentUnit.length > 0) ? indentUnit : '  ';`,
+            `        const ws = String(leadWs || '');`,
+            `        const extra = ws.length > unit.length ? ws.slice(unit.length) : '';`,
+            `        const raw = String(branch || '');`,
+            `        if (!raw) {`,
+            `            return isPy ? (extra + unit + 'pass\\n') : '';`,
+            `        }`,
+            `        const normalized = raw.endsWith('\\n') ? raw : (raw + '\\n');`,
+            `        return extra ? normalized.replace(/^(?!$)/gm, extra) : normalized;`,
+            `    };`,
+            ``
+        );
+    }
+
     blocksLines.push(`    return Blockly;`, `}`, ``, `exports = registerBlocks;`, ``);
     const fullGeneratorLines = generatorHeaderLines.concat(
         generatorLines,
@@ -2928,6 +3197,9 @@ const formatStarterBlockTitle = (content, params = []) => {
             if (p.type === 'pin') {
                 return p.defaultValue ? `[pin: ${p.defaultValue}]` : `[pin: ${p.pinKind || 'digital'}]`;
             }
+            if (p.type === 'checkbox') {
+                return normalizeCheckboxValue(p.defaultValue, true) ? '[☑]' : '[☐]';
+            }
             if (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') {
                 return `[${name}: ${p.defaultValue}]`;
             }
@@ -3002,6 +3274,9 @@ const renderStarterBlockSnippet = (rawCode, params = []) => {
                     ((resolvePinKindMeta(p.pinKind).fallback[0] || [])[1]) ||
                     '2';
             }
+            if (p.type === 'checkbox') {
+                return modifier ? m : (normalizeCheckboxValue(p.defaultValue, true) ? 'true' : 'false');
+            }
             if (p.type === 'boolean') {
                 return modifier ? m : (p.defaultValue || 'true');
             }
@@ -3050,6 +3325,7 @@ const buildStarterTutorialFromExtension = (project = {}, options = {}) => {
 
     const shapeViMap = {
         statement: 'Khối lệnh',
+        c_block: 'Khối chữ C (chứa khối con)',
         hat: 'Khối sự kiện (Hat)',
         number: 'Khối giá trị số',
         string: 'Khối chuỗi chữ',
@@ -3207,6 +3483,7 @@ module.exports = {
     midiNoteToFreq,
     midiNoteToLabel,
     normalizeAngleValue,
+    normalizeCheckboxValue,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,

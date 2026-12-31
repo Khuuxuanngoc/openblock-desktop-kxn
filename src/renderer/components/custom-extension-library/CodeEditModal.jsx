@@ -49,6 +49,19 @@ class CodeEditModal extends React.Component {
         this.previousTheme = 'vs';
     }
 
+    componentDidUpdate (prevProps, prevState) {
+        if (
+            prevState.draftMode !== this.state.draftMode ||
+            hasFormatModifierTokens(prevState.draftValue) !== hasFormatModifierTokens(this.state.draftValue)
+        ) {
+            window.requestAnimationFrame(() => {
+                if (this.editor) {
+                    this.editor.layout();
+                }
+            });
+        }
+    }
+
     componentWillUnmount () {
         // Monaco shares one global active theme across all editors; restore the prior theme
         // (e.g. Hardware panel's 'readOnlyTheme' or 'vs') when closing this dark modal.

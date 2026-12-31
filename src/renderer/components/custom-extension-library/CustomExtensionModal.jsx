@@ -26,9 +26,14 @@ import {
     getParamFormatModifiers,
     hasFormatModifierTokens,
     isPythonSupportDevices,
+    midiNoteToFreq,
+    midiNoteToLabel,
+    normalizeAngleValue,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,
+    normalizeMidiNote,
+    normalizeSliderConfig,
     renderStarterBlockSnippet,
     resolveDeviceLanguageMode,
     syncParamsWithContent,
@@ -128,6 +133,11 @@ class CustomExtensionModal extends React.Component {
             'handleMatrixCellToggle',
             'handleMatrixFillClear',
             'handlePinKindChange',
+            'handleAnglePresetClick',
+            'handleNotePresetClick',
+            'handleSliderBoundChange',
+            'handlePickIconMenuOptionImage',
+            'handleClearIconMenuOptionImage',
             'handleAddDropdownOption',
             'handleToggleBatchDropdown',
             'handleBatchDropdownTextChange',
@@ -828,7 +838,11 @@ class CustomExtensionModal extends React.Component {
                 image: 'icon',
                 color: 'color',
                 matrix: 'matrix',
-                pin: 'pin'
+                pin: 'pin',
+                angle: 'angle',
+                note: 'note',
+                slider: 'slider',
+                iconmenu: 'iconMenu'
             };
             const base = baseMap[paramType] || 'val';
             let idx = 1;
@@ -911,6 +925,20 @@ class CustomExtensionModal extends React.Component {
             if (nextType === 'dropdown' && (!Array.isArray(param.options) || param.options.length === 0)) {
                 param.options = defaults.options;
                 param.defaultValue = defaults.defaultValue;
+            } else if (nextType === 'iconmenu') {
+                param.size = Math.max(16, Math.min(48, Number(param.size) || defaults.size));
+                if (!Array.isArray(param.options) || param.options.length === 0) {
+                    param.options = defaults.options;
+                } else {
+                    param.options = param.options.map(opt => ({
+                        label: opt.label || opt.value || 'Option',
+                        value: typeof opt.value === 'undefined' ? '' : String(opt.value),
+                        imageDataUri: opt.imageDataUri || ''
+                    }));
+                }
+                param.defaultValue = param.defaultValue ||
+                    (param.options[0] && param.options[0].value) ||
+                    defaults.defaultValue;
             } else if (nextType === 'image') {
                 param.imageDataUri = param.imageDataUri || '';
                 param.size = Number(param.size) || 20;
@@ -928,6 +956,16 @@ class CustomExtensionModal extends React.Component {
             } else if (nextType === 'pin') {
                 param.pinKind = param.pinKind && PIN_KIND_META[param.pinKind] ? param.pinKind : 'digital';
                 param.defaultValue = '';
+            } else if (nextType === 'angle') {
+                param.defaultValue = String(normalizeAngleValue(param.defaultValue, 90));
+            } else if (nextType === 'note') {
+                param.defaultValue = String(normalizeMidiNote(param.defaultValue, 60));
+            } else if (nextType === 'slider') {
+                const sliderCfg = normalizeSliderConfig(Object.assign({}, defaults, param));
+                param.min = sliderCfg.min;
+                param.max = sliderCfg.max;
+                param.step = sliderCfg.step;
+                param.defaultValue = sliderCfg.defaultValue;
             } else if (!param.defaultValue) {
                 param.defaultValue = defaults.defaultValue;
             }
@@ -1080,6 +1118,94 @@ class CustomExtensionModal extends React.Component {
         });
     }
 
+    handleAnglePresetClick (e) {
+        const raw = e.currentTarget.getAttribute('data-angle-value');
+        const nextVal = String(normalizeAngleValue(raw, 90));
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.defaultValue = nextVal;
+            }
+        });
+    }
+
+    handleNotePresetClick (e) {
+        const raw = e.currentTarget.getAttribute('data-note-value');
+        const nextVal = String(normalizeMidiNote(raw, 60));
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param) {
+                param.defaultValue = nextVal;
+            }
+        });
+    }
+
+    handleSliderBoundChange (e) {
+        const field = e.currentTarget.getAttribute('data-slider-field');
+        const rawVal = e.target.value;
+        if (!['min', 'max', 'step'].includes(field)) {
+            return;
+        }
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (!param) {
+                return;
+            }
+            const parsed = Number(rawVal);
+            if (field === 'step') {
+                param.step = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+            } else {
+                param[field] = Number.isFinite(parsed) ? parsed : 0;
+            }
+        });
+    }
+
+    handlePickIconMenuOptionImage (e) {
+        const optIdx = Number(e.currentTarget.getAttribute('data-opt-index'));
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file || !Number.isInteger(optIdx) || optIdx < 0) {
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            const dataUri = typeof reader.result === 'string' ? reader.result : '';
+            if (!dataUri) {
+                return;
+            }
+            this.updateProject(proj => {
+                const cat = proj.categories[this.state.selectedCategoryIndex];
+                const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+                const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+                if (param && Array.isArray(param.options) && param.options[optIdx]) {
+                    param.options[optIdx].imageDataUri = dataUri;
+                }
+            });
+        };
+        reader.readAsDataURL(file);
+    }
+
+    handleClearIconMenuOptionImage (e) {
+        const optIdx = Number(e.currentTarget.getAttribute('data-opt-index'));
+        if (!Number.isInteger(optIdx) || optIdx < 0) {
+            return;
+        }
+        this.updateProject(proj => {
+            const cat = proj.categories[this.state.selectedCategoryIndex];
+            const blk = cat && cat.blocks[this.state.selectedBlockIndex];
+            const param = blk && blk.params && blk.params[this.state.selectedParamIndex];
+            if (param && Array.isArray(param.options) && param.options[optIdx]) {
+                param.options[optIdx].imageDataUri = '';
+            }
+        });
+    }
+
     handleAddDropdownOption () {
         this.updateProject(proj => {
             const cat = proj.categories[this.state.selectedCategoryIndex];
@@ -1090,7 +1216,10 @@ class CustomExtensionModal extends React.Component {
             }
             param.options = param.options || [];
             const nextNum = param.options.length + 1;
-            param.options.push({label: `Option ${nextNum}`, value: String(nextNum)});
+            const nextOpt = param.type === 'iconmenu' ?
+                {label: `Option ${nextNum}`, value: String(nextNum), imageDataUri: ''} :
+                {label: `Option ${nextNum}`, value: String(nextNum)};
+            param.options.push(nextOpt);
         });
     }
 
@@ -2709,6 +2838,38 @@ class CustomExtensionModal extends React.Component {
                                             </button>
                                             <button
                                                 className={styles.chipBtn}
+                                                data-param-type="angle"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Angle
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="note"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Note
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="slider"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Slider
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
+                                                data-param-type="iconmenu"
+                                                type="button"
+                                                onClick={this.handleInsertParamToken}
+                                            >
+                                                + Icon Menu
+                                            </button>
+                                            <button
+                                                className={styles.chipBtn}
                                                 data-param-type="image"
                                                 type="button"
                                                 onClick={this.handleInsertParamToken}
@@ -3097,6 +3258,305 @@ class CustomExtensionModal extends React.Component {
                                                     {' '}(Uno, ESP32-S3, MicroPython, micro:bit).
                                                 </span>
                                             </div>
+                                        ) : (activeParam.type === 'angle' ? (() => {
+                                            const angleVal = normalizeAngleValue(activeParam.defaultValue, 90);
+                                            return (
+                                                <div className={styles.field}>
+                                                    <div className={styles.labelRow}>
+                                                        <label className={styles.label}>
+                                                            {`Default angle (${angleVal}°)`}
+                                                        </label>
+                                                        <div className={styles.chipBar}>
+                                                            {['0', '45', '90', '180', '270', '360'].map(deg => (
+                                                                <button
+                                                                    className={styles.chipBtn}
+                                                                    data-angle-value={deg}
+                                                                    key={`ang-${deg}`}
+                                                                    type="button"
+                                                                    onClick={this.handleAnglePresetClick}
+                                                                >
+                                                                    {`${deg}°`}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                    <div className={styles.sliderControlRow}>
+                                                        <input
+                                                            className={styles.sliderRangeInput}
+                                                            max="360"
+                                                            min="0"
+                                                            step="1"
+                                                            type="range"
+                                                            value={angleVal}
+                                                            onChange={this.handleParamDefaultChange}
+                                                        />
+                                                        <input
+                                                            className={`${styles.input} ${styles.compactNumInput}`}
+                                                            max="360"
+                                                            min="0"
+                                                            step="1"
+                                                            type="number"
+                                                            value={activeParam.defaultValue === '' ?
+                                                                '' :
+                                                                angleVal}
+                                                            onChange={this.handleParamDefaultChange}
+                                                        />
+                                                    </div>
+                                                    <span className={styles.hint}>
+                                                        Dùng <code>math_angle</code> (vòng tròn xoay 0..360°),
+                                                        {' '}phù hợp cho Servo, bước góc hoặc hướng di chuyển.
+                                                    </span>
+                                                </div>
+                                            );
+                                        })() : (activeParam.type === 'note' ? (() => {
+                                            const midiVal = normalizeMidiNote(activeParam.defaultValue, 60);
+                                            const noteLabel = midiNoteToLabel(midiVal);
+                                            const noteFreq = midiNoteToFreq(midiVal);
+                                            const quickNotes = [
+                                                {midi: 60, label: 'C4'},
+                                                {midi: 62, label: 'D4'},
+                                                {midi: 64, label: 'E4'},
+                                                {midi: 65, label: 'F4'},
+                                                {midi: 67, label: 'G4'},
+                                                {midi: 69, label: 'A4'},
+                                                {midi: 71, label: 'B4'},
+                                                {midi: 72, label: 'C5'}
+                                            ];
+                                            return (
+                                                <div className={styles.field}>
+                                                    <div className={styles.labelRow}>
+                                                        <label className={styles.label}>
+                                                            {`MIDI: ${noteLabel} (${midiVal} · ${noteFreq} Hz)`}
+                                                        </label>
+                                                    </div>
+                                                    <div className={styles.chipBar}>
+                                                        {quickNotes.map(n => (
+                                                            <button
+                                                                className={midiVal === n.midi ?
+                                                                    `${styles.chipBtn} ${styles.chipBtnActive}` :
+                                                                    styles.chipBtn}
+                                                                data-note-value={n.midi}
+                                                                key={`note-${n.midi}`}
+                                                                type="button"
+                                                                onClick={this.handleNotePresetClick}
+                                                            >
+                                                                {`${n.label} (${n.midi})`}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                    <div className={styles.sliderControlRow}>
+                                                        <input
+                                                            className={styles.sliderRangeInput}
+                                                            max="127"
+                                                            min="0"
+                                                            step="1"
+                                                            type="range"
+                                                            value={midiVal}
+                                                            onChange={this.handleParamDefaultChange}
+                                                        />
+                                                        <input
+                                                            className={`${styles.input} ${styles.compactNumInput}`}
+                                                            max="127"
+                                                            min="0"
+                                                            step="1"
+                                                            type="number"
+                                                            value={activeParam.defaultValue === '' ?
+                                                                '' :
+                                                                midiVal}
+                                                            onChange={this.handleParamDefaultChange}
+                                                        />
+                                                    </div>
+                                                    <span className={styles.hint}>
+                                                        Dùng <code>{`{${activeParam.name}}`}</code> lấy MIDI
+                                                        {' '}hoặc <code>{`{${activeParam.name}:freq}`}</code> đổi ra
+                                                        {' '}Hz cho Arduino <code>tone()</code> / MicroPython PWM.
+                                                    </span>
+                                                </div>
+                                            );
+                                        })() : (activeParam.type === 'slider' ? (() => {
+                                            const sliderCfg = normalizeSliderConfig(activeParam);
+                                            return (
+                                                <div className={styles.field}>
+                                                    <div className={styles.sliderBoundsGrid}>
+                                                        <div className={styles.field}>
+                                                            <label className={styles.label}>Min</label>
+                                                            <input
+                                                                className={styles.input}
+                                                                data-slider-field="min"
+                                                                step="any"
+                                                                type="number"
+                                                                value={typeof activeParam.min === 'undefined' ?
+                                                                    sliderCfg.min :
+                                                                    activeParam.min}
+                                                                onChange={this.handleSliderBoundChange}
+                                                            />
+                                                        </div>
+                                                        <div className={styles.field}>
+                                                            <label className={styles.label}>Max</label>
+                                                            <input
+                                                                className={styles.input}
+                                                                data-slider-field="max"
+                                                                step="any"
+                                                                type="number"
+                                                                value={typeof activeParam.max === 'undefined' ?
+                                                                    sliderCfg.max :
+                                                                    activeParam.max}
+                                                                onChange={this.handleSliderBoundChange}
+                                                            />
+                                                        </div>
+                                                        <div className={styles.field}>
+                                                            <label className={styles.label}>Step</label>
+                                                            <input
+                                                                className={styles.input}
+                                                                data-slider-field="step"
+                                                                min="0.001"
+                                                                step="any"
+                                                                type="number"
+                                                                value={typeof activeParam.step === 'undefined' ?
+                                                                    sliderCfg.step :
+                                                                    activeParam.step}
+                                                                onChange={this.handleSliderBoundChange}
+                                                            />
+                                                        </div>
+                                                        <div className={styles.field}>
+                                                            <label className={styles.label}>Default</label>
+                                                            <input
+                                                                className={styles.input}
+                                                                max={sliderCfg.max}
+                                                                min={sliderCfg.min}
+                                                                step={sliderCfg.step}
+                                                                type="number"
+                                                                value={activeParam.defaultValue === '' ?
+                                                                    '' :
+                                                                    sliderCfg.defaultValue}
+                                                                onChange={this.handleParamDefaultChange}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                    <div className={styles.sliderControlRow}>
+                                                        <span className={styles.hint}>{sliderCfg.min}</span>
+                                                        <input
+                                                            className={styles.sliderRangeInput}
+                                                            max={sliderCfg.max}
+                                                            min={sliderCfg.min}
+                                                            step={sliderCfg.step}
+                                                            type="range"
+                                                            value={sliderCfg.defaultValue}
+                                                            onChange={this.handleParamDefaultChange}
+                                                        />
+                                                        <span className={styles.hint}>{sliderCfg.max}</span>
+                                                    </div>
+                                                    <span className={styles.hint}>
+                                                        Sinh shadow block <code>field_slider</code> có thanh trượt
+                                                        {' '}từ <code>{sliderCfg.min}</code> đến{' '}
+                                                        <code>{sliderCfg.max}</code> (bước {sliderCfg.step}).
+                                                    </span>
+                                                </div>
+                                            );
+                                        })() : (activeParam.type === 'iconmenu' ? (
+                                            <div className={styles.field}>
+                                                <div className={styles.labelRow}>
+                                                    <label className={styles.label}>
+                                                        Icon Menu options (Image / Label / Value)
+                                                    </label>
+                                                    <div className={styles.chipBar}>
+                                                        <select
+                                                            className={styles.iconSizeSelect}
+                                                            title="Icon size inside dropdown"
+                                                            value={String(Number(activeParam.size) || 24)}
+                                                            onChange={this.handleParamSizeChange}
+                                                        >
+                                                            <option value="16">16 x 16</option>
+                                                            <option value="20">20 x 20</option>
+                                                            <option value="24">24 x 24</option>
+                                                            <option value="32">32 x 32</option>
+                                                        </select>
+                                                        <button
+                                                            className={`${styles.button} ${styles.buttonSmall}`}
+                                                            type="button"
+                                                            onClick={this.handleAddDropdownOption}
+                                                        >
+                                                            + Add Option
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                {(activeParam.options || []).map((opt, optIdx) => (
+                                                    <div
+                                                        className={styles.iconMenuRow}
+                                                        key={`iconopt-${optIdx}`}
+                                                    >
+                                                        <div
+                                                            className={styles.iconMenuThumb}
+                                                            style={{
+                                                                backgroundColor: normalizeHexColor(
+                                                                    currentCategory ? currentCategory.color : '#00BFA5',
+                                                                    '#00BFA5'
+                                                                )
+                                                            }}
+                                                        >
+                                                            {opt.imageDataUri ? (
+                                                                <img
+                                                                    alt={opt.label || opt.value || 'icon'}
+                                                                    src={opt.imageDataUri}
+                                                                />
+                                                            ) : (
+                                                                <span>img</span>
+                                                            )}
+                                                        </div>
+                                                        <label className={styles.iconFileLabel}>
+                                                            {opt.imageDataUri ? 'Change' : 'Image...'}
+                                                            <input
+                                                                accept="image/png,image/jpeg,image/svg+xml,image/gif"
+                                                                data-opt-index={optIdx}
+                                                                style={{display: 'none'}}
+                                                                type="file"
+                                                                onChange={this.handlePickIconMenuOptionImage}
+                                                            />
+                                                        </label>
+                                                        {opt.imageDataUri ? (
+                                                            <button
+                                                                className={styles.iconBtn}
+                                                                data-opt-index={optIdx}
+                                                                title="Clear icon image"
+                                                                type="button"
+                                                                onClick={this.handleClearIconMenuOptionImage}
+                                                            >
+                                                                ⌫
+                                                            </button>
+                                                        ) : null}
+                                                        <input
+                                                            className={styles.input}
+                                                            data-opt-field="label"
+                                                            data-opt-index={optIdx}
+                                                            placeholder="Label (e.g. Forward)"
+                                                            type="text"
+                                                            value={opt.label}
+                                                            onChange={this.handleDropdownOptionChange}
+                                                        />
+                                                        <input
+                                                            className={styles.input}
+                                                            data-opt-field="value"
+                                                            data-opt-index={optIdx}
+                                                            placeholder="Code value (e.g. FWD)"
+                                                            type="text"
+                                                            value={opt.value}
+                                                            onChange={this.handleDropdownOptionChange}
+                                                        />
+                                                        <button
+                                                            className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
+                                                            data-opt-index={optIdx}
+                                                            type="button"
+                                                            onClick={this.handleRemoveDropdownOption}
+                                                        >
+                                                            ×
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                                <span className={styles.hint}>
+                                                    Dropdown hiển thị ảnh trực tiếp trong Blockly
+                                                    {' '}(mục chưa gắn ảnh sẽ tự hiển thị nhãn chữ).
+                                                </span>
+                                            </div>
                                         ) : (
                                             <div className={styles.field}>
                                                 <label className={styles.label}>Default value</label>
@@ -3107,7 +3567,7 @@ class CustomExtensionModal extends React.Component {
                                                     onChange={this.handleParamDefaultChange}
                                                 />
                                             </div>
-                                        )))))}
+                                        )))))))))}
                                     </div>
                                 </div>
                             ) : null}

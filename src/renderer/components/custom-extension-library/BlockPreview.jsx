@@ -3,9 +3,12 @@ import React from 'react';
 
 import {
     darkenHexColor,
+    midiNoteToLabel,
+    normalizeAngleValue,
     normalizeHexColor,
     normalizeMatrixBits,
-    normalizeMatrixDimension
+    normalizeMatrixDimension,
+    normalizeSliderConfig
 } from '../../../common/extensionBuilder';
 import styles from './CustomExtensionModal.css';
 
@@ -282,6 +285,64 @@ class BlockPreview extends React.Component {
                                         </span>
                                     );
                                 }
+                                if (p.type === 'iconmenu') {
+                                    const firstOpt = (p.options && p.options[0]) || null;
+                                    const optImg = firstOpt && firstOpt.imageDataUri;
+                                    const optLabel = (firstOpt && (firstOpt.label || firstOpt.value)) ||
+                                        p.defaultValue ||
+                                        p.name;
+                                    return (
+                                        <span
+                                            className={styles.previewIconMenu}
+                                            key={`prm-${idx}`}
+                                            style={{backgroundColor: borderColor}}
+                                        >
+                                            {optImg ? (
+                                                <img
+                                                    alt={optLabel}
+                                                    className={styles.previewIconMenuImg}
+                                                    src={optImg}
+                                                />
+                                            ) : null}
+                                            <span>{optLabel}</span>
+                                            <span>▾</span>
+                                        </span>
+                                    );
+                                }
+                                if (p.type === 'angle') {
+                                    return (
+                                        <span
+                                            className={styles.previewInputSlot}
+                                            key={`prm-${idx}`}
+                                        >
+                                            {`${normalizeAngleValue(p.defaultValue, 90)}°`}
+                                        </span>
+                                    );
+                                }
+                                if (p.type === 'note') {
+                                    return (
+                                        <span
+                                            className={styles.previewInputSlot}
+                                            key={`prm-${idx}`}
+                                        >
+                                            {`♪ ${midiNoteToLabel(p.defaultValue, 60)}`}
+                                        </span>
+                                    );
+                                }
+                                if (p.type === 'slider') {
+                                    const sliderCfg = normalizeSliderConfig(p);
+                                    return (
+                                        <span
+                                            className={styles.previewSliderPill}
+                                            key={`prm-${idx}`}
+                                        >
+                                            <span>{sliderCfg.defaultValue}</span>
+                                            <span className={styles.previewSliderBadge}>
+                                                {`${sliderCfg.min}–${sliderCfg.max}`}
+                                            </span>
+                                        </span>
+                                    );
+                                }
                                 if (p.type === 'color') {
                                     const swatchHex = normalizeHexColor(p.defaultValue, '#ff0000');
                                     return (
@@ -402,9 +463,17 @@ BlockPreview.propTypes = {
             imageDataUri: PropTypes.string,
             matrixHeight: PropTypes.number,
             matrixWidth: PropTypes.number,
+            max: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+            min: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
             name: PropTypes.string,
+            options: PropTypes.arrayOf(PropTypes.shape({
+                imageDataUri: PropTypes.string,
+                label: PropTypes.string,
+                value: PropTypes.string
+            })),
             pinKind: PropTypes.string,
             size: PropTypes.number,
+            step: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
             type: PropTypes.string
         })),
         shape: PropTypes.string

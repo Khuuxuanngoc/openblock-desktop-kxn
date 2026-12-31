@@ -1174,3 +1174,94 @@
     color: #ffffff;
     font-size: 0.7rem;
 }
+
+.slider-control-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.slider-range-input {
+    flex: 1;
+    min-width: 8rem;
+    accent-color: #2563eb;
+    cursor: pointer;
+}
+
+.compact-num-input {
+    width: 5.2rem;
+    flex-shrink: 0;
+}
+
+.slider-bounds-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.45rem;
+}
+
+.chip-btn-active {
+    border-color: #2563eb;
+    background-color: #2563eb;
+    color: #ffffff;
+}
+
+.icon-menu-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.icon-menu-thumb {
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 0.35rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    overflow: hidden;
+    color: #ffffff;
+    font-size: 0.62rem;
+}
+
+.icon-menu-thumb img {
+    width: 1.35rem;
+    height: 1.35rem;
+    object-fit: contain;
+}
+
+.preview-icon-menu {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.preview-icon-menu-img {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+.preview-slider-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    color: #1e293b;
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.preview-slider-badge {
+    font-size: 0.64rem;
+    color: #64748b;
+    font-weight: 500;
+}

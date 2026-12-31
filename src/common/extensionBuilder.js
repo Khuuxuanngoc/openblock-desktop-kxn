@@ -23,6 +23,10 @@ const PARAM_TYPES = [
     {value: 'color', label: 'Color'},
     {value: 'matrix', label: 'Matrix (LED Grid)'},
     {value: 'pin', label: 'Device Pin'},
+    {value: 'angle', label: 'Angle (0..360°)'},
+    {value: 'note', label: 'Note (Piano MIDI)'},
+    {value: 'slider', label: 'Slider (Range)'},
+    {value: 'iconmenu', label: 'Icon Menu'},
     {value: 'image', label: 'Image'}
 ];
 
@@ -114,6 +118,106 @@ const normalizeMatrixBits = (rawBits, width = 5, height = 5) => {
  */
 const resolvePinKindMeta = pinKind => PIN_KIND_META[pinKind] || PIN_KIND_META.digital;
 
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+/**
+ * Normalize an angle degree value into `[0..360]`.
+ * @param {number|string} rawAngle - user-provided angle in degrees.
+ * @param {number} [fallback] - fallback angle when input is invalid.
+ * @returns {number} normalized angle value in `[0..360]`.
+ */
+const normalizeAngleValue = (rawAngle, fallback = 90) => {
+    const n = Number(rawAngle);
+    if (!Number.isFinite(n)) {
+        return fallback;
+    }
+    if (n === 360) {
+        return 360;
+    }
+    const wrapped = ((n % 360) + 360) % 360;
+    return Math.round(wrapped * 100) / 100;
+};
+
+/**
+ * Clamp a MIDI note number to `[0..127]`.
+ * @param {number|string} rawNote - user-provided MIDI note value.
+ * @param {number} [fallback] - fallback MIDI note (60 = C4).
+ * @returns {number} integer MIDI note in `[0..127]`.
+ */
+const normalizeMidiNote = (rawNote, fallback = 60) => {
+    const n = Math.round(Number(rawNote));
+    if (!Number.isFinite(n)) {
+        return fallback;
+    }
+    return Math.max(0, Math.min(127, n));
+};
+
+/**
+ * Convert a MIDI note number (`0..127`) to rounded frequency in Hz (A4 = 69 = 440 Hz).
+ * @param {number|string} rawNote - MIDI note number.
+ * @param {number} [fallback] - fallback MIDI note.
+ * @returns {number} frequency in Hz.
+ */
+const midiNoteToFreq = (rawNote, fallback = 60) => {
+    const midi = normalizeMidiNote(rawNote, fallback);
+    return Math.round(440 * Math.pow(2, (midi - 69) / 12));
+};
+
+/**
+ * Format a MIDI note number into standard musical pitch notation (e.g. `60` -> `'C4'`, `69` -> `'A4'`).
+ * @param {number|string} rawNote - MIDI note number.
+ * @param {number} [fallback] - fallback MIDI note.
+ * @returns {string} musical note label.
+ */
+const midiNoteToLabel = (rawNote, fallback = 60) => {
+    const midi = normalizeMidiNote(rawNote, fallback);
+    const name = NOTE_NAMES[midi % 12];
+    const octave = Math.floor(midi / 12) - 1;
+    return `${name}${octave}`;
+};
+
+/**
+ * Normalize slider parameter bounds (`min`, `max`, `step`, `defaultValue`).
+ * @param {object} [param] - slider parameter config.
+ * @returns {{min: number, max: number, step: number, defaultValue: string}} normalized slider bounds.
+ */
+const normalizeSliderConfig = (param = {}) => {
+    const rawMin = Number(param.min);
+    const rawMax = Number(param.max);
+    const rawStep = Number(param.step);
+    let min = Number.isFinite(rawMin) ? rawMin : 0;
+    let max = Number.isFinite(rawMax) ? rawMax : 100;
+    if (min > max) {
+        const tmp = min;
+        min = max;
+        max = tmp;
+    }
+    const step = (Number.isFinite(rawStep) && rawStep > 0) ? rawStep : 1;
+    const rawVal = Number(param.defaultValue);
+    const defNum = Number.isFinite(rawVal) ?
+        Math.max(min, Math.min(max, rawVal)) :
+        Math.max(min, Math.min(max, Math.round((min + max) / 2)));
+    return {
+        min: min,
+        max: max,
+        step: step,
+        defaultValue: String(defNum)
+    };
+};
+
+/**
+ * Build a safe identifier suffix for deduplicating slider shadow block types.
+ * @param {number} min - slider minimum.
+ * @param {number} max - slider maximum.
+ * @param {number} step - slider precision/step.
+ * @returns {string} identifier-safe key.
+ */
+const sliderShadowKey = (min, max, step) =>
+    `${min}_${max}_${step}`
+        .replace(/-/g, 'm')
+        .replace(/\./g, 'p')
+        .replace(/[^a-zA-Z0-9_]/g, '_');
+
 /**
  * Build a default parameter object for a given parameter type and name.
  * @param {string} name - parameter identifier.
@@ -129,6 +233,18 @@ const createDefaultParamConfig = (name, paramType) => {
             options: [
                 {label: 'Option 1', value: '1'},
                 {label: 'Option 2', value: '0'}
+            ]
+        };
+    }
+    if (paramType === 'iconmenu') {
+        return {
+            name: name,
+            type: 'iconmenu',
+            defaultValue: '1',
+            size: 24,
+            options: [
+                {label: 'Option 1', value: '1', imageDataUri: ''},
+                {label: 'Option 2', value: '2', imageDataUri: ''}
             ]
         };
     }
@@ -160,6 +276,23 @@ const createDefaultParamConfig = (name, paramType) => {
             type: 'pin',
             pinKind: 'digital',
             defaultValue: '',
+            options: []
+        };
+    }
+    if (paramType === 'angle') {
+        return {name: name, type: 'angle', defaultValue: '90', options: []};
+    }
+    if (paramType === 'note') {
+        return {name: name, type: 'note', defaultValue: '60', options: []};
+    }
+    if (paramType === 'slider') {
+        return {
+            name: name,
+            type: 'slider',
+            min: 0,
+            max: 100,
+            step: 1,
+            defaultValue: '50',
             options: []
         };
     }
@@ -315,6 +448,18 @@ const syncParamsWithContent = (content, existingParams = []) => {
         }
         if (lower === 'pin' || lower.endsWith('_pin') || lower.startsWith('pin_')) {
             return createDefaultParamConfig(name, 'pin');
+        }
+        if (lower.includes('angle') || lower.includes('deg')) {
+            return createDefaultParamConfig(name, 'angle');
+        }
+        if (lower === 'note' || lower.endsWith('_note') || lower.startsWith('note_') || lower.includes('midi')) {
+            return createDefaultParamConfig(name, 'note');
+        }
+        if (lower.includes('slider')) {
+            return createDefaultParamConfig(name, 'slider');
+        }
+        if (lower.includes('iconmenu') || lower.includes('icon_menu')) {
+            return createDefaultParamConfig(name, 'iconmenu');
         }
         if (lower.includes('text') || lower.includes('str') || lower.includes('msg')) {
             return createDefaultParamConfig(name, 'string');
@@ -748,11 +893,15 @@ const PARAM_FORMAT_MODIFIERS = {
         {key: 'rgb', label: 'rgb', desc: 'R, G, B tuple (e.g. 255, 51, 170)'},
         {key: 'hex', label: 'hex', desc: '24-bit hex literal (e.g. 0xFF33AA)'},
         {key: 'rgb565', label: 'rgb565', desc: '16-bit RGB565 hex for TFT LCD (e.g. 0xF995)'}
+    ],
+    note: [
+        {key: 'freq', label: 'freq', desc: 'Frequency in Hz (e.g. 60 -> 262 for tone() / PWM)'}
     ]
 };
 
 const VALID_MATRIX_MODIFIERS = new Set(PARAM_FORMAT_MODIFIERS.matrix.map(m => m.key));
 const VALID_COLOR_MODIFIERS = new Set(PARAM_FORMAT_MODIFIERS.color.map(m => m.key));
+const VALID_NOTE_MODIFIERS = new Set(PARAM_FORMAT_MODIFIERS.note.map(m => m.key));
 
 /**
  * Return available template format modifiers for a given parameter type.
@@ -899,15 +1048,44 @@ const formatColorParamValue = (rawColor, modifier) => {
 };
 
 /**
+ * Format a MIDI note value or dynamic expression into Hz frequency (`freq` modifier).
+ * @param {string|number} rawNote - MIDI note literal (`60`) or dynamic expression (`myNote`).
+ * @param {string} modifier - modifier key (`freq`).
+ * @param {boolean} [isPython] - emit Python power expression when input is non-literal.
+ * @returns {string} formatted frequency literal or expression.
+ */
+const formatNoteParamValue = (rawNote, modifier, isPython = false) => {
+    const s = String(rawNote === null || typeof rawNote === 'undefined' ? '60' : rawNote).trim();
+    const mod = String(modifier || '').toLowerCase();
+    if (mod === 'freq') {
+        const numStr = s.replace(/^['"]|['"]$/g, '');
+        if (/^-?\d+(?:\.\d+)?$/.test(numStr)) {
+            return String(Math.round(440 * Math.pow(2, (Number(numStr) - 69) / 12)));
+        }
+        return isPython ?
+            `round(440 * (2 ** (((${s}) - 69) / 12)))` :
+            `((int)round(440.0 * pow(2.0, ((${s}) - 69.0) / 12.0)))`;
+    }
+    return s;
+};
+
+/**
  * Convert a C++/Python template with `{paramName}` or `{paramName:modifier}` placeholders
  * into a JS template literal expression.
  * @param {string} templateText - C++/Python code template.
  * @param {Map.<string, string>} paramVarMap - mapping from paramName to JS variable name.
  * @param {Map.<string, object>} [paramMetaMap] - optional mapping from paramName to parameter descriptor.
- * @param {{matrix: boolean, color: boolean}} [usedHelpers] - mutable flags tracking needed runtime helpers.
+ * @param {{matrix: boolean, color: boolean, note: boolean}} [usedHelpers] - mutable flags tracking runtime helpers.
+ * @param {boolean} [isPython] - whether targeting MicroPython generator.
  * @returns {string} JS backtick template literal expression.
  */
-const compileCppTemplateToJsExpr = (templateText, paramVarMap, paramMetaMap = null, usedHelpers = null) => {
+const compileCppTemplateToJsExpr = (
+    templateText,
+    paramVarMap,
+    paramMetaMap = null,
+    usedHelpers = null,
+    isPython = false
+) => {
     const raw = String(templateText || '');
     let out = '';
     let lastIndex = 0;
@@ -940,6 +1118,11 @@ const compileCppTemplateToJsExpr = (templateText, paramVarMap, paramMetaMap = nu
                     usedHelpers.color = true;
                 }
                 out += `\${__mkeFmtColor(${varExpr}, '${modifier}')}`;
+            } else if (pMeta && pMeta.type === 'note' && VALID_NOTE_MODIFIERS.has(modifier)) {
+                if (usedHelpers) {
+                    usedHelpers.note = true;
+                }
+                out += `\${__mkeFmtNote(${varExpr}, '${modifier}', ${isPython ? 'true' : 'false'})}`;
             } else {
                 out += match[0];
             }
@@ -1313,7 +1496,7 @@ const compileSpriteBuilderProject = (project, options = {}) => {
             const codeParams = params.filter(p => p.type !== 'image');
             codeParams.forEach(param => {
                 const argKey = sanitizeIdentifier(param.name, 'arg').toUpperCase();
-                if (param.type === 'dropdown') {
+                if (param.type === 'dropdown' || param.type === 'iconmenu') {
                     const menuName = `${opcode}_${param.name}`;
                     const opts = Array.isArray(param.options) && param.options.length > 0 ?
                         param.options :
@@ -1356,6 +1539,22 @@ const compileSpriteBuilderProject = (project, options = {}) => {
                     argumentsObj[argKey] = {
                         type: 'MATRIX',
                         defaultValue: normalizeMatrixBits(param.defaultValue, matW, matH)
+                    };
+                } else if (param.type === 'angle') {
+                    argumentsObj[argKey] = {
+                        type: 'ANGLE',
+                        defaultValue: normalizeAngleValue(param.defaultValue, 90)
+                    };
+                } else if (param.type === 'note') {
+                    argumentsObj[argKey] = {
+                        type: 'NOTE',
+                        defaultValue: normalizeMidiNote(param.defaultValue, 60)
+                    };
+                } else if (param.type === 'slider') {
+                    const sliderCfg = normalizeSliderConfig(param);
+                    argumentsObj[argKey] = {
+                        type: 'NUMBER',
+                        defaultValue: Number(sliderCfg.defaultValue)
                     };
                 } else if (param.type === 'boolean') {
                     argumentsObj[argKey] = {
@@ -1421,35 +1620,13 @@ const compileSpriteBuilderProject = (project, options = {}) => {
                 const argKey = sanitizeIdentifier(param.name, 'arg').toUpperCase();
                 const jsName = sanitizeIdentifier(param.name, 'val');
                 let castExpr = `Cast.toString(rawArgs.${argKey})`;
-                if (param.type === 'number') {
+                if (
+                    param.type === 'number' ||
+                    param.type === 'angle' ||
+                    param.type === 'note' ||
+                    param.type === 'slider'
+                ) {
                     castExpr = `Cast.toNumber(rawArgs.${argKey})`;
-                } else if (param.type === 'pin') {
-                    const menuName = `${opcode}_${param.name}`;
-                    const opts = resolvePinKindMeta(param.pinKind).fallback;
-                    menuDescriptors[menuName] = {
-                        acceptReporters: true,
-                        items: opts.map(opt => ({
-                            text: String(opt[0]),
-                            value: String(opt[1])
-                        }))
-                    };
-                    argumentsObj[argKey] = {
-                        type: 'STRING',
-                        menu: menuName,
-                        defaultValue: String(param.defaultValue || (opts[0] && opts[0][1]) || '0')
-                    };
-                } else if (param.type === 'color') {
-                    argumentsObj[argKey] = {
-                        type: 'COLOR',
-                        defaultValue: normalizeHexColor(param.defaultValue, '#ff0000')
-                    };
-                } else if (param.type === 'matrix') {
-                    const matW = normalizeMatrixDimension(param.matrixWidth, 5);
-                    const matH = normalizeMatrixDimension(param.matrixHeight, 5);
-                    argumentsObj[argKey] = {
-                        type: 'MATRIX',
-                        defaultValue: normalizeMatrixBits(param.defaultValue, matW, matH)
-                    };
                 } else if (param.type === 'boolean') {
                     castExpr = `Cast.toBoolean(rawArgs.${argKey})`;
                 }
@@ -1501,7 +1678,11 @@ const compileSpriteBuilderProject = (project, options = {}) => {
         `    const ArgumentType = d.ArgumentType || {`,
         `        STRING: 'string',`,
         `        NUMBER: 'number',`,
-        `        BOOLEAN: 'Boolean'`,
+        `        BOOLEAN: 'Boolean',`,
+        `        ANGLE: 'angle',`,
+        `        COLOR: 'color',`,
+        `        MATRIX: 'matrix',`,
+        `        NOTE: 'note'`,
         `    };`,
         `    const Cast = d.Cast || {`,
         `        toString: v => (v === null || typeof v === 'undefined' ? '' : String(v)),`,
@@ -1687,7 +1868,9 @@ const compileBuilderProject = (project, options = {}) => {
         );
     }
     const usedMatrixShadows = new Map();
-    const usedFormatHelpers = {matrix: false, color: false};
+    const usedSliderShadows = new Map();
+    let hasNoteParams = false;
+    const usedFormatHelpers = {matrix: false, color: false, note: false};
     const generatorHeaderLines = [`function registerGenerators (Blockly) {`];
     const generatorLines = [];
     const hasJsSections = (modes, blkShape) => Boolean(
@@ -1803,6 +1986,73 @@ const compileBuilderProject = (project, options = {}) => {
                         `                    options: [`,
                         `                        ${optionEntries.join(',\n                        ')}`,
                         `                    ]`,
+                        `                }`
+                    ].join('\n');
+                }
+                if (param.type === 'iconmenu') {
+                    const menuOptions = Array.isArray(param.options) && param.options.length > 0 ?
+                        param.options :
+                        [{label: 'Option 1', value: '1', imageDataUri: ''}];
+                    const iconSize = Math.max(16, Math.min(48, Number(param.size) || 24));
+                    const optionEntries = menuOptions.map((opt, optIdx) => {
+                        const optKey = `${blkMsgKey}_OPT_${sanitizeIdentifier(param.name).toUpperCase()}_${optIdx}`;
+                        enMessages[optKey] = opt.label || opt.value || `Option ${optIdx + 1}`;
+                        Object.keys(customTranslations).forEach(loc => {
+                            const locBlk = customTranslations[loc] &&
+                                customTranslations[loc].blocks &&
+                                customTranslations[loc].blocks[blk.id];
+                            const locOpt = locBlk && locBlk.options && locBlk.options[optKey];
+                            extraLocaleMessages[loc][optKey] = (locOpt && locOpt.trim()) ?
+                                locOpt :
+                                enMessages[optKey];
+                        });
+                        const uri = String(opt.imageDataUri || '').trim();
+                        if (uri) {
+                            return `[{src: '${escapeSingleQuote(uri)}', width: ${iconSize}, ` +
+                                `height: ${iconSize}, alt: Blockly.Msg.${optKey}}, ` +
+                                `'${escapeSingleQuote(opt.value)}']`;
+                        }
+                        return `[Blockly.Msg.${optKey}, '${escapeSingleQuote(opt.value)}']`;
+                    });
+                    return [
+                        `                {`,
+                        `                    type: 'field_dropdown',`,
+                        `                    name: '${escapeSingleQuote(param.name)}',`,
+                        `                    options: [`,
+                        `                        ${optionEntries.join(',\n                        ')}`,
+                        `                    ]`,
+                        `                }`
+                    ].join('\n');
+                }
+                if (param.type === 'note') {
+                    hasNoteParams = true;
+                    return [
+                        `                {`,
+                        `                    type: 'input_value',`,
+                        `                    name: '${escapeSingleQuote(param.name)}'`,
+                        `                }`
+                    ].join('\n');
+                }
+                if (param.type === 'slider') {
+                    const sliderCfg = normalizeSliderConfig(param);
+                    const shadowType = `${extensionId}_slider_${sliderShadowKey(
+                        sliderCfg.min,
+                        sliderCfg.max,
+                        sliderCfg.step
+                    )}`;
+                    if (!usedSliderShadows.has(shadowType)) {
+                        usedSliderShadows.set(shadowType, {
+                            shadowType: shadowType,
+                            min: sliderCfg.min,
+                            max: sliderCfg.max,
+                            step: sliderCfg.step,
+                            defaultValue: sliderCfg.defaultValue
+                        });
+                    }
+                    return [
+                        `                {`,
+                        `                    type: 'input_value',`,
+                        `                    name: '${escapeSingleQuote(param.name)}'`,
                         `                }`
                     ].join('\n');
                 }
@@ -1948,7 +2198,7 @@ const compileBuilderProject = (project, options = {}) => {
 
                 const paramExtractLines = codeParams.map(param => {
                     const varName = paramVarMap.get(param.name);
-                    if (param.type === 'dropdown' || param.type === 'pin') {
+                    if (param.type === 'dropdown' || param.type === 'pin' || param.type === 'iconmenu') {
                         return `${pad}const ${varName} = this.getFieldValue('${escapeSingleQuote(param.name)}');`;
                     }
                     if (param.type === 'color') {
@@ -1962,6 +2212,21 @@ const compileBuilderProject = (project, options = {}) => {
                         const matDef = escapeSingleQuote(normalizeMatrixBits(param.defaultValue, matW, matH));
                         return `${pad}const ${varName} = ${targetNs}.valueToCode(` +
                             `block, '${escapeSingleQuote(param.name)}', ${targetNs}.ORDER_ATOMIC) || '${matDef}';`;
+                    }
+                    if (param.type === 'angle') {
+                        const angDef = escapeSingleQuote(String(normalizeAngleValue(param.defaultValue, 90)));
+                        return `${pad}const ${varName} = ${targetNs}.valueToCode(` +
+                            `block, '${escapeSingleQuote(param.name)}', ${targetNs}.ORDER_ATOMIC) || '${angDef}';`;
+                    }
+                    if (param.type === 'note') {
+                        const noteDef = escapeSingleQuote(String(normalizeMidiNote(param.defaultValue, 60)));
+                        return `${pad}const ${varName} = ${targetNs}.valueToCode(` +
+                            `block, '${escapeSingleQuote(param.name)}', ${targetNs}.ORDER_ATOMIC) || '${noteDef}';`;
+                    }
+                    if (param.type === 'slider') {
+                        const sliderDef = escapeSingleQuote(normalizeSliderConfig(param).defaultValue);
+                        return `${pad}const ${varName} = ${targetNs}.valueToCode(` +
+                            `block, '${escapeSingleQuote(param.name)}', ${targetNs}.ORDER_ATOMIC) || '${sliderDef}';`;
                     }
                     if (param.type === 'string') {
                         const def = escapeSingleQuote(param.defaultValue || '');
@@ -2015,7 +2280,8 @@ const compileBuilderProject = (project, options = {}) => {
                         trimmed,
                         extraVarMap,
                         paramMetaMap,
-                        usedFormatHelpers
+                        usedFormatHelpers,
+                        isPythonTarget
                     );
                     const finalExpr = (isPythonTarget && targetMapProp === 'loops_') ?
                         `String(${compiledTemplateExpr}).replace(/\\r?\\n/g, '\\n' + ${targetNs}.INDENT)` :
@@ -2091,7 +2357,8 @@ const compileBuilderProject = (project, options = {}) => {
                                     codeRaw,
                                     hatVarMap,
                                     paramMetaMap,
-                                    usedFormatHelpers
+                                    usedFormatHelpers,
+                                    isPythonTarget
                                 );
                                 hatPollLines = [
                                     `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${isPythonTarget ?
@@ -2104,13 +2371,15 @@ const compileBuilderProject = (project, options = {}) => {
                                         `if ${codeRaw}:\n{callback}()`,
                                         hatVarMap,
                                         paramMetaMap,
-                                        usedFormatHelpers
+                                        usedFormatHelpers,
+                                        true
                                     ) :
                                     compileCppTemplateToJsExpr(
                                         `if (${codeRaw}) { {callback}(); }`,
                                         hatVarMap,
                                         paramMetaMap,
-                                        usedFormatHelpers
+                                        usedFormatHelpers,
+                                        false
                                     );
                                 hatPollLines = [
                                     `${pad}${targetNs}.loops_[${loopKeyExpr}] = ${isPythonTarget ?
@@ -2167,7 +2436,13 @@ const compileBuilderProject = (project, options = {}) => {
                         }
                     } else if (isReporter) {
                         const expr = codeRaw ?
-                            compileCppTemplateToJsExpr(codeRaw, paramVarMap, paramMetaMap, usedFormatHelpers) :
+                            compileCppTemplateToJsExpr(
+                                codeRaw,
+                                paramVarMap,
+                                paramMetaMap,
+                                usedFormatHelpers,
+                                isPythonTarget
+                            ) :
                             `'0'`;
                         returnLines = [`${pad}return [${expr}, ${targetNs}.ORDER_ATOMIC];`];
                     } else {
@@ -2177,7 +2452,8 @@ const compileBuilderProject = (project, options = {}) => {
                                     `${codeRaw}\n`,
                                     paramVarMap,
                                     paramMetaMap,
-                                    usedFormatHelpers
+                                    usedFormatHelpers,
+                                    isPythonTarget
                                 )};` :
                                 `${pad}return '';`
                         ];
@@ -2280,6 +2556,42 @@ const compileBuilderProject = (project, options = {}) => {
                         `            </shadow>`,
                         `        </value>`
                     ].join('\n'));
+                } else if (p.type === 'angle') {
+                    const ang = String(normalizeAngleValue(p.defaultValue, 90));
+                    shadowAndFieldXmls.push([
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="math_angle">`,
+                        `                <field name="NUM">${escapeXmlAttr(ang)}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n'));
+                } else if (p.type === 'note') {
+                    const midi = String(normalizeMidiNote(p.defaultValue, 60));
+                    shadowAndFieldXmls.push([
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="note">`,
+                        `                <field name="NOTE">${escapeXmlAttr(midi)}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n'));
+                } else if (p.type === 'slider') {
+                    const sliderCfg = normalizeSliderConfig(p);
+                    const shadowType = `${extensionId}_slider_${sliderShadowKey(
+                        sliderCfg.min,
+                        sliderCfg.max,
+                        sliderCfg.step
+                    )}`;
+                    shadowAndFieldXmls.push([
+                        `        <value name="${escapeXmlAttr(p.name)}">`,
+                        `            <shadow type="${escapeXmlAttr(shadowType)}">`,
+                        `                <field name="NUM">${escapeXmlAttr(sliderCfg.defaultValue)}</field>`,
+                        `            </shadow>`,
+                        `        </value>`
+                    ].join('\n'));
+                } else if (p.type === 'iconmenu' && p.defaultValue && String(p.defaultValue).trim()) {
+                    shadowAndFieldXmls.push(
+                        `        <field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
+                    );
                 } else if (p.type === 'pin' && p.defaultValue && String(p.defaultValue).trim()) {
                     shadowAndFieldXmls.push(
                         `        <field name="${escapeXmlAttr(p.name)}">${escapeXmlAttr(p.defaultValue)}</field>`
@@ -2340,6 +2652,63 @@ const compileBuilderProject = (project, options = {}) => {
             ``
         );
     });
+
+    usedSliderShadows.forEach(sliderSpec => {
+        blocksLines.push(
+            `    Blockly.Blocks['${sliderSpec.shadowType}'] = {`,
+            `        init: function () {`,
+            `            this.jsonInit({`,
+            `                message0: '%1',`,
+            `                args0: [{`,
+            `                    type: 'field_slider',`,
+            `                    name: 'NUM',`,
+            `                    value: '${escapeSingleQuote(sliderSpec.defaultValue)}',`,
+            `                    precision: ${sliderSpec.step},`,
+            `                    min: '${escapeSingleQuote(String(sliderSpec.min))}',`,
+            `                    max: '${escapeSingleQuote(String(sliderSpec.max))}'`,
+            `                }],`,
+            `                output: 'Number',`,
+            `                outputShape: Blockly.OUTPUT_SHAPE_ROUND,`,
+            `                colour: Blockly.Colours.textField,`,
+            `                colourSecondary: Blockly.Colours.textField,`,
+            `                colourTertiary: Blockly.Colours.textField`,
+            `            });`,
+            `        }`,
+            `    };`,
+            ``
+        );
+        generatorLines.push(
+            `    Blockly.Arduino['${sliderSpec.shadowType}'] = function (block) {`,
+            `        const code = block.getFieldValue('NUM') || '${escapeSingleQuote(sliderSpec.defaultValue)}';`,
+            `        return [code, Blockly.Arduino.ORDER_ATOMIC];`,
+            `    };`,
+            `    if (Blockly.Python) {`,
+            `        Blockly.Python['${sliderSpec.shadowType}'] = function (block) {`,
+            `            const code = block.getFieldValue('NUM') || '${escapeSingleQuote(sliderSpec.defaultValue)}';`,
+            `            return [code, Blockly.Python.ORDER_ATOMIC];`,
+            `        };`,
+            `    }`,
+            ``
+        );
+    });
+
+    if (hasNoteParams) {
+        generatorLines.push(
+            `    if (!Blockly.Arduino['note']) {`,
+            `        Blockly.Arduino['note'] = function (block) {`,
+            `            const code = block.getFieldValue('NOTE') || '60';`,
+            `            return [code, Blockly.Arduino.ORDER_ATOMIC];`,
+            `        };`,
+            `    }`,
+            `    if (Blockly.Python && !Blockly.Python['note']) {`,
+            `        Blockly.Python['note'] = function (block) {`,
+            `            const code = block.getFieldValue('NOTE') || '60';`,
+            `            return [code, Blockly.Python.ORDER_ATOMIC];`,
+            `        };`,
+            `    }`,
+            ``
+        );
+    }
 
     if (usedFormatHelpers.matrix) {
         generatorHeaderLines.push(
@@ -2433,6 +2802,25 @@ const compileBuilderProject = (project, options = {}) => {
         );
     }
 
+    if (usedFormatHelpers.note) {
+        generatorHeaderLines.push(
+            `    const __mkeFmtNote = (rawNote, mod, isPy) => {`,
+            `        const s = String(rawNote === null || typeof rawNote === 'undefined' ? '60' : rawNote).trim();`,
+            `        if (mod === 'freq') {`,
+            `            const numStr = s.replace(/^['"]|['"]$/g, '');`,
+            `            if (/^-?\\d+(?:\\.\\d+)?$/.test(numStr)) {`,
+            `                return String(Math.round(440 * Math.pow(2, (Number(numStr) - 69) / 12)));`,
+            `            }`,
+            `            return isPy ?`,
+            `                ('round(440 * (2 ** (((' + s + ') - 69) / 12)))') :`,
+            `                ('((int)round(440.0 * pow(2.0, ((' + s + ') - 69.0) / 12.0)))');`,
+            `        }`,
+            `        return s;`,
+            `    };`,
+            ``
+        );
+    }
+
     blocksLines.push(`    return Blockly;`, `}`, ``, `exports = registerBlocks;`, ``);
     const fullGeneratorLines = generatorHeaderLines.concat(
         generatorLines,
@@ -2517,7 +2905,7 @@ const formatStarterBlockTitle = (content, params = []) => {
             if (p.type === 'image') {
                 return '';
             }
-            if (p.type === 'dropdown' && Array.isArray(p.options) && p.options.length > 0) {
+            if ((p.type === 'dropdown' || p.type === 'iconmenu') && Array.isArray(p.options) && p.options.length > 0) {
                 return `[${p.options[0].label || p.options[0].value || name}]`;
             }
             if (p.type === 'color') {
@@ -2527,6 +2915,15 @@ const formatStarterBlockTitle = (content, params = []) => {
                 const matW = normalizeMatrixDimension(p.matrixWidth, 5);
                 const matH = normalizeMatrixDimension(p.matrixHeight, 5);
                 return `[${matW}x${matH}]`;
+            }
+            if (p.type === 'angle') {
+                return `[${normalizeAngleValue(p.defaultValue, 90)}°]`;
+            }
+            if (p.type === 'note') {
+                return `[${midiNoteToLabel(p.defaultValue, 60)}]`;
+            }
+            if (p.type === 'slider') {
+                return `[${normalizeSliderConfig(p).defaultValue}]`;
             }
             if (p.type === 'pin') {
                 return p.defaultValue ? `[pin: ${p.defaultValue}]` : `[pin: ${p.pinKind || 'digital'}]`;
@@ -2558,13 +2955,26 @@ const renderStarterBlockSnippet = (rawCode, params = []) => {
             if (p.type === 'string') {
                 return modifier ? m : JSON.stringify(p.defaultValue || 'text');
             }
-            if (p.type === 'dropdown') {
+            if (p.type === 'dropdown' || p.type === 'iconmenu') {
                 if (modifier) {
                     return m;
                 }
                 return (typeof p.defaultValue !== 'undefined' && p.defaultValue !== '') ?
                     String(p.defaultValue) :
                     ((p.options && p.options[0] && p.options[0].value) || '0');
+            }
+            if (p.type === 'angle') {
+                return modifier ? m : String(normalizeAngleValue(p.defaultValue, 90));
+            }
+            if (p.type === 'note') {
+                const midi = normalizeMidiNote(p.defaultValue, 60);
+                if (modifier) {
+                    return VALID_NOTE_MODIFIERS.has(modifier) ? formatNoteParamValue(midi, modifier) : m;
+                }
+                return String(midi);
+            }
+            if (p.type === 'slider') {
+                return modifier ? m : normalizeSliderConfig(p).defaultValue;
             }
             if (p.type === 'color') {
                 const hex = normalizeHexColor(p.defaultValue, '#ff0000');
@@ -2790,12 +3200,18 @@ module.exports = {
     extractParamNamesFromContent,
     formatColorParamValue,
     formatMatrixParamValue,
+    formatNoteParamValue,
     getParamFormatModifiers,
     hasFormatModifierTokens,
     isPythonSupportDevices,
+    midiNoteToFreq,
+    midiNoteToLabel,
+    normalizeAngleValue,
     normalizeHexColor,
     normalizeMatrixBits,
     normalizeMatrixDimension,
+    normalizeMidiNote,
+    normalizeSliderConfig,
     renderStarterBlockSnippet,
     resolveDeviceLanguageMode,
     resolvePinKindMeta,
